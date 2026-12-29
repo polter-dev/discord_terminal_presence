@@ -56,6 +56,18 @@ tools use explicit self-hosted URLs. Antigravity CLI (`agy`, a native binary, so
 only) is a separate built-in from `gemini-cli` and uses the LobeHub `antigravity-color`
 icon because no self-hosted logo exists for it (#674).
 
+Match rules for the 15 tools added in #679 cover shapes their published launchers produce that
+an exact name misses. npm shims on Windows run the package script itself, so Pi, Oh My Pi and
+Qwen Code also match their package path; Qwen's standalone archive runs
+`qwen-code/lib/cli-entry.js` under a bundled Node. Cline's npm postinstall caches the native
+binary as `bin/.cline`, and only that process does the work, so the dotted name must match. On
+Unix pgcli calls `setproctitle`, which joins its argv into one string; its regex therefore
+accepts whitespace around the script path. The rest, `mycli` included, need only the name.
+Oh My Pi, Droid, superfile, dua, nvtop, macmon and lnav have no icon in either source. Simple
+Icons has `pi` (#000000) and `github` (#181717, for gh-dash), but dark marks on transparent
+disappear on Discord's dark card, so they are not used (#511). All nine use the generic mark
+until a logo is hosted.
+
 `NewWithCustom` validates custom-tool match and exclusion regex syntax plus Discord-facing
 IDs, display names, resolved image keys/URLs, and buttons before converting entries into
 runtime tools. Config loading calls the same validation boundary, so a malformed
@@ -127,7 +139,7 @@ string stays safe to reuse in a different context later.
 
 Do not replace identity matching with `gopsutil.Terminal()` filtering: it is not
 implemented on Darwin and would remove all macOS presence. Short exact catalog names
-such as `lf`, `mc`, `task`, `spt`, and `dust` remain product ambiguities.
+such as `lf`, `mc`, `task`, `spt`, `dust`, `pi`, `spf`, and `dua` remain product ambiguities.
 
 **Depends on / used by:** Consumes config-facing custom tools. Used by `internal/detector`,
 presence metadata, usage pruning, settings, status, and watch.

@@ -819,6 +819,21 @@ func TestEmbeddedCatalogEveryBuiltInMatchesGenuineInvocation(t *testing.T) {
 		{name: "gping", id: "gping"},
 		{name: "bandwhich", id: "bandwhich"},
 		{name: "dust", id: "dust"},
+		{name: "opencode", id: "opencode"},
+		{name: "pi", id: "pi"},
+		{name: "omp", id: "oh-my-pi"},
+		{name: "qwen", id: "qwen-code"},
+		{name: "droid", id: "droid"},
+		{name: "cline", id: "cline"},
+		{name: "spf", id: "superfile"},
+		{name: "gh-dash", id: "gh-dash"},
+		{name: "dive", id: "dive"},
+		{name: "dua", id: "dua"},
+		{name: "nvtop", id: "nvtop"},
+		{name: "macmon", id: "macmon"},
+		{name: "lnav", id: "lnav"},
+		{name: "pgcli", id: "pgcli"},
+		{name: "mycli", id: "mycli"},
 	}
 
 	if got, want := len(tests), len(reg.Tools()); got != want {
@@ -839,6 +854,71 @@ func TestEmbeddedCatalogEveryBuiltInMatchesGenuineInvocation(t *testing.T) {
 				t.Fatalf("MatchProcess(%q) ID = %q, want %q", tt.name, tool.ID, tt.id)
 			}
 		})
+	}
+}
+
+// TestEmbeddedCatalogApprovedToolLaunchShapes covers #679 with the argv each
+// tool's published launcher produces.
+func TestEmbeddedCatalogApprovedToolLaunchShapes(t *testing.T) {
+	reg, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"opencode"}, "opencode"},
+		{[]string{`C:\npm\node_modules\opencode-ai\bin\opencode.exe`}, "opencode"},
+		{[]string{"node", "/opt/homebrew/bin/pi"}, "pi"},
+		{[]string{"pi"}, "pi"}, // process.title replaces argv on Unix
+		{[]string{"node", `C:\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js`}, "pi"},
+		{[]string{"node", `C:\npm\node_modules\@mariozechner\pi-coding-agent\dist\cli.js`}, "pi"},
+		{[]string{"bun", "/home/me/.bun/bin/omp"}, "oh-my-pi"},
+		{[]string{"bun", `C:\npm\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js`}, "oh-my-pi"},
+		{[]string{"node", "/opt/homebrew/bin/qwen"}, "qwen-code"},
+		{[]string{`C:\Program Files\nodejs\node.exe`, "--expose-gc", `C:\npm\node_modules\@qwen-code\qwen-code\cli.js`}, "qwen-code"},
+		{[]string{"/home/me/.local/lib/qwen-code/node/bin/node", "/home/me/.local/lib/qwen-code/lib/cli-entry.js"}, "qwen-code"},
+		{[]string{`C:\qwen-code\node\node.exe`, "--expose-gc", `C:\qwen-code\lib\cli.js`}, "qwen-code"},
+		{[]string{"droid"}, "droid"},
+		{[]string{"node", `C:\npm\node_modules\@factory\cli\bin\droid`}, "droid"},
+		{[]string{"node", "/opt/homebrew/bin/cline"}, "cline"},
+		{[]string{"/usr/local/lib/node_modules/cline/bin/.cline"}, "cline"}, // postinstall's cached binary
+		{[]string{`C:\npm\node_modules\@cline\cli-windows-x64\bin\cline.exe`}, "cline"},
+		{[]string{"spf"}, "superfile"},
+		{[]string{"/home/me/.local/share/gh/extensions/gh-dash/gh-dash"}, "gh-dash"},
+		{[]string{"dive", "alpine:latest"}, "dive"},
+		{[]string{"dua", "i"}, "dua"},
+		{[]string{"nvtop"}, "nvtop"},
+		{[]string{"macmon"}, "macmon"},
+		{[]string{"lnav", "/var/log/syslog"}, "lnav"},
+		{[]string{"/usr/bin/python3", "/usr/bin/pgcli", "mydb"}, "pgcli"},
+		{[]string{"/usr/bin/python3 /usr/bin/pgcli postgres://me@db.example/app"}, "pgcli"}, // setproctitle joins argv
+		{[]string{"/usr/bin/python3", "/usr/bin/mycli", "mydb"}, "mycli"},
+
+		{[]string{"pip"}, ""},
+		{[]string{"/home/pi/bin/server"}, ""},
+		{[]string{"python3", "/home/pi/app.py"}, ""},
+		{[]string{"node", "/srv/pi/dist/cli.js"}, ""},
+		{[]string{"node", "/srv/pi-coding-agent/dist/cli.js"}, ""},
+		{[]string{"gh", "dash"}, ""},
+		{[]string{"spfquery"}, ""},
+		{[]string{"dual"}, ""},
+		{[]string{"divergence"}, ""},
+		{[]string{"droidcam"}, ""},
+		{[]string{"node", "/srv/droid/server.js"}, ""},
+		{[]string{"node", "/home/me/.cline/mcp/server.js"}, ""},
+		{[]string{"node", "/src/qwen-code/scripts/build.js"}, ""},
+		{[]string{"nvtop-aggregate"}, ""},
+		{[]string{"python3", "/src/pgcli/setup.py"}, ""},
+		{[]string{"/venvs/pgcli/bin/python", "/srv/app.py"}, ""},
+		{[]string{"less", "/usr/bin/pgcli"}, ""},
+	} {
+		tool, ok := reg.MatchProcess(ProcessInfo{Name: tt.argv[0], Argv0: tt.argv[0], Argv: tt.argv, Cmdline: strings.Join(tt.argv, " ")})
+		if tool.ID != tt.want {
+			t.Errorf("argv %q: got (%q, %v), want %q", tt.argv, tool.ID, ok, tt.want)
+		}
 	}
 }
 

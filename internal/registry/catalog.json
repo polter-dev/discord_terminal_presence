@@ -47,6 +47,64 @@
     "priority": 100
   },
   {
+    "id": "opencode",
+    "display_name": "OpenCode",
+    "match": {
+      "name": "opencode"
+    },
+    "icon_slug": "opencode",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
+    "id": "pi",
+    "display_name": "Pi",
+    "match": {
+      "name": "pi",
+      "regex": "(^|/)@(earendil-works|mariozechner)/pi-coding-agent/"
+    },
+    "priority": 100
+  },
+  {
+    "id": "oh-my-pi",
+    "display_name": "Oh My Pi",
+    "match": {
+      "name": "omp",
+      "regex": "(^|/)@oh-my-pi/pi-coding-agent/"
+    },
+    "priority": 100
+  },
+  {
+    "id": "qwen-code",
+    "display_name": "Qwen Code",
+    "match": {
+      "name": "qwen",
+      "regex": "(^|/)@qwen-code/qwen-code/|(^|/)qwen-code/lib/cli(-entry)?\\.js$"
+    },
+    "icon_slug": "qwen-color",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
+    "id": "droid",
+    "display_name": "Droid",
+    "match": {
+      "name": "droid"
+    },
+    "priority": 100
+  },
+  {
+    "id": "cline",
+    "display_name": "Cline CLI",
+    "match": {
+      "name": "cline",
+      "regex": "(^|/)\\.cline$"
+    },
+    "icon_slug": "cline",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
     "id": "aider",
     "display_name": "aider",
     "match": {
@@ -182,6 +240,14 @@
     "priority": 82
   },
   {
+    "id": "gh-dash",
+    "display_name": "gh-dash",
+    "match": {
+      "name": "gh-dash"
+    },
+    "priority": 82
+  },
+  {
     "id": "yazi",
     "display_name": "Yazi",
     "match": {
@@ -227,6 +293,14 @@
     "display_name": "broot",
     "match": {
       "name": "broot"
+    },
+    "priority": 55
+  },
+  {
+    "id": "superfile",
+    "display_name": "superfile",
+    "match": {
+      "name": "spf"
     },
     "priority": 55
   },
@@ -282,6 +356,22 @@
     "priority": 45
   },
   {
+    "id": "nvtop",
+    "display_name": "nvtop",
+    "match": {
+      "name": "nvtop"
+    },
+    "priority": 45
+  },
+  {
+    "id": "macmon",
+    "display_name": "macmon",
+    "match": {
+      "name": "macmon"
+    },
+    "priority": 45
+  },
+  {
     "id": "k9s",
     "display_name": "k9s",
     "match": {
@@ -310,6 +400,16 @@
     "priority": 55
   },
   {
+    "id": "dive",
+    "display_name": "dive",
+    "match": {
+      "name": "dive"
+    },
+    "icon_slug": "docker",
+    "icon_source": "simpleicons",
+    "priority": 55
+  },
+  {
     "id": "kubectl-tui",
     "display_name": "kubectl tui",
     "match": {
@@ -332,6 +432,14 @@
     "display_name": "gdu",
     "match": {
       "name": "gdu"
+    },
+    "priority": 45
+  },
+  {
+    "id": "dua",
+    "display_name": "dua",
+    "match": {
+      "name": "dua"
     },
     "priority": 45
   },
@@ -430,6 +538,35 @@
     "match": {
       "name": "dust"
     },
+    "priority": 45
+  },
+  {
+    "id": "lnav",
+    "display_name": "lnav",
+    "match": {
+      "name": "lnav"
+    },
+    "priority": 45
+  },
+  {
+    "id": "pgcli",
+    "display_name": "pgcli",
+    "match": {
+      "name": "pgcli",
+      "regex": "(^|\\s|/)pgcli(\\s|$)"
+    },
+    "icon_slug": "postgresql",
+    "icon_source": "simpleicons",
+    "priority": 45
+  },
+  {
+    "id": "mycli",
+    "display_name": "mycli",
+    "match": {
+      "name": "mycli"
+    },
+    "icon_slug": "mysql",
+    "icon_source": "simpleicons",
     "priority": 45
   }
 ]
