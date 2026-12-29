@@ -236,6 +236,13 @@ naming the override in the error text; the default candidate directories and glo
 never consulted in either failure case, so a broken override cannot silently fall through to a
 real running Discord instance.
 
+On Unix, an override that names a directory expands to `<dir>/discord-ipc-0..9`. That check
+uses `os.Stat`, so a symlink to a directory (including macOS `/tmp`) expands too (#699). It
+only chooses which paths to try. An override that is itself a symlink to a socket stays a
+single candidate and is refused by the validator below, and every expanded path goes through
+the same directory, ownership, socket-type, replacement and peer checks
+(`TestDialDiscordIPCOverrideSymlinkedDirectory`).
+
 The Unix socket-candidate validator resolves the candidate's parent directory through
 `filepath.EvalSymlinks` before inspecting it (macOS ships `/tmp` as a symlink to
 `/private/tmp`, so a literal `lstat` of the parent would see a symlink, not a directory, and
