@@ -63,10 +63,38 @@ Qwen Code also match their package path; Qwen's standalone archive runs
 binary as `bin/.cline`, and only that process does the work, so the dotted name must match. On
 Unix pgcli calls `setproctitle`, which joins its argv into one string; its regex therefore
 accepts whitespace around the script path. The rest, `mycli` included, need only the name.
-Oh My Pi, Droid, superfile, dua, nvtop, macmon and lnav have no icon in either source. Simple
-Icons has `pi` (#000000) and `github` (#181717, for gh-dash), but dark marks on transparent
-disappear on Discord's dark card, so they are not used (#511). All nine use the generic mark
-until a logo is hosted.
+Oh My Pi, Droid, superfile, dua, nvtop, macmon, lnav, Crush and Fresh have no icon in either
+source. Simple Icons has `pi` (#000000), but dark marks on transparent disappear on Discord's dark
+card, so it is not used (#511); its `fresh` is another project's brand. All ten use the generic
+mark until a logo is hosted. gh-dash uses the LobeHub `github` icon, which is white, not the
+near-black Simple Icons one (#681).
+
+The seven tools added in #681 share a command name with another program, so each rule separates
+the two. The shapes were read from npm packages, install scripts and Homebrew formulae, not from
+running tools. A built-in needs no `match.name`; a rule with only a regex is valid.
+- Grok Build and Amp have no name on purpose and match only their own install paths. Missed: a
+  custom `GROK_HOME`, a custom `GROK_BIN_DIR` on Windows, a custom `AMP_HOME`, and any install
+  channel the regex does not list. Whether Grok Build's embedded `agent-host` daemon, which runs
+  from the same file, keeps a presence after the TUI exits has not been checked.
+- Kilo CLI matches `kilocode` by name and `kilo` only by path, because antirez/kilo is an editor.
+  npm's cached binary is `bin/.kilo`. Missed: a `kilo` binary placed by hand, for example in
+  `/usr/local/bin`, or run through `KILO_BIN_PATH`.
+- GitHub Copilot CLI excludes AWS Copilot's 14 top-level commands, since both can be
+  `/usr/local/bin/copilot`. This hides GitHub's own `copilot init`, `app`, `version` and
+  `completion`. AWS `copilot` without a command prints help and still matches for that moment.
+- Goose excludes the commands, drivers and flags of pressly/goose, including the driver names
+  `pgx`, `sqlite` and `sqlserver` that its usage text omits. Not excluded: bare `goose` from
+  pressly, its deprecated `vertica` driver, anything it adds later, and the one-shot
+  `goose-lang` translator. The pattern is close to the 200-character regex cap.
+- Crush (Charm) excludes the cargo and build directories of the crush shell, and any login shell
+  (`-crush`). A copy of the shell outside those directories, including under a `CARGO_HOME` not
+  named `cargo`, still matches unless it is a login shell. This reverses the #511 decision to
+  leave Crush out, on the owner's instruction of 2026-12-29.
+- Fresh (the editor) excludes gravityblast/fresh by its Go bin directory and by the `go-build`
+  directory that `go run` uses. A `GOBIN` with no Go directory in its path, such as `~/bin`,
+  still matches.
+- Pi excludes an argument made only of digits, because CLN installs a `pi <digits>` program. A
+  Pi prompt made only of digits is hidden too.
 
 `NewWithCustom` validates custom-tool match and exclusion regex syntax plus Discord-facing
 IDs, display names, resolved image keys/URLs, and buttons before converting entries into

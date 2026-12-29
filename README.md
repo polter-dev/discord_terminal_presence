@@ -399,12 +399,12 @@ icon_source = "simpleicons"
 
 ## Supported tools
 
-`termp` recognizes 64 tools out of the box:
+`termp` recognizes 71 tools out of the box:
 
 | Category | Tools |
 |---|---|
-| AI CLIs | Claude Code, Gemini CLI, Antigravity CLI, Codex CLI, OpenCode, Pi, Oh My Pi, Qwen Code, Droid, Cline CLI, aider, Ollama |
-| Editors | Neovim, Vim, Emacs, Helix, nano, micro, Kakoune |
+| AI CLIs | Claude Code, Gemini CLI, Antigravity CLI, Codex CLI, OpenCode, Pi, Oh My Pi, Qwen Code, Droid, Cline CLI, GitHub Copilot CLI, Grok Build, Goose, Amp, Kilo CLI, Crush, aider, Ollama |
+| Editors | Neovim, Vim, Emacs, Helix, nano, micro, Kakoune, Fresh |
 | Multiplexers | tmux, Zellij, GNU Screen |
 | Git | lazygit, GitUI, tig, gh-dash |
 | Files | Yazi, ranger, nnn, lf, Midnight Commander, broot, superfile |
