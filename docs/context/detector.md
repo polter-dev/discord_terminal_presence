@@ -121,22 +121,24 @@ by PID and creation time, so starts, exits, and PID reuse cannot mix unrelated
 cumulative CPU totals.
 
 The selector keeps a negative match memo (#670): identities that matched no tool on the
-previous scan skip `registry.MatchProcess` on the next one. `noMatchKey` holds every
-input the matcher reads: `Name`, `Exe`, `Argv0` and `Cmdline` as given, plus `argv[0..3]`
-(each bounded with `registry.BoundIdentityField`, as the matcher bounds them) and
-`min(len(argv), 4)`, because an empty argv switches the matcher to `Cmdline` parsing and
-`python -m` depends on the argv length. Later argv entries never change a match. `Exe` is
-left unbounded on purpose: `processIdentity` does not bound it, so the matcher sees all of
-it. The memo is rebuilt every scan from the keys seen (never larger than the live
-process set) and dropped on `Selector.Reconfigure`, so any registry or config reload
-rematches everything. Matched processes, including disabled tools, still take the full
-path every scan. Tests count matcher calls through the package-level `matchProcess`
-seam (`no_match_memo_test.go`); the equivalence test clears `noMatch` before every scan
-of a second selector and compares detections across an exclude flip and a reload.
-`no_match_key_test.go` pins the key itself (#672): identities sharing a `noMatchKey` must
-get the same `MatchProcess` answer, and the `python -m <tool> <subcommand>`, empty-argv
-`Cmdline` and argv-length forms that answer differently must get different keys. It fails
-if the argv cap drops to 3 or 2 entries or `Cmdline` leaves the key.
+previous scan skip `registry.MatchProcess` on the next one. `noMatchKey` holds every input
+the matcher reads: `Name`, `Exe`, `Argv0` and `Cmdline` as given, plus the first
+`registry.MaxMatchArgs` (8) argv entries (each bounded with `registry.BoundIdentityField`,
+as the matcher bounds them) and how many of those exist, because an empty argv switches
+the matcher to `Cmdline` parsing and finding the entrypoint depends on the argv length.
+The matcher steps over runtime flags to reach the script (#676), so the key uses its own
+read limit. Later argv entries never change a match. `Exe` is left unbounded on purpose:
+`processIdentity` does not bound it, so the matcher sees all of it. The memo is rebuilt
+every scan from the keys seen (never larger than the live process set) and dropped on
+`Selector.Reconfigure`, so any registry or config reload rematches everything. Matched
+processes, including disabled tools, still take the full path every scan. Tests count
+matcher calls through the package-level `matchProcess` seam (`no_match_memo_test.go`); the
+equivalence test clears `noMatch` before every scan of a second selector and compares
+detections across an exclude flip and a reload. `no_match_key_test.go` pins the key itself
+(#672): identities sharing a `noMatchKey` must get the same `MatchProcess` answer, and the
+`python -m <tool> <subcommand>`, empty-argv `Cmdline` and argv-length forms that answer
+differently must get different keys. It fails if the argv cap drops below the matcher's
+limit or `Cmdline` leaves the key.
 
 Tmux pane discovery is a lazy per-scan snapshot (#596): constructing an enricher does
 not spawn `tmux`; the first `Detached` lookup queries once and all later lookups in that
