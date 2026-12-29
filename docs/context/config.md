@@ -772,6 +772,15 @@ is resolved once per Watch, so pointing the link at a different directory goes u
 until the watch restarts. `TestWatchReloadsAfterSaveThroughSymlinkedConfig` fails on Linux
 without this change. It passes either way on macOS, so only the ubuntu CI job proves it.
 
+Since #689, when the link **dangles** at the start of Watch (`EvalSymlinks` returns
+not-exist), the target comes from `danglingTarget`, the same helper `Save` uses, so the
+Save or editor that first creates the target reloads, and so do later edits. Before, only
+the link's directory was watched and the daemon ignored the config until restart. A plain
+missing config is not a link, so `danglingTarget` errors and only its own directory is
+watched, as before. A target whose directory does not exist yet is still not watched
+(`Save` refuses that case too); creating it later needs a restart.
+`TestWatchReloadsAfterSaveThroughDanglingSymlink` (Unix-only) fails without this on macOS.
+
 Until #573, `privacyPosture` covered only `enabled`, `show_directory`,
 `directory_basename_only`, and the directory allowlist. `display.collection` and
 `display.small_image` both publish a second running tool's name and icon

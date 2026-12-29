@@ -29,17 +29,50 @@ func TestWatchReloadsAfterSaveThroughSymlinkedConfig(t *testing.T) {
 	if err := Save(cfg, link); err != nil {
 		t.Fatal(err)
 	}
+	waitForReload(t, manager, false, "Save through the symlink")
+}
+
+func waitForReload(t *testing.T, manager *Manager, want bool, after string) {
+	t.Helper()
 	timeout := time.After(3 * time.Second)
 	for {
 		select {
 		case reload := <-manager.Reloads():
-			if reload.Err == nil && !reload.Config.Enabled {
+			if reload.Err == nil && reload.Config.Enabled == want {
 				return
 			}
 		case <-timeout:
-			t.Fatal("no reload within 3s after Save through the symlink; daemon still has enabled=true")
+			t.Fatalf("no reload with enabled=%v within 3s after %s", want, after)
 		}
 	}
+}
+
+// #689: a watch started while the link still dangles must see Save create the
+// target in another directory, and later edits of that target.
+func TestWatchReloadsAfterSaveThroughDanglingSymlink(t *testing.T) {
+	link, target := symlinkedConfig(t)
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	manager := newManagerPathWithHorizon(link, snapshotConfigFile, time.Now, time.Sleep, 50*time.Millisecond)
+	defer manager.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := manager.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Past the startup horizon, only a filesystem event can trigger a reload.
+	waitForReload(t, manager, true, "startup")
+	cfg := Default()
+	cfg.Enabled = false
+	if err := Save(cfg, link); err != nil {
+		t.Fatal(err)
+	}
+	waitForReload(t, manager, false, "Save created the dangling link's target")
+	if err := os.WriteFile(target, []byte("enabled = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForReload(t, manager, true, "editing the target")
 }
 
 func symlinkedConfig(t *testing.T) (link, target string) {
