@@ -96,6 +96,20 @@ running tools. A built-in needs no `match.name`; a rule with only a regex is val
 - Pi excludes an argument made only of digits, because CLN installs a `pi <digits>` program. A
   Pi prompt made only of digits is hidden too.
 
+Hermes Agent (#683) has no name on purpose. On Linux it renames its process to `hermes`, which is
+also the name of the IBC relayer and of Meta's JavaScript engine, and the relayer's guide installs
+to `~/.hermes/bin/hermes`. The rule therefore matches the bundled Python under `hermes/tools/`, the
+`hermes` script inside a `hermes-agent` directory, and that directory's own Python. The Linux
+shapes were captured from real installs; macOS was checked with stand-ins and Windows was
+only read from source.
+- Its launcher runs inline code (`-I -c`), so a session has no script entrypoint. The exclude
+  hides `.py` scripts and pytest, because a clone's test environment is built from the same
+  bundled Python and resolves to the same executable.
+- Missed: a custom `HERMES_HOME` whose folder is not named `hermes` or `.hermes`, a custom
+  `HERMES_RUNTIME_DIR`, pipx or uv on macOS with Homebrew's Python (it replaces argv0 with its
+  own path), `pip install` into an arbitrary virtualenv, and pipx or uv on Windows.
+- One-off commands such as `hermes update` look like a session while they run.
+
 `NewWithCustom` validates custom-tool match and exclusion regex syntax plus Discord-facing
 IDs, display names, resolved image keys/URLs, and buttons before converting entries into
 runtime tools. Config loading calls the same validation boundary, so a malformed
@@ -158,8 +172,8 @@ two) rather than calling `regexp.Compile` directly. Before #577, a user-supplied
 no length bound: RE2 rules out catastrophic backtracking, but match cost is still
 `O(len(input) x len(program))`, and a compiled program's size scales with pattern length,
 so a 240-byte value could expand into a roughly 4000-state program costing about 44ms per
-process per scan. `MaxCustomRegexLength` (200 runes, well above the largest built-in
-catalog regex) bounds that indirectly by bounding the source. `compileUserRegex` also
+process per scan. `MaxCustomRegexLength` (200 runes; built-in catalog regexes go through
+the same cap) bounds that indirectly by bounding the source. `compileUserRegex` also
 compiles the raw value standalone before wrapping it in `"(?i:" + value + ")"`: a value
 that is not a valid regex on its own, such as `a)|(.*`, could otherwise compile
 successfully by closing the wrapper group early. Harmless today, but rejected so the raw
