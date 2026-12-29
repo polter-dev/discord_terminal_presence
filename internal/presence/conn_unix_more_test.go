@@ -185,6 +185,78 @@ func TestDialDiscordIPCOverrideAuthoritative(t *testing.T) {
 	}
 }
 
+// TestDialDiscordIPCOverrideSymlinkedDirectory reproduces #699: an override
+// naming a symlink to a directory must expand like the directory itself, while
+// every socket and directory check still applies behind the link.
+func TestDialDiscordIPCOverrideSymlinkedDirectory(t *testing.T) {
+	// Keeps the socket paths under the Unix length limit. t.TempDir nests its
+	// directories two levels down, out of reach of the global /tmp/*/ glob.
+	t.Setenv("TMPDIR", "/tmp")
+	base := t.TempDir()
+	mkdir := func(name string) string {
+		dir := filepath.Join(base, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	symlink := func(target, name string) string {
+		link := filepath.Join(base, name)
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		return link
+	}
+	listen := func(dir string) string {
+		path := filepath.Join(dir, "discord-ipc-0")
+		listener, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		return path
+	}
+
+	realDir := mkdir("real")
+	socketPath := listen(realDir)
+	fakeDir := mkdir("fake")
+	symlink(socketPath, filepath.Join("fake", "discord-ipc-0"))
+	openDir := mkdir("open")
+	listen(openDir)
+	if err := os.Chmod(openDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		override string
+		wantErr  string
+	}{
+		{"connects through a symlinked directory", symlink(realDir, "l1"), ""},
+		{"refuses a symlinked socket in a symlinked directory", symlink(fakeDir, "l2"), "discord-ipc-0: candidate is not a Unix socket"},
+		{"refuses an override that is a symlinked socket", symlink(socketPath, "l3"), "l3: candidate is not a Unix socket"},
+		{"refuses a world-writable directory behind a symlink", symlink(openDir, "l4"), "discord-ipc-0: socket directory is world-writable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DISCORD_IPC_PATH", tt.override)
+			conn, err := dialDiscordIPC(context.Background())
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("dialDiscordIPC: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 // TestDialDiscordIPCRejectsRelativeOverrideAsError proves a non-absolute
 // DISCORD_IPC_PATH is a hard error (not a logged "override ignored") and that
 // the default candidate search is never consulted in that case either.

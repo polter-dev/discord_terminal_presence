@@ -82,7 +82,7 @@ func dialDiscordIPC(ctx context.Context) (net.Conn, error) {
 		if !filepath.IsAbs(override) {
 			return nil, fmt.Errorf("%w: DISCORD_IPC_PATH %q is not an absolute path", ErrDiscordIPCOverrideInvalid, override)
 		}
-		if conn := tryCandidates(discordIPCOverrideCandidates(override, os.Lstat)); conn != nil {
+		if conn := tryCandidates(discordIPCOverrideCandidates(override, os.Stat)); conn != nil {
 			return conn, nil
 		}
 		if err := ctx.Err(); err != nil {
@@ -194,12 +194,15 @@ func dialErrorProvesEndpoint(err error) bool {
 	}
 }
 
-func discordIPCOverrideCandidates(value string, lstat func(string) (os.FileInfo, error)) []string {
+// discordIPCOverrideCandidates takes a stat that follows symlinks, so an
+// override naming a symlinked directory (macOS /tmp) still expands. It only
+// picks paths to try: validateSocketCandidate still refuses a symlinked socket.
+func discordIPCOverrideCandidates(value string, stat func(string) (os.FileInfo, error)) []string {
 	if value == "" || !filepath.IsAbs(value) {
 		return nil
 	}
 	value = filepath.Clean(value)
-	info, err := lstat(value)
+	info, err := stat(value)
 	if err != nil || !info.IsDir() {
 		return []string{value}
 	}
