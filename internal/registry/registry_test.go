@@ -842,6 +842,7 @@ func TestEmbeddedCatalogEveryBuiltInMatchesGenuineInvocation(t *testing.T) {
 		{name: "kilocode", id: "kilo-cli"},
 		{name: "crush", id: "crush"},
 		{name: "fresh", id: "fresh"},
+		{name: "hermes", exe: "/home/me/.hermes/tools/python-3.14.9+20261021-linux-arm64/bin/python3.14", id: "hermes-agent"},
 	}
 
 	if got, want := len(tests), len(reg.Tools()); got != want {
@@ -1121,6 +1122,77 @@ func TestEmbeddedCatalogSharedNameTools(t *testing.T) {
 		if tool.ID != tt.want {
 			t.Errorf("exe %q argv %q: got (%q, %v), want %q", tt.exe, tt.argv, tool.ID, ok, tt.want)
 		}
+	}
+}
+
+// TestEmbeddedCatalogHermesAgent covers #683. On Linux, Hermes Agent renames its
+// process to "hermes", the name of two other programs, so name is given apart
+// from exe. The Linux rows were captured from live processes.
+func TestEmbeddedCatalogHermesAgent(t *testing.T) {
+	reg, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		storePy    = "/home/me/.hermes/tools/python-3.14.9+20261021-linux-arm64/bin/python3"
+		macStorePy = "/Users/me/.hermes/tools/python-3.14.9+20261021-darwin-arm64/bin/python3"
+		winStorePy = `C:\Users\me\AppData\Local\hermes\tools\python-3.14.9+20261021-windows-x64\python.exe`
+		brew       = "/home/linuxbrew/.linuxbrew/Cellar/"
+		macPy      = "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+		macBrew    = "/opt/homebrew/Cellar/hermes-agent/1.1.2/libexec/bin/hermes"
+		clone      = "/home/me/src/hermes-agent/"
+		bootstrap  = "import os, sys, runpy; import hermes_bootstrap"
+	)
+	for _, tt := range []struct {
+		label, name, exe string
+		argv             []string
+		want             string
+	}{
+		{"install script, classic", "hermes", storePy + ".14", []string{storePy, "-I", "-c", bootstrap}, "hermes-agent"},
+		{"install script, TUI parent", "hermes", storePy + ".14", []string{storePy, "-I", "-c", bootstrap, "--tui"}, "hermes-agent"},
+		{"Homebrew, classic", "hermes", brew + "python@3.14/3.14.7/bin/python3.14", []string{brew + "hermes-agent/1.1.2/libexec/bin/python", brew + "hermes-agent/1.1.2/libexec/bin/hermes"}, "hermes-agent"},
+		{"Homebrew, TUI parent", "hermes", brew + "python@3.14/3.14.7/bin/python3.14", []string{brew + "hermes-agent/1.1.2/libexec/bin/python", brew + "hermes-agent/1.1.2/libexec/bin/hermes", "--tui"}, "hermes-agent"},
+		{"PyPI via uv", "hermes", "/usr/bin/python3.11", []string{"/home/me/.local/share/uv/tools/hermes-agent/bin/python", "/home/me/.local/bin/hermes"}, "hermes-agent"},
+		// Not captured from Hermes Agent: macOS from stand-ins at the same paths, Windows from the installer source.
+		{"macOS install script", "python3.14", macStorePy + ".14", []string{macStorePy, "-I", "-c", bootstrap}, "hermes-agent"},
+		{"macOS Homebrew", "Python", macPy, []string{macPy, macBrew}, "hermes-agent"},
+		{"Windows install script", "python.exe", winStorePy, []string{winStorePy, "-I", "-c", bootstrap}, "hermes-agent"},
+
+		// The IBC relayer's guide installs it inside ~/.hermes.
+		{"relayer, guide path", "hermes", "/home/me/.hermes/bin/hermes", []string{"/home/me/.hermes/bin/hermes", "start"}, ""},
+		{"relayer, cargo", "hermes", "/home/me/.cargo/bin/hermes", []string{"hermes", "start"}, ""},
+		{"JavaScript engine REPL", "hermes", "/home/me/build/bin/hermes", []string{"./bin/hermes"}, ""},
+		{"unrelated inline Python", "python3", "/usr/bin/python3.14", []string{"python3", "-I", "-c", "print(1)"}, ""},
+		// A clone's .venv is built from the store Python, which is then the resolved exe.
+		{"clone, pytest", "python3.14", storePy + ".14", []string{clone + ".venv/bin/python", "-m", "pytest", "tests"}, ""},
+		{"clone, pytest script", "pytest", storePy + ".14", []string{clone + ".venv/bin/python", clone + ".venv/bin/pytest"}, ""},
+		{"clone, test runner", "python3.14", storePy + ".14", []string{clone + ".venv/bin/python", clone + "scripts/run_tests_parallel.py", "tests"}, ""},
+		{"clone, other Python", "python3.14", "/usr/bin/python3.14", []string{clone + "venv/bin/python", "-m", "pytest"}, ""},
+		{"installed checkout, pytest", "python3.14", "/usr/bin/python3.14", []string{"/home/me/.hermes/hermes-agent/venv/bin/python", "-m", "pytest"}, ""},
+
+		// Deliberate misses: these paths do not name Hermes Agent, and "hermes" alone is not enough.
+		{"custom HERMES_HOME", "hermes", "/opt/agent/tools/python-3.14.9+20261021-linux-arm64/bin/python3.14", []string{"/opt/agent/tools/python-3.14.9+20261021-linux-arm64/bin/python3", "-I", "-c", bootstrap}, ""},
+		// Homebrew's Python replaces argv[0] with its own path, which drops the pipx or uv directory.
+		{"macOS pipx, Homebrew Python", "Python", macPy, []string{macPy, "/Users/me/.local/bin/hermes"}, ""},
+		{"pip install in a virtualenv", "hermes", "/usr/bin/python3.14", []string{"/home/me/venv/bin/python", "/home/me/venv/bin/hermes"}, ""},
+		// Deliberate: the rule knows no Windows virtualenv layout, because none was captured.
+		{"Windows uv", "python.exe", `C:\Python314\python.exe`, []string{`C:\Users\me\AppData\Roaming\uv\tools\hermes-agent\Scripts\python.exe`, `C:\Users\me\.local\bin\hermes.exe`}, ""},
+		// Deliberate: a one-off command looks like a session while it runs.
+		{"hermes update", "hermes", storePy + ".14", []string{storePy, "-I", "-c", bootstrap, "update"}, "hermes-agent"},
+	} {
+		t.Run(tt.label, func(t *testing.T) {
+			tool, ok := reg.MatchProcess(ProcessInfo{
+				Name:    tt.name,
+				Exe:     tt.exe,
+				Argv0:   tt.argv[0],
+				Argv:    tt.argv,
+				Cmdline: strings.Join(tt.argv, " "),
+			})
+			if tool.ID != tt.want {
+				t.Errorf("exe %q argv %q: got (%q, %v), want %q", tt.exe, tt.argv, tool.ID, ok, tt.want)
+			}
+		})
 	}
 }
 

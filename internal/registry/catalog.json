@@ -169,6 +169,17 @@
     "priority": 100
   },
   {
+    "id": "hermes-agent",
+    "display_name": "Hermes Agent",
+    "match": {
+      "regex": "(^|/)\\.?hermes/tools/python-[^/]+/(bin/)?python[\\d.]*(\\.exe)?$|(^|/)hermes-agent/([^/]+/)*bin/hermes(\\.exe)?$|/(tools|venvs|\\.hermes)/hermes-agent/(venv/)?bin/python[\\d.]*$"
+    },
+    "exclude": "(\\.py|(^|/)pytest(\\.exe)?)$",
+    "icon_slug": "hermesagent",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
     "id": "aider",
     "display_name": "aider",
     "match": {
