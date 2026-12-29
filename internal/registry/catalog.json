@@ -63,6 +63,7 @@
       "name": "pi",
       "regex": "(^|/)@(earendil-works|mariozechner)/pi-coding-agent/"
     },
+    "exclude": "^[0-9]+$",
     "priority": 100
   },
   {
@@ -102,6 +103,69 @@
     },
     "icon_slug": "cline",
     "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
+    "id": "github-copilot-cli",
+    "display_name": "GitHub Copilot CLI",
+    "match": {
+      "name": "copilot",
+      "regex": "(^|/)@github/copilot/"
+    },
+    "exclude": "^(init|docs|app|env|svc|job|task|run|storage|secret|version|completion|pipeline|deploy)$",
+    "icon_slug": "githubcopilot",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
+    "id": "grok-build",
+    "display_name": "Grok Build",
+    "match": {
+      "regex": "(^|/)\\.grok/(bin|downloads)/(grok|agent|gork)[^/]*$|(^|/)@xai-official/grok[^/]*/bin/grok[^/]*$"
+    },
+    "icon_slug": "grok",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
+    "id": "goose",
+    "display_name": "Goose",
+    "match": {
+      "name": "goose"
+    },
+    "exclude": "^(-.*|(up|down)(-to)?|up-by-one|redo|reset|status|version|init|create|env|fix|validate|beta|postgres|pgx|(my|ms|azure)sql|sqlserver|sqlite3?|spanner|redshift|tidb|clickhouse|ydb|starrocks|turso)$",
+    "icon_slug": "goose",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
+    "id": "amp",
+    "display_name": "Amp",
+    "match": {
+      "regex": "(^|/)\\.amp/bin/amp(\\.exe)?$|(^|/)@ampcode/cli[^/]*/(bin/)?amp(\\.exe)?$|(^|/)Cellar/ampcode/[^/]+/bin/amp$"
+    },
+    "icon_slug": "amp-color",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
+    "id": "kilo-cli",
+    "display_name": "Kilo CLI",
+    "match": {
+      "name": "kilocode",
+      "regex": "(^|/)(@kilocode/cli[^/]*/bin/\\.?kilo|\\.kilo/bin/kilo|Cellar/kilo/[^/]+/libexec/kilo|usr/lib/kilo/kilo)(\\.exe)?$"
+    },
+    "icon_slug": "kilocode",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
+    "id": "crush",
+    "display_name": "Crush",
+    "match": {
+      "name": "crush"
+    },
+    "exclude": "(^|/)(\\.?cargo/bin|target/(debug|release))/crush(\\.exe)?$|^-crush$",
     "priority": 100
   },
   {
@@ -190,6 +254,15 @@
     "priority": 75
   },
   {
+    "id": "fresh",
+    "display_name": "Fresh",
+    "match": {
+      "name": "fresh"
+    },
+    "exclude": "(^|/)(\\.?go(lang|path)?/(.*/)?bin|go-build[0-9]*/.+)/fresh(\\.exe)?$",
+    "priority": 75
+  },
+  {
     "id": "tmux",
     "display_name": "tmux",
     "match": {
@@ -245,6 +318,8 @@
     "match": {
       "name": "gh-dash"
     },
+    "icon_slug": "github",
+    "icon_source": "lobehub",
     "priority": 82
   },
   {

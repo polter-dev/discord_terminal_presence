@@ -37,8 +37,8 @@ const (
 	// with pattern length: #577 measured a 240-byte value expanding to a
 	// roughly 4000-state program, costing about 44ms per process, per scan,
 	// against a long process identity string. This cap keeps the compiled
-	// program small enough that one user regex cannot dominate a scan. The
-	// largest built-in catalog regex is well under 150 characters.
+	// program small enough that one user regex cannot dominate a scan.
+	// Built-in catalog regexes go through the same cap.
 	MaxCustomRegexLength = 200
 
 	// IconSourceSimpleIcons resolves a Simple Icons slug to a raster PNG. Discord activity

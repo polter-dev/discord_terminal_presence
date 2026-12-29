@@ -768,6 +768,7 @@ func TestEmbeddedCatalogEveryBuiltInMatchesGenuineInvocation(t *testing.T) {
 
 	tests := []struct {
 		name string
+		exe  string // defaults to /usr/local/bin/<name>
 		id   string
 	}{
 		{name: "claude", id: "claude-code"},
@@ -834,6 +835,13 @@ func TestEmbeddedCatalogEveryBuiltInMatchesGenuineInvocation(t *testing.T) {
 		{name: "lnav", id: "lnav"},
 		{name: "pgcli", id: "pgcli"},
 		{name: "mycli", id: "mycli"},
+		{name: "copilot", id: "github-copilot-cli"},
+		{name: "grok", exe: "/home/me/.grok/downloads/grok-linux-x86_64", id: "grok-build"},
+		{name: "goose", id: "goose"},
+		{name: "amp", exe: "/home/me/.amp/bin/amp", id: "amp"},
+		{name: "kilocode", id: "kilo-cli"},
+		{name: "crush", id: "crush"},
+		{name: "fresh", id: "fresh"},
 	}
 
 	if got, want := len(tests), len(reg.Tools()); got != want {
@@ -841,9 +849,13 @@ func TestEmbeddedCatalogEveryBuiltInMatchesGenuineInvocation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.id, func(t *testing.T) {
+			exe := tt.exe
+			if exe == "" {
+				exe = "/usr/local/bin/" + tt.name
+			}
 			tool, ok := reg.MatchProcess(ProcessInfo{
 				Name:    tt.name,
-				Exe:     "/usr/local/bin/" + tt.name,
+				Exe:     exe,
 				Cmdline: tt.name,
 				Argv0:   tt.name,
 			})
@@ -918,6 +930,196 @@ func TestEmbeddedCatalogApprovedToolLaunchShapes(t *testing.T) {
 		tool, ok := reg.MatchProcess(ProcessInfo{Name: tt.argv[0], Argv0: tt.argv[0], Argv: tt.argv, Cmdline: strings.Join(tt.argv, " ")})
 		if tool.ID != tt.want {
 			t.Errorf("argv %q: got (%q, %v), want %q", tt.argv, tool.ID, ok, tt.want)
+		}
+	}
+}
+
+// TestEmbeddedCatalogSharedNameTools covers #681: tools whose command name
+// another program also uses. exe is the resolved path the OS reports, which is
+// the link target when the command is a symlink.
+func TestEmbeddedCatalogSharedNameTools(t *testing.T) {
+	reg, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		node    = "/usr/bin/node"
+		winNode = `C:\Program Files\nodejs\node.exe`
+	)
+	for _, tt := range []struct {
+		exe  string
+		argv []string
+		want string
+	}{
+		// GitHub Copilot CLI: install script, Homebrew cask, Windows, npm loader and its child.
+		{"/home/me/.local/bin/copilot", []string{"copilot"}, "github-copilot-cli"},
+		{"/usr/local/bin/copilot", []string{"copilot", "--resume"}, "github-copilot-cli"},
+		{"/opt/homebrew/Caskroom/copilot-cli/1.0.129/copilot", []string{"copilot", "-p", "explain"}, "github-copilot-cli"},
+		{`C:\Users\me\copilot.exe`, []string{"copilot.exe"}, "github-copilot-cli"},
+		{node, []string{"node", "/usr/local/bin/copilot"}, "github-copilot-cli"},
+		{winNode, []string{"node", `C:\npm\node_modules\@github\copilot\npm-loader.js`}, "github-copilot-cli"},
+		{"/usr/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-x64/copilot", []string{"/usr/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-x64/copilot"}, "github-copilot-cli"},
+		// AWS Copilot shares /usr/local/bin/copilot, so only its commands tell it apart.
+		{"/usr/local/bin/copilot", []string{"copilot", "svc", "logs", "--follow"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "svc", "exec"}, ""},
+		{"/opt/homebrew/Cellar/copilot/1.34.1/bin/copilot", []string{"copilot", "deploy"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "docs"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "env", "ls"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "job", "logs"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "task", "run"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "run", "local"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "storage", "init"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "secret", "init"}, ""},
+		{"/usr/local/bin/copilot", []string{"copilot", "pipeline", "status"}, ""},
+		// Deliberate: GitHub's own init, app, version and completion are hidden, because AWS uses the same words.
+		{"/home/me/.local/bin/copilot", []string{"copilot", "init"}, ""},
+		{"/home/me/.local/bin/copilot", []string{"copilot", "app"}, ""},
+		{"/home/me/.local/bin/copilot", []string{"copilot", "version"}, ""},
+		{"/home/me/.local/bin/copilot", []string{"copilot", "completion", "zsh"}, ""},
+		{winNode, []string{"node", `C:\npm\node_modules\@github\copilot\npm-loader.js`, "init"}, ""},
+		// Deliberate: AWS Copilot without a command prints help and exits, so it is left matching.
+		{"/opt/homebrew/Cellar/copilot/1.34.1/bin/copilot", []string{"copilot"}, "github-copilot-cli"},
+
+		// Grok Build: stock and unified installers, Windows copies, npm global and local installs.
+		{"/home/me/.grok/downloads/grok-linux-x86_64", []string{"grok"}, "grok-build"},
+		{"/Users/me/.grok/downloads/grok-macos-aarch64", []string{"agent"}, "grok-build"},
+		{"/home/me/.grok/downloads/agent-host-0.1.7567-linux-x86_64", []string{"gork"}, "grok-build"},
+		{`C:\Users\me\.grok\bin\grok.exe`, []string{"grok"}, "grok-build"},
+		{`C:\Users\me\.grok\bin\agent.exe`, []string{"agent"}, "grok-build"},
+		{`C:\Users\me\.grok\bin\gork.exe`, []string{"gork"}, "grok-build"},
+		{"/home/me/.grok/bin/grok-1.0.122", []string{"/home/me/.grok/bin/grok"}, "grok-build"},
+		{"/srv/app/node_modules/@xai-official/grok/bin/grok-native", []string{"grok"}, "grok-build"},
+		{"/srv/app/node_modules/@xai-official/grok-linux-x64/bin/grok", []string{"grok"}, "grok-build"},
+		{winNode, []string{"node", `C:\npm\node_modules\@xai-official\grok\bin\grok`}, "grok-build"},
+		{"/opt/homebrew/Cellar/grok/0.9.2_2/bin/grok", []string{"grok", "-f", "grok.conf"}, ""},
+		{"/usr/bin/grok", []string{"grok"}, ""},
+		{node, []string{"node", "/usr/local/bin/grok"}, ""}, // community @vibe-kit/grok-cli
+		{winNode, []string{"node", `C:\npm\node_modules\@vibe-kit\grok-cli\dist\index.js`}, ""},
+		{"/usr/local/bin/agent", []string{"agent"}, ""},
+		// Deliberate: a custom GROK_HOME or, on Windows, GROK_BIN_DIR is missed.
+		{"/opt/xai/bin/grok-1.0.122", []string{"grok"}, ""},
+		{`D:\tools\grok.exe`, []string{"grok"}, ""},
+
+		// Goose: install script, Homebrew, Windows.
+		{"/home/me/.local/bin/goose", []string{"goose"}, "goose"},
+		{"/home/me/.local/bin/goose", []string{"goose", "session"}, "goose"},
+		{"/opt/homebrew/Cellar/block-goose-cli/1.64.0/bin/goose", []string{"goose", "run", "-t", "hi"}, "goose"},
+		{`C:\Users\me\.local\bin\goose.exe`, []string{"goose", "configure"}, "goose"},
+		// pressly/goose always starts with a command, a flag or a driver.
+		{"/opt/homebrew/Cellar/goose/3.30.2/bin/goose", []string{"goose", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "up-by-one"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "up-to", "20240101000000"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "down"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "down-to", "0"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "redo"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "reset"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "status"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "validate"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "-dir", "migrations", "postgres", "dsn", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "--dir=migrations", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "postgres", "dsn", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "mysql", "dsn", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "mssql", "dsn", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "azuresql", "dsn", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "sqlite3", "foo.db", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "clickhouse", "dsn", "up"}, ""},
+		// Accepted by pressly/goose but missing from its usage text.
+		{"/home/me/go/bin/goose", []string{"goose", "pgx", "dsn", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "sqlite", "foo.db", "up"}, ""},
+		{"/home/me/go/bin/goose", []string{"goose", "sqlserver", "dsn", "up"}, ""},
+		// Deliberate: without arguments it prints usage and exits, so it is left matching.
+		{"/home/me/go/bin/goose", []string{"goose"}, "goose"},
+
+		// Amp: install scripts, npm, Homebrew tap.
+		{"/home/me/.amp/bin/amp", []string{"amp"}, "amp"},
+		{`C:\Users\me\.amp\bin\amp.exe`, []string{"amp"}, "amp"},
+		{"/usr/lib/node_modules/@ampcode/cli/bin/amp", []string{"amp"}, "amp"},
+		{`C:\npm\node_modules\@ampcode\cli\bin\amp.exe`, []string{`C:\npm\node_modules\@ampcode\cli\bin\amp.exe`}, "amp"},
+		{"/usr/lib/node_modules/@sourcegraph/amp/node_modules/@ampcode/cli/bin/amp", []string{"amp"}, "amp"},
+		{"/usr/lib/node_modules/@ampcode/cli/node_modules/@ampcode/cli-linux-x64/amp", []string{"amp"}, "amp"},
+		{"/opt/homebrew/Cellar/ampcode/0.0.1798574443-g31ef3f/bin/amp", []string{"amp"}, "amp"},
+		// The amp text editor.
+		{"/opt/homebrew/Cellar/amp/0.7.1/bin/amp", []string{"amp", "notes.txt"}, ""},
+		{"/home/me/.cargo/bin/amp", []string{"amp"}, ""},
+		{"/usr/bin/amp", []string{"amp"}, ""},
+		// Deliberate: a custom AMP_HOME is missed.
+		{"/opt/amp-home/bin/amp", []string{"amp"}, ""},
+
+		// Kilo CLI: npm launcher and native child, install script, Homebrew tap, AUR.
+		{node, []string{"node", "/usr/local/bin/kilocode"}, "kilo-cli"},
+		{winNode, []string{"node", `C:\npm\node_modules\@kilocode\cli\bin\kilo`}, "kilo-cli"},
+		{"/usr/lib/node_modules/@kilocode/cli/bin/.kilo", []string{"/usr/lib/node_modules/@kilocode/cli/bin/.kilo"}, "kilo-cli"},
+		{"/usr/lib/node_modules/@kilocode/cli-linux-x64-baseline-musl/bin/kilo", []string{"kilo"}, "kilo-cli"},
+		{`C:\npm\node_modules\@kilocode\cli-windows-x64\bin\kilo.exe`, []string{"kilo.exe"}, "kilo-cli"},
+		{"/home/me/.kilo/bin/kilo", []string{"kilo"}, "kilo-cli"},
+		{`C:\Users\me\.kilo\bin\kilo.exe`, []string{"kilo"}, "kilo-cli"},
+		{"/opt/homebrew/Cellar/kilo/7.11.3/libexec/kilo", []string{"/opt/homebrew/Cellar/kilo/7.11.3/libexec/kilo"}, "kilo-cli"},
+		{"/usr/lib/kilo/kilo", []string{"/usr/lib/kilo/kilo"}, "kilo-cli"},
+		// antirez/kilo, the tutorial editor.
+		{"/usr/bin/kilo", []string{"kilo", "main.c"}, ""},
+		{"/home/me/src/kilo/kilo", []string{"./kilo", "main.c"}, ""},
+		// Deliberate: a Kilo CLI binary placed by hand looks like the editor and is missed.
+		{"/usr/local/bin/kilo", []string{"kilo"}, ""},
+
+		// Crush: Homebrew, distro package, go install, npm launcher and its child.
+		{"/opt/homebrew/Caskroom/crush/1.2.1/crush", []string{"crush"}, "crush"},
+		{"/usr/bin/crush", []string{"crush", "run", "hi"}, "crush"},
+		{"/home/me/go/bin/crush", []string{"crush"}, "crush"},
+		{`C:\Users\me\crush.exe`, []string{"crush"}, "crush"},
+		{node, []string{"node", "/usr/local/bin/crush"}, "crush"},
+		{"/usr/lib/node_modules/@charmland/crush/bin/crush", []string{"/usr/lib/node_modules/@charmland/crush/bin/crush"}, "crush"},
+		{`C:\npm\node_modules\@charmland\crush\bin\crush.exe`, []string{`C:\npm\node_modules\@charmland\crush\bin\crush.exe`}, "crush"},
+		// The crush shell, installed only with cargo, and any copy used as a login shell.
+		{"/home/me/.cargo/bin/crush", []string{"crush"}, ""},
+		{`C:\Users\me\.cargo\bin\crush.exe`, []string{"crush"}, ""},
+		{"/opt/cargo/bin/crush", []string{"crush"}, ""}, // custom CARGO_HOME
+		{"/home/me/src/crush/target/release/crush", []string{"./target/release/crush"}, ""},
+		{"/home/me/src/crush/target/debug/crush", []string{"target/debug/crush"}, ""},
+		{"/usr/local/bin/crush", []string{"-crush"}, ""},
+		// Deliberate gap: a copy outside a cargo directory that is not a login shell still matches.
+		{"/usr/local/bin/crush", []string{"crush"}, "crush"},
+		{"/opt/rust/bin/crush", []string{"crush"}, "crush"},
+
+		// Fresh editor: install script, Homebrew, cargo, distro package, npm launcher and its child.
+		{"/home/me/.local/share/fresh-editor/fresh", []string{"fresh", "main.go"}, "fresh"},
+		{"/opt/homebrew/Cellar/fresh-editor/0.5.13/bin/fresh", []string{"fresh"}, "fresh"},
+		{"/home/me/.cargo/bin/fresh", []string{"fresh"}, "fresh"},
+		{"/usr/bin/fresh", []string{"fresh"}, "fresh"},
+		{`C:\Users\me\fresh.exe`, []string{"fresh"}, "fresh"},
+		{node, []string{"node", "/usr/local/bin/fresh"}, "fresh"},
+		{"/usr/lib/node_modules/@fresh-editor/fresh-editor/bin/fresh", []string{"/usr/lib/node_modules/@fresh-editor/fresh-editor/bin/fresh"}, "fresh"},
+		{`C:\npm\node_modules\@fresh-editor\fresh-editor\bin\fresh.exe`, []string{`C:\npm\node_modules\@fresh-editor\fresh-editor\bin\fresh.exe`}, "fresh"},
+		{"/usr/bin/fresh", []string{"fresh", "/home/me/go/src/app/main.go"}, "fresh"},
+		// gravityblast/fresh, a Go live-reload runner: go install layouts and go run.
+		{"/home/me/go/bin/fresh", []string{"fresh"}, ""},
+		{`C:\Users\me\go\bin\fresh.exe`, []string{"fresh"}, ""},
+		{"/go/bin/fresh", []string{"fresh", "-c", "runner.conf"}, ""}, // golang Docker image
+		{"/home/me/.go/bin/fresh", []string{"fresh"}, ""},
+		{"/home/me/gopath/bin/fresh", []string{"fresh"}, ""},
+		{"/home/me/.asdf/installs/golang/1.24.0/packages/bin/fresh", []string{"fresh"}, ""},
+		{"/home/me/.local/share/mise/installs/go/1.24.0/bin/fresh", []string{"fresh"}, ""},
+		{"/tmp/go-build123/b001/exe/fresh", []string{"/tmp/go-build123/b001/exe/fresh"}, ""},
+		{"/Users/me/Library/Caches/go-build/81/81b38e-d/fresh", []string{"/Users/me/Library/Caches/go-build/81/81b38e-d/fresh"}, ""},
+		// Deliberate gap: a GOBIN with no Go directory in its path still matches.
+		{"/home/me/bin/fresh", []string{"fresh"}, "fresh"},
+		{"/home/me/.local/bin/fresh", []string{"fresh"}, "fresh"},
+
+		// CLN's pi prints digits. Deliberate: a Pi prompt made only of digits is hidden with it.
+		{"/opt/homebrew/Cellar/cln/1.3.7/bin/pi", []string{"pi", "100000000"}, ""},
+		{"/usr/bin/pi", []string{"pi", "100000000"}, ""},
+		{"/usr/local/bin/pi", []string{"pi", "fix 3 bugs"}, "pi"},
+		{node, []string{"node", "/usr/local/bin/pi", "-p", "42"}, "pi"},
+	} {
+		tool, ok := reg.MatchProcess(ProcessInfo{
+			Name:    normalizeName(tt.exe),
+			Exe:     tt.exe,
+			Argv0:   tt.argv[0],
+			Argv:    tt.argv,
+			Cmdline: strings.Join(tt.argv, " "),
+		})
+		if tool.ID != tt.want {
+			t.Errorf("exe %q argv %q: got (%q, %v), want %q", tt.exe, tt.argv, tool.ID, ok, tt.want)
 		}
 	}
 }
