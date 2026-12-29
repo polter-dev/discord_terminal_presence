@@ -399,18 +399,19 @@ icon_source = "simpleicons"
 
 ## Supported tools
 
-`termp` recognizes 49 tools out of the box:
+`termp` recognizes 64 tools out of the box:
 
 | Category | Tools |
 |---|---|
-| AI CLIs | Claude Code, Gemini CLI, Antigravity CLI, Codex CLI, aider, Ollama |
+| AI CLIs | Claude Code, Gemini CLI, Antigravity CLI, Codex CLI, OpenCode, Pi, Oh My Pi, Qwen Code, Droid, Cline CLI, aider, Ollama |
 | Editors | Neovim, Vim, Emacs, Helix, nano, micro, Kakoune |
 | Multiplexers | tmux, Zellij, GNU Screen |
-| Git | lazygit, GitUI, tig |
-| Files | Yazi, ranger, nnn, lf, Midnight Commander, broot |
-| Monitors | htop, btop, Glances, bottom, gtop, bpytop |
-| Containers / K8s | k9s, lazydocker, ctop, kubectl tui |
-| Disk & tasks | ncdu, gdu, Taskwarrior, calcurse |
+| Git | lazygit, GitUI, tig, gh-dash |
+| Files | Yazi, ranger, nnn, lf, Midnight Commander, broot, superfile |
+| Monitors | htop, btop, Glances, bottom, gtop, bpytop, nvtop, macmon |
+| Containers / K8s | k9s, lazydocker, ctop, dive, kubectl tui |
+| Disk & tasks | ncdu, gdu, dua, Taskwarrior, calcurse |
+| Databases & logs | pgcli, mycli, lnav |
 | Messaging & media | NeoMutt, WeeChat, Irssi, cmus, ncmpcpp, spotify-tui, spotify_player |
 | Network & utilities | gping, bandwhich, dust |
 
