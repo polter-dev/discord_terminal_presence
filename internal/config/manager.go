@@ -2,6 +2,8 @@ package config
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -350,7 +352,11 @@ func (m *Manager) Watch(ctx context.Context) error {
 	// on the link's directory never sees, so watch the target too.
 	// shortcut: resolved once per Watch, so retargeting the link to another directory goes unseen until restart.
 	target := filepath.Clean(m.path)
-	if resolved, err := filepath.EvalSymlinks(m.path); err == nil && resolved != target {
+	resolved, err := filepath.EvalSymlinks(m.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		resolved, err = danglingTarget(m.path) // Save creates this file (#689); a plain missing config errors here and stays unresolved
+	}
+	if err == nil && resolved != target {
 		target = resolved
 		if targetDir := filepath.Dir(target); targetDir != dir {
 			if err := watcher.Add(targetDir); err != nil {
