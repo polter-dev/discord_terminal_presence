@@ -724,6 +724,7 @@ func TestEmbeddedCatalogSampleMatches(t *testing.T) {
 		name string
 		id   string
 	}{
+		{name: "agy", id: "antigravity-cli"},
 		{name: "nvim", id: "nvim"},
 		{name: "vim", id: "vim"},
 		{name: "lazygit", id: "lazygit"},
@@ -771,6 +772,7 @@ func TestEmbeddedCatalogEveryBuiltInMatchesGenuineInvocation(t *testing.T) {
 	}{
 		{name: "claude", id: "claude-code"},
 		{name: "gemini", id: "gemini-cli"},
+		{name: "agy", id: "antigravity-cli"},
 		{name: "codex", id: "codex-cli"},
 		{name: "aider", id: "aider"},
 		{name: "ollama", id: "ollama"},

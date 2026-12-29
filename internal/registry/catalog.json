@@ -25,6 +25,16 @@
     "priority": 100
   },
   {
+    "id": "antigravity-cli",
+    "display_name": "Antigravity CLI",
+    "match": {
+      "name": "agy"
+    },
+    "icon_slug": "antigravity-color",
+    "icon_source": "lobehub",
+    "priority": 100
+  },
+  {
     "id": "codex-cli",
     "display_name": "Codex CLI",
     "match": {
