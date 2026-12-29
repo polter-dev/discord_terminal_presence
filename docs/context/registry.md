@@ -42,7 +42,9 @@ trailing-separator, case, and shell-interpreter inputs.
 Built-ins are embedded and custom entries with an existing ID replace that built-in.
 Regexes are compiled once and case-insensitively. Image resolution prefers explicit URL,
 key, then configured icon source, with the self-hosted generic mark as fallback; flagship
-tools use explicit self-hosted URLs.
+tools use explicit self-hosted URLs. Antigravity CLI (`agy`, a native binary, so exact name
+only) is a separate built-in from `gemini-cli` and uses the LobeHub `antigravity-color`
+icon because no self-hosted logo exists for it (#674).
 
 `NewWithCustom` validates custom-tool match and exclusion regex syntax plus Discord-facing
 IDs, display names, resolved image keys/URLs, and buttons before converting entries into
