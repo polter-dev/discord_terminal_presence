@@ -2149,6 +2149,115 @@ func TestRunReconfigureDoesNotDisarmScanFailureClear(t *testing.T) {
 	}
 }
 
+// TestRunReconfigureEmitsAfterFailedScans pins that the emission a reload owes
+// survives failed scans: the selected IDs are unchanged, so nothing else would
+// ever publish the new metadata (#688). Clearing presence at the threshold
+// settles that debt, so recovery from there debounces as usual.
+func TestRunReconfigureEmitsAfterFailedScans(t *testing.T) {
+	registryNamed := func(name string) *registry.Registry {
+		t.Helper()
+		reg, err := registry.New(registry.Tool{
+			ID: "my-tool", DisplayName: name, Match: registry.MatchSpec{Name: "my-tool"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reg
+	}
+	healthy := processListResult{processes: []Process{{
+		Owned: true, Pid: 9, Name: "my-tool", Cwd: "/project",
+		CreateTime: time.Date(2026, 9, 9, 3, 4, 5, 0, time.UTC),
+	}}}
+
+	for failures := 1; failures <= ScanFailureClearThreshold; failures++ {
+		t.Run(fmt.Sprintf("%d failed", failures), func(t *testing.T) {
+			lister := newControlledLister()
+			det, err := New(registryNamed("Old Name"), lister, Config{ScanInterval: time.Hour, DebounceCycles: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			det.presenceStatePath = filepath.Join(t.TempDir(), "presence.json")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ch := det.Run(ctx)
+			waitForCall := func() {
+				t.Helper()
+				select {
+				case <-lister.calls:
+				case <-time.After(time.Second):
+					t.Fatal("timed out waiting for process scan")
+				}
+			}
+			// Returns once the next scan has started, so any emission from
+			// this one is already buffered.
+			completeScan := func(result processListResult) *Detection {
+				t.Helper()
+				lister.results <- result
+				waitForCall()
+				select {
+				case detection := <-ch:
+					return &detection
+				default:
+					return nil
+				}
+			}
+
+			waitForCall()
+			lister.results <- healthy
+			select {
+			case initial := <-ch:
+				if initial.Tool.DisplayName != "Old Name" {
+					t.Fatalf("initial detection = %#v, want Old Name", initial)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("timed out waiting for initial detection")
+			}
+
+			if err := det.Reconfigure(ctx, registryNamed("New Name"), Config{ScanInterval: time.Millisecond, DebounceCycles: 2}); err != nil {
+				t.Fatal(err)
+			}
+			waitForCall()
+			for i := 1; i <= failures; i++ {
+				got := completeScan(processListResult{err: errors.New("transient process scan failure")})
+				if i < ScanFailureClearThreshold && got != nil {
+					t.Fatalf("failed scan %d emitted %#v", i, *got)
+				}
+				if i == ScanFailureClearThreshold && (got == nil || !got.None) {
+					t.Fatalf("threshold scan emitted %v, want none", got)
+				}
+			}
+			if failures == ScanFailureClearThreshold {
+				if got := completeScan(healthy); got != nil {
+					t.Fatalf("first recovery scan skipped debounce: %#v", *got)
+				}
+			}
+			got := completeScan(healthy)
+			if got == nil || got.Tool.DisplayName != "New Name" {
+				t.Fatalf("recovery detection = %v, want New Name", got)
+			}
+			if got := completeScan(healthy); got != nil {
+				t.Fatalf("forced emission repeated: %#v", *got)
+			}
+
+			// Wait for the shutdown episode save before TempDir is removed.
+			cancel()
+			lister.results <- healthy
+			for {
+				select {
+				case _, ok := <-ch:
+					if !ok {
+						return
+					}
+				case <-lister.calls:
+					lister.results <- healthy
+				case <-time.After(time.Second):
+					t.Fatal("timed out waiting for detector shutdown")
+				}
+			}
+		})
+	}
+}
+
 func TestRunEmitsDebouncedSequenceAndClosesOnCancel(t *testing.T) {
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	lister := newChannelLister(
