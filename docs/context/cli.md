@@ -1009,3 +1009,5 @@ fixes in the same window:
 entry point. Release automation depends on GitHub Actions and GoReleaser.
 
 **Open questions / TODO:** Implement and live-verify non-Windows daemon control transport.
+
+`termp completion -v uninstall` treats `uninstall` as the completion action even when `-v` comes first. Fish completion offers `-v`/`--verbose` only for subcommands that accept it, matching bash and zsh (#696).

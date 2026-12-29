@@ -610,8 +610,17 @@ func currentDaemonPID() int {
 }
 
 func completion(args []string) error {
-	if len(args) > 0 && args[0] == "uninstall" {
-		return completionUninstall(args[1:])
+	// "uninstall" may follow flags, as in "completion -v uninstall" (#696).
+	for i, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "uninstall" {
+			rest := make([]string, 0, len(args)-1)
+			rest = append(rest, args[:i]...)
+			rest = append(rest, args[i+1:]...)
+			return completionUninstall(rest)
+		}
 	}
 
 	fs := flag.NewFlagSet("completion", flag.ContinueOnError)
@@ -683,6 +692,7 @@ func supportedCompletionShell(shell string) bool {
 
 func completionScript(shell string) (string, error) {
 	commands := strings.Join(commandNames(), " ")
+	verboseCommands := verboseCompletionCommands()
 	connectCase := ""
 	if connectSupported {
 		connectCase = `    connect)
@@ -854,7 +864,7 @@ compdef _termp termp
 		if connectSupported {
 			b.WriteString("complete -c termp -n '__fish_seen_subcommand_from connect' -l force -d 'reconnect even when already connected'\n")
 		}
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from " + commands + "' -s v -l verbose -d 'enable verbose logging'\n")
+		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from " + verboseCommands + "' -s v -l verbose -d 'enable verbose logging'\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from init' -s v -l verbose -d 'enable verbose logging'\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from " + commands + "' -s h -l help -d 'show help'\n")
 		return b.String(), nil
@@ -3368,4 +3378,21 @@ func configMissing(path string) bool {
 
 func isConfigMissingError(err error) bool {
 	return errors.Is(err, os.ErrNotExist)
+}
+
+// verboseCompletionCommands lists the subcommands whose fish completion may
+// offer -v/--verbose. install, uninstall, disable, enable, autostart and config
+// reject that flag, matching the bash and zsh completions (#696).
+func verboseCompletionCommands() string {
+	skip := map[string]bool{
+		"install": true, "uninstall": true, "disable": true,
+		"enable": true, "autostart": true, "config": true,
+	}
+	var keep []string
+	for _, name := range commandNames() {
+		if !skip[name] {
+			keep = append(keep, name)
+		}
+	}
+	return strings.Join(keep, " ")
 }
