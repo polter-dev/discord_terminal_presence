@@ -277,12 +277,12 @@ type Selector struct {
 var matchProcess = (*registry.Registry).MatchProcess
 
 // noMatchKey holds every input registry.MatchProcess reads. The matcher looks
-// at argv[0..3] and whether argv is empty or shorter than four entries, and
+// at the first registry.MaxMatchArgs argv entries and how many of them exist, and
 // bounds each argv entry it reads, so later entries never change the answer.
 type noMatchKey struct {
 	name, exe, argv0, cmdline string
 	argc                      int
-	argv                      [4]string
+	argv                      [registry.MaxMatchArgs]string
 }
 
 func newNoMatchKey(proc Process) noMatchKey {

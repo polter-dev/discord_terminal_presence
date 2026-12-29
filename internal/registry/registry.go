@@ -74,23 +74,6 @@ var shellInterpreterNames = map[string]struct{}{
 	"pwsh":       {},
 }
 
-var toolInterpreterNames = map[string]struct{}{
-	"bun":     {},
-	"deno":    {},
-	"node":    {},
-	"nodejs":  {},
-	"perl":    {},
-	"php":     {},
-	"pypy":    {},
-	"pypy3":   {},
-	"python":  {},
-	"python2": {},
-	"python3": {},
-	"ruby":    {},
-}
-
-var versionedPythonInterpreterPattern = regexp.MustCompile(`^(python\d+(\.\d+)*|pypy\d*(\.\d+)*)$`)
-
 // Button is a Discord activity button definition owned by a tool entry.
 type Button struct {
 	Label string
@@ -539,17 +522,13 @@ func processMatchIdentity(process ProcessInfo) ([]string, string) {
 		return identities, ""
 	}
 
-	argv0 := BoundIdentityField(argv[0])
 	entrypointIndex := 0
-	if isToolInterpreter(argv0) {
-		entrypointIndex = 1
-		if len(argv) > 2 && isPythonInterpreter(argv0) && argv[1] == "-m" {
-			entrypointIndex = 2
+	if flags, ok := toolInterpreterFlags(BoundIdentityField(argv[0])); ok {
+		entrypointIndex = flags.entrypointIndex(argv)
+		if entrypointIndex == 0 {
+			return identities, ""
 		}
-		if entrypointIndex < len(argv) {
-			entrypoint := BoundIdentityField(argv[entrypointIndex])
-			identities = uniqueNonEmpty(append(identities, entrypoint)...)
-		}
+		identities = uniqueNonEmpty(append(identities, BoundIdentityField(argv[entrypointIndex]))...)
 	}
 
 	subcommandIndex := entrypointIndex + 1
@@ -573,17 +552,6 @@ func uniqueNonEmpty(values ...string) []string {
 		unique = append(unique, value)
 	}
 	return unique
-}
-
-func isToolInterpreter(candidate string) bool {
-	name := strings.ToLower(normalizeName(candidate))
-	_, ok := toolInterpreterNames[name]
-	return ok || versionedPythonInterpreterPattern.MatchString(name)
-}
-
-func isPythonInterpreter(candidate string) bool {
-	return strings.HasPrefix(strings.ToLower(normalizeName(candidate)), "python") ||
-		strings.HasPrefix(strings.ToLower(normalizeName(candidate)), "pypy")
 }
 
 func isShellInterpreterProcess(process ProcessInfo) bool {

@@ -25,6 +25,16 @@ its eager field bounding to the same helper while preserving raw structured `Arg
 other consumers. Python and PyPy wrappers accept tightly anchored numeric version suffixes
 such as `python3.12`; interpreter-like prefixes such as `pythonish-tool` are not wrappers.
 
+The entrypoint is the first argument after the runtime's own leading flags (#676): Gemini
+CLI relaunches itself as `node --max-old-space-size=N .../gemini`. `runtime_flags.go` lists,
+per runtime, the flags that take a separate value (`-r module`, skipped with the value) and
+the flags that mean there is no script (`-e code`, so nothing after them is a surface). An
+unlisted flag is taken to stand alone, so a missing value-taking flag would promote its value
+to entrypoint: add it to the table. Flags whose value is ambiguous end the search, because a
+miss is better than a false presence. Subcommands such as `deno run` and `bun run` are not
+flags and are still read as the entrypoint. The matcher reads at most `MaxMatchArgs` (8)
+argv entries, subcommand included; the detector's no-match memo keys on that constant.
+
 Structured argv from the detector is authoritative. If unavailable, the registry parses
 the command line into argv as a fallback. Generic shell interpreters are rejected, and
 the catalog intentionally avoids ubiquitous names such as shells, `ssh`, `node`,
