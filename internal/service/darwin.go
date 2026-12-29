@@ -26,6 +26,10 @@ func (s darwinService) install(exe string, launch, force bool) (State, error) {
 	if status.ForeignTask && !force {
 		return status, foreignTaskError(status.Message)
 	}
+	if launch && status.ForeignTask {
+		// Status reports a foreign job as not loaded; rollback needs the live state.
+		status.Loaded = s.loadedState(context.Background())
+	}
 	path, err := launchAgentPath()
 	if err != nil {
 		return State{Supported: true}, err
@@ -247,15 +251,20 @@ func (s darwinService) StatusContext(ctx context.Context) State {
 		state.Loaded = "false"
 		return state
 	}
-	if out, err := runStatusCommand(ctx, s.runner, "launchctl", "print", "gui/"+currentUID()+"/"+Label); err == nil {
-		state.Loaded = "true"
-		_ = out
-	} else if isLaunchctlServiceNotFoundError(out) {
-		state.Loaded = "false"
-	} else {
-		state.Loaded = "unknown"
-	}
+	state.Loaded = s.loadedState(ctx)
 	return state
+}
+
+func (s darwinService) loadedState(ctx context.Context) string {
+	out, err := runStatusCommand(ctx, s.runner, "launchctl", "print", "gui/"+currentUID()+"/"+Label)
+	switch {
+	case err == nil:
+		return "true"
+	case isLaunchctlServiceNotFoundError(out):
+		return "false"
+	default:
+		return "unknown"
+	}
 }
 
 func (s darwinService) load(path string) error {

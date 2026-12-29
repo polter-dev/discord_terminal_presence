@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -2052,6 +2053,150 @@ func TestUnixForceMutatesForeignDefinitions(t *testing.T) {
 			}
 			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("forced Uninstall() left definition behind: %v", err)
+			}
+		})
+	}
+}
+
+// #700: Status() reports a foreign definition as not loaded and not enabled, so
+// a forced takeover has to probe the live state itself for rollback to put back
+// what was there before.
+func TestUnixForceRollbackRestoresForeignActivation(t *testing.T) {
+	failed := scriptedRunnerResult{out: "Operation not permitted\n", err: errors.New("exit status 5")}
+	darwinPath := filepath.Join("Library", "LaunchAgents", Label+".plist")
+	linuxPath := filepath.Join(".config", "systemd", "user", ServiceName)
+	printCall := "launchctl print gui/" + userID() + "/" + Label
+	bootoutCall := "launchctl bootout gui/" + userID() + " PATH"
+	bootstrapCall := "launchctl bootstrap gui/" + userID() + " PATH"
+	loadCall := "launchctl load -w PATH"
+	enabledCall := "systemctl --user is-enabled " + ServiceName
+	activeCall := "systemctl --user is-active " + ServiceName
+	reloadCall := "systemctl --user daemon-reload"
+	enableNowCall := "systemctl --user enable --now " + ServiceName
+	disableNowCall := "systemctl --user disable --now " + ServiceName
+	enableCall := "systemctl --user enable " + ServiceName
+	startCall := "systemctl --user start " + ServiceName
+	darwinFailedInstall := []string{printCall, bootoutCall, bootstrapCall, loadCall, bootoutCall}
+	linuxFailedInstall := []string{enabledCall, activeCall, reloadCall, enableNowCall, disableNowCall, reloadCall}
+
+	tests := []struct {
+		name     string
+		goos     string
+		readOnly bool
+		probes   map[string]scriptedRunnerResult
+		want     []string
+		wantErr  string
+	}{
+		{
+			name:    "darwin running",
+			goos:    "darwin",
+			probes:  map[string]scriptedRunnerResult{printCall: {out: "service data\n"}},
+			want:    append(slices.Clone(darwinFailedInstall), bootstrapCall),
+			wantErr: "restored and reloaded, presence is unaffected",
+		},
+		{
+			name:     "darwin running, plist write fails",
+			goos:     "darwin",
+			readOnly: true,
+			probes:   map[string]scriptedRunnerResult{printCall: {out: "service data\n"}},
+			want:     []string{printCall, bootoutCall, bootstrapCall},
+			wantErr:  "restored and reloaded, presence is unaffected",
+		},
+		{
+			name:    "darwin not running",
+			goos:    "darwin",
+			probes:  map[string]scriptedRunnerResult{printCall: {out: "Could not find service\n", err: errors.New("exit status 113")}},
+			want:    darwinFailedInstall,
+			wantErr: "it was not running before this attempt",
+		},
+		{
+			name:    "darwin unknown",
+			goos:    "darwin",
+			probes:  map[string]scriptedRunnerResult{printCall: failed},
+			want:    darwinFailedInstall,
+			wantErr: "the previous autostart activation state for " + Label + " could not be determined",
+		},
+		{
+			name:   "linux enabled and active",
+			goos:   "linux",
+			probes: map[string]scriptedRunnerResult{enabledCall: {out: "enabled\n"}, activeCall: {out: "active\n"}},
+			want:   append(slices.Clone(linuxFailedInstall), enableCall, startCall),
+		},
+		{
+			name:   "linux disabled but active",
+			goos:   "linux",
+			probes: map[string]scriptedRunnerResult{enabledCall: {out: "disabled\n"}, activeCall: {out: "active\n"}},
+			want:   append(slices.Clone(linuxFailedInstall), startCall),
+		},
+		{
+			name:   "linux disabled and inactive",
+			goos:   "linux",
+			probes: map[string]scriptedRunnerResult{enabledCall: {out: "disabled\n"}, activeCall: {out: "inactive\n"}},
+			want:   linuxFailedInstall,
+		},
+		{
+			name:    "linux unknown",
+			goos:    "linux",
+			probes:  map[string]scriptedRunnerResult{enabledCall: failed, activeCall: failed},
+			want:    linuxFailedInstall,
+			wantErr: linuxUnknownPriorStateWarning,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.readOnly && os.Geteuid() == 0 {
+				t.Skip("root ignores file modes")
+			}
+			home := fakeHome(t)
+			dir := t.TempDir()
+			newExe, oldExe := filepath.Join(dir, "new", "termp"), filepath.Join(dir, "old", "termp")
+			path, build := filepath.Join(home, darwinPath), BuildLaunchAgentPlist
+			if tt.goos == "linux" {
+				path, build = filepath.Join(home, linuxPath), BuildSystemdUnit
+			}
+			original, err := build(oldExe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mode := os.FileMode(0o644)
+			if tt.readOnly {
+				mode = 0o444
+			}
+			if err := os.WriteFile(path, original, mode); err != nil {
+				t.Fatal(err)
+			}
+			// Only the first activation, the replacement's, fails.
+			results := map[string][]scriptedRunnerResult{strings.Replace(loadCall, "PATH", path, 1): {failed}, enableNowCall: {failed}}
+			if !tt.readOnly {
+				results[strings.Replace(bootstrapCall, "PATH", path, 1)] = []scriptedRunnerResult{failed}
+			}
+			for call, result := range tt.probes {
+				results[call] = []scriptedRunnerResult{result}
+			}
+			runner := &sequenceRunner{results: results}
+			manager := Manager{GOOS: tt.goos, Runner: runner, Executable: newExe}
+
+			state := manager.Status()
+			if !state.ForeignTask || state.Installed || state.Loaded != "false" || state.Enabled != "false" || len(runner.calls) != 0 {
+				t.Fatalf("Status() = %+v, calls %#v; want the unprobed foreign report", state, runner.calls)
+			}
+
+			_, err = manager.Install(newExe, true)
+			for i, call := range runner.calls {
+				runner.calls[i] = strings.ReplaceAll(call, path, "PATH")
+			}
+			if !slices.Equal(runner.calls, tt.want) {
+				t.Errorf("Install() calls = %q\nwant %q", runner.calls, tt.want)
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("Install() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if got, readErr := os.ReadFile(path); readErr != nil || string(got) != string(original) {
+				t.Errorf("definition after failed install = %q, %v; want the previous one", got, readErr)
 			}
 		})
 	}

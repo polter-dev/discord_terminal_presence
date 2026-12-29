@@ -23,6 +23,10 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	if status.ForeignTask && !force {
 		return status, foreignTaskError(status.Message)
 	}
+	if status.ForeignTask {
+		// Status reports a foreign unit as disabled and inactive; rollback needs the live state.
+		status.Enabled, status.Loaded = s.activationState(context.Background())
+	}
 	path, err := systemdUnitPath()
 	if err != nil {
 		return State{Supported: true}, err
@@ -251,11 +255,16 @@ func (s linuxService) StatusContext(ctx context.Context) State {
 	} else if os.IsNotExist(err) {
 		state.Installed = false
 	}
-	out, _ := runStatusCommand(ctx, s.runner, "systemctl", "--user", "is-enabled", ServiceName)
-	state.Enabled = systemctlState(out, "enabled", "disabled", "static", "masked", "linked")
-	out, _ = runStatusCommand(ctx, s.runner, "systemctl", "--user", "is-active", ServiceName)
-	state.Loaded = systemctlState(out, "active", "inactive", "failed", "activating", "deactivating")
+	state.Enabled, state.Loaded = s.activationState(ctx)
 	return state
+}
+
+func (s linuxService) activationState(ctx context.Context) (enabled, active string) {
+	out, _ := runStatusCommand(ctx, s.runner, "systemctl", "--user", "is-enabled", ServiceName)
+	enabled = systemctlState(out, "enabled", "disabled", "static", "masked", "linked")
+	out, _ = runStatusCommand(ctx, s.runner, "systemctl", "--user", "is-active", ServiceName)
+	active = systemctlState(out, "active", "inactive", "failed", "activating", "deactivating")
+	return enabled, active
 }
 
 func systemctlState(out []byte, documented ...string) string {

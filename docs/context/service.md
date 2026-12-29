@@ -34,6 +34,12 @@ the install error names the affected service plus the native status command to c
 Only states known to have been active or enabled are restored during rollback, and
 reactivation failures are joined into the install error so incomplete rollback is visible
 (#527).
+`Status()` reports any foreign definition as not loaded and not enabled without asking the
+service manager, and callers rely on that. A forced takeover therefore probes the live state
+itself (`loadedState` on macOS, `activationState` on Linux, the same helpers `StatusContext`
+uses) before replacing the definition, as Windows already did, so rollback restores a foreign
+service that was running or enabled, leaves one that was off alone, and warns when the state
+is unknown (#700).
 Linux enablement and activation are two independent dimensions, so an unknown reading of
 one of them is reported and left alone without discarding the other one: a unit known to
 have been active is still restarted, and a unit known to have been enabled is still
