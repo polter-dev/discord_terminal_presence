@@ -245,8 +245,6 @@
     "match": {
       "name": "gh-dash"
     },
-    "icon_slug": "github",
-    "icon_source": "simpleicons",
     "priority": 82
   },
   {

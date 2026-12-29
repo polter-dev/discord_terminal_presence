@@ -63,8 +63,10 @@ Qwen Code also match their package path; Qwen's standalone archive runs
 binary as `bin/.cline`, and only that process does the work, so the dotted name must match. On
 Unix pgcli calls `setproctitle`, which joins its argv into one string; its regex therefore
 accepts whitespace around the script path. The rest, `mycli` included, need only the name.
-Pi, Oh My Pi, Droid, superfile, dua, nvtop, macmon and lnav have no icon in either source and
-use the generic mark until a logo is hosted.
+Oh My Pi, Droid, superfile, dua, nvtop, macmon and lnav have no icon in either source. Simple
+Icons has `pi` (#000000) and `github` (#181717, for gh-dash), but dark marks on transparent
+disappear on Discord's dark card, so they are not used (#511). All nine use the generic mark
+until a logo is hosted.
 
 `NewWithCustom` validates custom-tool match and exclusion regex syntax plus Discord-facing
 IDs, display names, resolved image keys/URLs, and buttons before converting entries into
