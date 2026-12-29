@@ -95,6 +95,10 @@ func RenderCard(s CardState, st CardStyles) string {
 func writeActivity(b *strings.Builder, activity *presence.Activity, now time.Time, st CardStyles) {
 	name := terminaltext.Sanitize(activity.LargeImage.Text)
 	if name == "" {
+		// display.tool_name = false clears the image but still publishes Name.
+		name = terminaltext.Sanitize(activity.Name)
+	}
+	if name == "" {
 		name = "unknown tool"
 	}
 	b.WriteString(st.Title.Render(name))
