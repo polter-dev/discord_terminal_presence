@@ -43,8 +43,14 @@ is unknown (#700).
 Linux writes the unit through `replaceUnit`: a temporary directory beside the unit, then a
 rename. An in-place write truncated the unit first, so a full disk left it empty, and the
 ownership check then refused a plain retry (#712). `replaceUnit` keeps what the in-place write
-did: a new unit's mode follows the umask, an existing unit keeps its mode, a symlinked unit is
-written through the link, and a read-only unit is refused. `restoreDefinition`, which rolls
+did: a new unit's mode follows the umask, an existing unit keeps its mode, a link to an existing
+regular file is written through, and a read-only unit is refused. It still writes in place,
+without the full-disk guarantee, when the unit resolves to a non-regular file (a masked unit
+links to `/dev/null`, and root's rename would replace the device), when the folder refuses the
+temporary directory with a permission error, and when the rename reports `EBUSY` (a bind-mounted
+unit). A full disk never takes that fallback. Known limits of the rename: a dangling link is
+replaced by a regular file, a hard link is broken, and the unit becomes owned by the installing
+user. `restoreDefinition`, which rolls
 back a later `daemon-reload` or `enable` failure, still writes in place, and so does the macOS
 plist write. `linux_write_test.go` stands in for the full disk with a zero `RLIMIT_FSIZE`, so
 it runs on macOS and Linux.

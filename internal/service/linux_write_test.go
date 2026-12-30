@@ -153,3 +153,71 @@ func TestLinuxInstallReplacesUnitInPlace(t *testing.T) {
 		}
 	})
 }
+
+// A masked unit is a link to /dev/null, and root may rename over a device. A
+// FIFO stands in for it; replaceUnit is called directly because reading the
+// FIFO for the snapshot would block.
+func TestReplaceUnitKeepsNonRegularTarget(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "device")
+	if err := syscall.Mkfifo(target, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Holding both ends open keeps the write from blocking.
+	fifo, err := os.OpenFile(target, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fifo.Close()
+	path := filepath.Join(dir, ServiceName)
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceUnit(path, []byte("unit"), definitionSnapshot{mode: before.Mode(), exists: true}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Lstat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || after.Mode() != before.Mode() {
+		t.Errorf("non-regular target was replaced: mode %v, was %v", after.Mode(), before.Mode())
+	}
+}
+
+func TestLinuxInstallWritesUnitInReadOnlyFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	const exe = "/opt/termp/termp"
+	fakeHome(t)
+	path, err := systemdUnitPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := BuildSystemdUnit(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append([]byte("# old\n"), want...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if _, err := (Manager{GOOS: "linux", Runner: activeUnitRunner(), Executable: exe}).Install(exe, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(want) {
+		t.Errorf("unit = %q, %v; want the new definition", got, err)
+	}
+}
