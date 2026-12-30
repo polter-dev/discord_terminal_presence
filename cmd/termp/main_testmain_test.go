@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -64,6 +67,15 @@ var hostEnviron []string
 // case-insensitive, so os.Setenv("APPDATA", ...) here is read by
 // os.UserConfigDir's internal Getenv("AppData") on a real Windows host.
 func TestMain(m *testing.M) {
+	// The daemon executable is this binary under test, so a launch would rerun
+	// the suite and multiply (#744). Refuse to launch, and refuse to be launched.
+	refused := errors.New("starting a daemon is refused under go test (#744)")
+	if slices.Contains(os.Args, "--"+detachedChildFlag) {
+		fmt.Fprintln(os.Stderr, refused)
+		os.Exit(1)
+	}
+	startDetachedProcess = func(*exec.Cmd) error { return refused }
+	execDaemon = func(string, []string, []string) error { return refused }
 	hostEnviron = os.Environ()
 	testRoot, err := os.MkdirTemp("", "termp-test-cache")
 	if err != nil {

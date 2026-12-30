@@ -34,7 +34,8 @@ func configureDetachedProcess(command *exec.Cmd) {
 	}
 }
 
-func startDetachedProcess(command *exec.Cmd) error {
+// startDetachedProcess is a variable so that TestMain can refuse it (#744).
+var startDetachedProcess = func(command *exec.Cmd) error {
 	configureDetachedProcess(command)
 	return command.Start()
 }
