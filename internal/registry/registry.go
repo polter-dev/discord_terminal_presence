@@ -433,7 +433,8 @@ func (r *Registry) Match(name string) (Tool, bool) {
 // MatchProcess returns the highest-priority matching tool for process identity fields.
 func (r *Registry) MatchProcess(process ProcessInfo) (Tool, bool) {
 	tool, ok := r.matchProcess(splitProcessTitle(process, false))
-	if !ok && titleArgument.MatchString(process.Argv0) {
+	// With arguments, neither call splits argv0, so the answer would be the same.
+	if !ok && !HasArguments(process.Argv) && titleArgument.MatchString(process.Argv0) {
 		tool, ok = r.matchProcess(splitProcessTitle(process, true))
 	}
 	return tool, ok
@@ -586,7 +587,7 @@ func splitProcessTitle(process ProcessInfo, longestPath bool) ProcessInfo {
 	loc := titleArgument.FindStringIndex(title)
 	// A folder such as "Code -old" looks the same in an untouched argv0, but
 	// setproctitle blanks the other entries and the title starts with the program.
-	if loc == nil || (len(process.Argv) > 1 && strings.Join(process.Argv[1:], "") != "") {
+	if loc == nil || HasArguments(process.Argv) {
 		return process
 	}
 	program := title[:max(loc[0], pathEnd(title, longestPath))]

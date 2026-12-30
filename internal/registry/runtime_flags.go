@@ -14,7 +14,7 @@ const MaxMatchArgs = 8
 // HasArguments reports whether any argument after argv[0] is non-empty. It is
 // the one fact MatchProcess takes from entries past MaxMatchArgs, so the memo
 // keys on it too: a rewritten process title leaves no arguments (#837).
-// splitProcessTitle must ask exactly this; it still does so with its own join (#835).
+// splitProcessTitle and the memo key must both call it, so they cannot differ (#835).
 func HasArguments(argv []string) bool {
 	return len(argv) > 1 && slices.ContainsFunc(argv[1:], func(arg string) bool { return arg != "" })
 }
