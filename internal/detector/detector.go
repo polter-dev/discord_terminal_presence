@@ -278,16 +278,19 @@ var matchProcess = (*registry.Registry).MatchProcess
 
 // noMatchKey holds every input registry.MatchProcess reads. The matcher looks
 // at the first registry.MaxMatchArgs argv entries and how many of them exist, and
-// bounds each argv entry it reads, so later entries never change the answer.
+// bounds each argv entry it reads. Later entries, and what bounding cuts, change
+// the answer only through registry.HasArguments.
 type noMatchKey struct {
 	name, exe, argv0, cmdline string
 	argc                      int
+	hasArguments              bool
 	argv                      [registry.MaxMatchArgs]string
 }
 
 func newNoMatchKey(proc Process) noMatchKey {
 	key := noMatchKey{name: proc.Name, exe: proc.Exe, argv0: proc.Argv0, cmdline: proc.Cmdline}
 	key.argc = min(len(proc.Argv), len(key.argv))
+	key.hasArguments = registry.HasArguments(proc.Argv)
 	for i := range key.argc {
 		key.argv[i] = registry.BoundIdentityField(proc.Argv[i])
 	}

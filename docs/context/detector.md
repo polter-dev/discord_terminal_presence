@@ -127,7 +127,9 @@ the matcher reads: `Name`, `Exe`, `Argv0` and `Cmdline` as given, plus the first
 as the matcher bounds them) and how many of those exist, because an empty argv switches
 the matcher to `Cmdline` parsing and finding the entrypoint depends on the argv length.
 The matcher steps over runtime flags to reach the script (#676), so the key uses its own
-read limit. Later argv entries never change a match. `Exe` is left unbounded on purpose:
+read limit. The later entries, and what bounding cuts from the first ones, change a match
+only through `registry.HasArguments`: a title-rewriting process has no non-empty argument
+(`splitProcessTitle`), so the key holds that fact too (#837). `Exe` is left unbounded on purpose:
 `processIdentity` does not bound it, so the matcher sees all of it. The memo is rebuilt
 every scan from the keys seen (never larger than the live process set) and dropped on
 `Selector.Reconfigure`, so any registry or config reload rematches everything. Matched
@@ -137,8 +139,9 @@ equivalence test clears `noMatch` before every scan of a second selector and com
 detections across an exclude flip and a reload. `no_match_key_test.go` pins the key itself
 (#672): identities sharing a `noMatchKey` must get the same `MatchProcess` answer, and the
 `python -m <tool> <subcommand>`, empty-argv `Cmdline` and argv-length forms that answer
-differently must get different keys. It fails if the argv cap drops below the matcher's
-limit or `Cmdline` leaves the key.
+differently must get different keys. `TestNoMatchKeyDecidesTheMatch` checks the same rule over
+about 38,000 generated identities, and fails if any input leaves the key. If the matcher starts
+to read something new, add it to the key and to that generator.
 The memo outlives the scan, so a truncated field in a key must not share memory with the
 full command line: `BoundIdentityField` copies it (#730). `identity_retention_test.go`
 measures this with real processes on macOS and Linux. The full `Argv` and the joined

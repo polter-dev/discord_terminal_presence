@@ -42,7 +42,8 @@ differences: Node's `--check` only parses the script while Bun's still runs it, 
 single-dash word such as `-expose-gc` is one V8 flag, never bundled letters (`-pe` is the
 exception). `_` in a long flag's name is read as `-`, as Node does. Subcommands such as `deno run` and `bun run` are not
 flags and are still read as the entrypoint. The matcher reads at most `MaxMatchArgs` (8)
-argv entries, subcommand included; the detector's no-match memo keys on that constant.
+argv entries, subcommand included; the detector's no-match memo keys on that constant and on
+`HasArguments`, the only fact `splitProcessTitle` takes from later entries (#837).
 
 Structured argv from the detector is authoritative. Only if it is unavailable does the registry
 parse the command line into argv, and take argv0 from it, as a fallback. The detector joins argv
