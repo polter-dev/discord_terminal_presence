@@ -84,6 +84,15 @@ other invalid config does (consistent with #462's fail-closed handling), without
 scan itself ever taking more than linear time regardless of how deep the (rejected) nesting
 claims to be.
 
+Dots nest tables too, so the same scan also counts the dots in dotted keys and table headers
+and rejects more than `maxTOMLNestingDepth` of them on one path (#737). Until then a 30 KB
+`a.a.a... = 1` or `[a.a.a...]` had bracket depth 0 or 1, passed the guard, and took seconds
+and gigabytes to decode. The count carries into nested brackets, because
+`{a.a...={a.a...=` is deep even when each key is short, and a comma or newline returns it to
+its value at the enclosing bracket, so sibling keys and floats do not add up. Dots and
+brackets are counted separately so that a float inside arrays nested to the limit still
+loads. The guard bounds nesting only, not key length.
+
 Until #574, the two multiline-string exits assumed the closing delimiter was always the
 literal three bytes at the position of the first `"` or `'` found, advancing the scan by
 exactly two bytes on a match. TOML 1.0 allows up to two extra quote characters as literal

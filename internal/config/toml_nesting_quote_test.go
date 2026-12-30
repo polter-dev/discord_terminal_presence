@@ -145,6 +145,8 @@ func FuzzTomlNestingTooDeep(f *testing.F) {
 	f.Add([]byte(`note = '''x'''''` + "\n"))
 	f.Add([]byte(`a = "\\"` + "\n"))
 	f.Add([]byte(`# {{{` + "\n"))
+	f.Add([]byte(strings.Repeat("a.", maxTOMLNestingDepth+10) + "a = 1\n"))
+	f.Add([]byte("x = {b=1,a.a={b=1,a.a=[1.5, 2.5]}} # c.d\ny.z = 1\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// Must terminate and must not panic (index out of range, etc).
 		// tomlNestingTooDeep's own result is checked for agreement with
@@ -177,6 +179,14 @@ func referenceNestingTooDeep(data []byte) bool {
 	)
 	state := stateDefault
 	depth := 0
+	dots := 0
+	var outer []int // dots at each open bracket
+	resume := func() {
+		dots = 0
+		if len(outer) > 0 {
+			dots = outer[len(outer)-1]
+		}
+	}
 	n := len(data)
 	i := 0
 	for i < n {
@@ -208,11 +218,23 @@ func referenceNestingTooDeep(data []byte) bool {
 				if depth > maxTOMLNestingDepth {
 					return true
 				}
+				outer = append(outer, dots)
 				i++
 			case '}', ']':
 				if depth > 0 {
+					resume()
+					outer = outer[:len(outer)-1]
 					depth--
 				}
+				i++
+			case '.':
+				dots++
+				if dots > maxTOMLNestingDepth {
+					return true
+				}
+				i++
+			case ',', '\n':
+				resume()
 				i++
 			default:
 				i++
@@ -220,6 +242,7 @@ func referenceNestingTooDeep(data []byte) bool {
 		case stateComment:
 			if c == '\n' {
 				state = stateDefault
+				resume()
 			}
 			i++
 		case stateBasicString:
