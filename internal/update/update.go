@@ -552,6 +552,9 @@ type AutomaticUpdateAttempt struct {
 	// Confirmed marks an Unapplied release that was seen on disk, so running
 	// the installer again would change nothing.
 	Confirmed bool `json:"confirmed,omitempty"`
+	// RestartPending marks a release the running daemon will move onto by
+	// itself. Only a daemon that can restart in place sets it.
+	RestartPending bool `json:"restart_pending,omitempty"`
 }
 
 // ReadAutomaticUpdateAttempt reads the last automatic install attempt from the
@@ -574,6 +577,18 @@ func ClearAutomaticUpdateAttempt(path string) error {
 			return entry, false
 		}
 		entry.AutomaticUpdate = nil
+		return entry, true
+	})
+}
+
+// MarkAutomaticUpdateRestartPending sets RestartPending on the recorded attempt
+// if it is for target. The next recorded attempt replaces the mark.
+func MarkAutomaticUpdateRestartPending(path, target string) error {
+	return cacheTransaction(path, func(entry cacheEntry) (cacheEntry, bool) {
+		if entry.AutomaticUpdate == nil || entry.AutomaticUpdate.Target != target {
+			return entry, false
+		}
+		entry.AutomaticUpdate.RestartPending = true
 		return entry, true
 	})
 }

@@ -451,6 +451,36 @@ func TestStatusStillReportsAnUnappliedUpdate(t *testing.T) {
 	}
 }
 
+// While one tool stays open, the daemon that installed an update is about to
+// restart by itself, so status must not ask for it. A daemon without an
+// updateRestart (Windows, or after a refused restart) never does (issue #763).
+func TestStatusAsksForARestartOnlyWhenTheDaemonWillNotDoIt(t *testing.T) {
+	statusLine := func(statePath string) string {
+		daemon := runningDaemonEvidence{running: true, startedAt: time.Now().Add(-time.Hour)}
+		return automaticUpdateStatus(statePath, true, "1.1.0", "linux", updatepkg.InstallGeneric, daemon, time.Now())
+	}
+	const byHand = `Run "termp stop" then "termp start" to finish updating.`
+	for goos, automatic := range map[string]bool{"linux": true, "windows": false} {
+		t.Run(goos, func(t *testing.T) {
+			statePath := isolateUpdateState(t, "1.0.0")
+			r := newUpdateRestart(goos)
+			r.observe(detected("claude"))
+			runner := &landingRunner{t: t, version: "1.1.0"}
+			runPeriodicAutomaticUpdate(context.Background(), autoUpdateConfig(true), "1.0.0", &flagIgnoringChecker{latest: "v1.1.0"}, runner, 0, r)
+
+			got := statusLine(statePath)
+			if !strings.Contains(got, "installed v1.1.0") || strings.Contains(got, "by itself") != automatic || strings.Contains(got, byHand) == automatic {
+				t.Errorf("status = %q, want an automatic restart = %t", got, automatic)
+			}
+
+			recordUnappliedUpdate("v1.1.0", errors.New("exec refused"), true)
+			if got := statusLine(statePath); !strings.Contains(got, byHand) {
+				t.Errorf("status after a refused restart = %q, want the commands to run", got)
+			}
+		})
+	}
+}
+
 func TestUpdateCommandPrintsLastUpdate(t *testing.T) {
 	statePath := isolateUpdateState(t, "0.1.5")
 	oldChecker, oldVersion := releaseChecker, version
