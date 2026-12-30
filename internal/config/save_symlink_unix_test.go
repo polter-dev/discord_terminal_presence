@@ -79,6 +79,21 @@ func TestWatchReloadsAfterSaveThroughDanglingSymlink(t *testing.T) {
 // links to a sibling, both watched paths are one directory and events carry the
 // link's directory with the target's name. The other layouts must keep reloading.
 func TestWatchReloadsForEveryConfigLayout(t *testing.T) {
+	disabled := Default()
+	disabled.Enabled = false
+	// Each change gets its own watch: kqueue can miss an in-place write made just after a rename.
+	changes := map[string]func(path, target string) error{
+		"save by rename": func(path, _ string) error { return Save(disabled, path) },
+		"edit in place": func(_, target string) error {
+			return os.WriteFile(target, []byte("enabled = false\n"), 0o600)
+		},
+		"delete and recreate": func(path, target string) error {
+			if err := os.Remove(target); err != nil {
+				return err
+			}
+			return Save(disabled, path)
+		},
+	}
 	for _, tc := range []struct {
 		name    string
 		dirLink string // path under root that links to its counterpart in real/, "" for none
@@ -93,71 +108,62 @@ func TestWatchReloadsForEveryConfigLayout(t *testing.T) {
 		{name: "file link to sibling under linked parent", dirLink: "conf", file: "work.toml"},
 		{name: "dangling file link to sibling in linked dir", dirLink: "conf/termp", file: "work.toml", missing: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// Canonical, like a real home: under macOS's /var link the two watches stay separate and hide the bug.
-			root, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
+		for change, apply := range changes {
+			if tc.missing && change != "save by rename" {
+				continue // nothing to edit or delete yet
 			}
-			mkdir := func(dir string) {
-				t.Helper()
-				if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Run(tc.name+"/"+change, func(t *testing.T) {
+				// Canonical, like a real home: under macOS's /var link the two watches stay separate and hide the bug.
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			mkdir("other")
-			if tc.dirLink != "" {
-				mkdir("real/conf/termp")
-				mkdir(filepath.Dir(tc.dirLink))
-				if err := os.Symlink(filepath.Join(root, "real", tc.dirLink), filepath.Join(root, tc.dirLink)); err != nil {
-					t.Fatal(err)
+				mkdir := func(dir string) {
+					t.Helper()
+					if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			mkdir("conf/termp")
-			path := filepath.Join(root, "conf", "termp", "config.toml")
-			target := path
-			if tc.file != "" {
-				target = filepath.Join(filepath.Dir(path), tc.file)
-				if err := os.Symlink(tc.file, path); err != nil {
-					t.Fatal(err)
+				mkdir("other")
+				if tc.dirLink != "" {
+					mkdir("real/conf/termp")
+					mkdir(filepath.Dir(tc.dirLink))
+					if err := os.Symlink(filepath.Join(root, "real", tc.dirLink), filepath.Join(root, tc.dirLink)); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			if !tc.missing {
-				if err := os.WriteFile(target, []byte("enabled = true\n"), 0o600); err != nil {
-					t.Fatal(err)
+				mkdir("conf/termp")
+				path := filepath.Join(root, "conf", "termp", "config.toml")
+				target := path
+				if tc.file != "" {
+					target = filepath.Join(filepath.Dir(path), tc.file)
+					if err := os.Symlink(tc.file, path); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
+				if !tc.missing {
+					if err := os.WriteFile(target, []byte("enabled = true\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
 
-			manager := newManagerPathWithHorizon(path, snapshotConfigFile, time.Now, time.Sleep, 50*time.Millisecond)
-			defer manager.Close()
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			if err := manager.Watch(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if tc.missing {
-				// Past the startup horizon, only a filesystem event can trigger a reload.
-				waitForReload(t, manager, true, "startup")
-			}
-
-			cfg := Default()
-			cfg.Enabled = false
-			if err := Save(cfg, path); err != nil {
-				t.Fatal(err)
-			}
-			waitForReload(t, manager, false, "a save by rename")
-			if err := os.WriteFile(target, []byte("enabled = true\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			waitForReload(t, manager, true, "an edit in place")
-			if err := os.Remove(target); err != nil {
-				t.Fatal(err)
-			}
-			if err := Save(cfg, path); err != nil {
-				t.Fatal(err)
-			}
-			waitForReload(t, manager, false, "deleting and recreating the file")
-		})
+				manager := newManagerPathWithHorizon(path, snapshotConfigFile, time.Now, time.Sleep, 50*time.Millisecond)
+				defer manager.Close()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if err := manager.Watch(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if tc.missing {
+					// Past the startup horizon, only a filesystem event can trigger a reload.
+					waitForReload(t, manager, true, "startup")
+				}
+				if err := apply(path, target); err != nil {
+					t.Fatal(err)
+				}
+				waitForReload(t, manager, false, change)
+			})
+		}
 	}
 }
 

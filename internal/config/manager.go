@@ -365,6 +365,10 @@ func (m *Manager) Watch(ctx context.Context) error {
 		}
 	}
 
+	// When the link's directory is itself reached through a symlink, both watches are one
+	// directory and the target's events arrive under the link's directory (#732).
+	alias := filepath.Join(dir, filepath.Base(target))
+
 	go func() {
 		defer watcher.Close()
 		for {
@@ -373,7 +377,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 				if !ok {
 					return
 				}
-				if name := filepath.Clean(event.Name); name != filepath.Clean(m.path) && name != target {
+				if name := filepath.Clean(event.Name); name != filepath.Clean(m.path) && name != target && name != alias {
 					continue
 				}
 				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
