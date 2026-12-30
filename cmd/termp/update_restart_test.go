@@ -477,16 +477,45 @@ type fixedReleaseSource string
 
 func (s fixedReleaseSource) Latest(context.Context, string) (string, error) { return string(s), nil }
 
-func TestManualUpdateIsRecordedOnlyWhenItLanded(t *testing.T) {
-	for _, onDisk := range []string{"1.0.0", "1.1.0"} {
-		statePath := isolateUpdateState(t, onDisk)
-		checker := stubLatestChecker{result: updatepkg.Result{Latest: "v1.1.0", Method: updatepkg.InstallHomebrew}}
-		var out, stderr strings.Builder
-		if err := runUpdate(context.Background(), context.Background(), "1.0.0", checker, &recordingUpdateRunner{}, nil, &out, &stderr, nil); err != nil {
-			t.Fatal(err)
+// An installer that exits 0 has not necessarily installed anything (issue #761).
+func TestManualUpdateIsReportedOnlyWhenItLanded(t *testing.T) {
+	notRunnable := errors.New("exec format error")
+	for _, method := range []updatepkg.InstallMethod{updatepkg.InstallHomebrew, updatepkg.InstallGeneric} {
+		if method == updatepkg.InstallGeneric && runtime.GOOS == "windows" {
+			continue // never installs there
 		}
-		if last, ok := updatepkg.ReadLastUpdate(statePath); ok != (onDisk == "1.1.0") {
-			t.Errorf("with %s on disk, last update = %+v, %t", onDisk, last, ok)
+		for _, tt := range []struct {
+			name, onDisk string
+			checkErr     error
+			wantErr      string
+		}{
+			{name: "installed", onDisk: "1.1.0"},
+			{name: "unchanged", onDisk: "1.0.0", wantErr: "the installer finished, but the binary on disk is still 1.0.0"},
+			{name: "does not run", checkErr: notRunnable, wantErr: "the new binary could not be confirmed: exec format error"},
+		} {
+			t.Run(string(method)+"/"+tt.name, func(t *testing.T) {
+				statePath := isolateUpdateState(t, tt.onDisk)
+				nextDaemonVersion = func(context.Context) (string, error) { return tt.onDisk, tt.checkErr }
+				checker := stubLatestChecker{result: updatepkg.Result{Latest: "v1.1.0", Method: method}}
+				var out, stderr strings.Builder
+				err := runUpdate(context.Background(), context.Background(), "1.0.0", checker, &recordingUpdateRunner{}, nil, &out, &stderr, daemonIsRunning)
+
+				landed := tt.wantErr == ""
+				if landed && err != nil || !landed && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+					t.Errorf("error = %v, want %q", err, tt.wantErr)
+				}
+				for _, line := range []string{"Updated termp from 1.0.0 to v1.1.0.", "termp stop"} {
+					if strings.Contains(out.String(), line) != landed {
+						t.Errorf("output has %q = %t, want %t:\n%s", line, !landed, landed, &out)
+					}
+				}
+				if strings.Contains(stderr.String(), "retry") == landed {
+					t.Errorf("retry hint = %q, landed = %t", &stderr, landed)
+				}
+				if last, ok := updatepkg.ReadLastUpdate(statePath); ok != landed {
+					t.Errorf("last update = %+v, %t, want %t", last, ok, landed)
+				}
+			})
 		}
 	}
 }
@@ -502,17 +531,20 @@ func (r *packageRunner) Run(ctx context.Context, command updatepkg.Command, in i
 	return os.WriteFile(command.Args[len(command.Args)-1], []byte(line), 0o600)
 }
 
-func TestManualSystemPackageUpdateIsRecorded(t *testing.T) {
+func TestManualSystemPackageUpdateIsReportedOnlyWhenItLanded(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("system package updates run only on Linux")
 	}
-	statePath := isolateUpdateState(t, "1.1.0")
-	checker := stubLatestChecker{result: updatepkg.Result{Latest: "v1.1.0", Method: updatepkg.InstallDebian}}
-	var out, stderr strings.Builder
-	if err := runUpdate(context.Background(), context.Background(), "1.0.0", checker, &packageRunner{}, nil, &out, &stderr, nil); err != nil {
-		t.Fatal(err)
-	}
-	if last, ok := updatepkg.ReadLastUpdate(statePath); !ok || last.Previous != "1.0.0" || last.Version != "1.1.0" {
-		t.Errorf("last update = %+v, %t\n%s%s", last, ok, &out, &stderr)
+	for _, onDisk := range []string{"1.0.0", "1.1.0"} {
+		statePath := isolateUpdateState(t, onDisk)
+		checker := stubLatestChecker{result: updatepkg.Result{Latest: "v1.1.0", Method: updatepkg.InstallDebian}}
+		var out, stderr strings.Builder
+		err := runUpdate(context.Background(), context.Background(), "1.0.0", checker, &packageRunner{}, nil, &out, &stderr, nil)
+		landed := onDisk == "1.1.0"
+		last, recorded := updatepkg.ReadLastUpdate(statePath)
+		if (err == nil) != landed || recorded != landed ||
+			strings.Contains(out.String(), "Updated termp from") != landed || strings.Contains(out.String(), "To update:") == landed {
+			t.Errorf("with %s on disk: error = %v, last update = %+v, %t\n%s%s", onDisk, err, last, recorded, &out, &stderr)
+		}
 	}
 }

@@ -155,6 +155,7 @@ func TestAutomaticGenericUpdatePreflightFailsOpen(t *testing.T) {
 
 func TestInteractiveGenericUpdateDoesNotRunElevationPreflight(t *testing.T) {
 	t.Setenv("BINDIR", "/system/bin")
+	stubNextDaemonVersion(t, "1.1.0")
 	stubGenericInstallDirAccess(t, unix.EACCES)
 	checker := stubLatestChecker{result: updatepkg.Result{
 		Current: "1.0.0",

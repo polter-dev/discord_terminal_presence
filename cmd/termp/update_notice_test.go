@@ -36,6 +36,7 @@ func (okRunner) Run(context.Context, updatepkg.Command, io.Reader, io.Writer, io
 
 func runUpdateCapturingStdout(t *testing.T, daemonRunning func() bool) string {
 	t.Helper()
+	stubNextDaemonVersion(t, "0.1.4")
 	checker := fixedChecker{result: updatepkg.Result{
 		Current: "0.1.3",
 		Latest:  "0.1.4",
