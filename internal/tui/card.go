@@ -169,7 +169,8 @@ func imageNameFromURL(rawURL string) string {
 	if name == "" || name == "." || name == "/" {
 		return ""
 	}
-	return strings.TrimSuffix(name, path.Ext(name))
+	// url.Parse percent-decodes the path, which can create control characters.
+	return terminaltext.Sanitize(strings.TrimSuffix(name, path.Ext(name)))
 }
 
 func terminalTextStyle(style lipgloss.Style) lipgloss.Style {

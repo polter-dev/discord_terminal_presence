@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +10,7 @@ import (
 	"github.com/polter-dev/discord_terminal_presence/internal/detector"
 	"github.com/polter-dev/discord_terminal_presence/internal/presence"
 	"github.com/polter-dev/discord_terminal_presence/internal/registry"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 )
 
 func TestRenderCard(t *testing.T) {
@@ -177,6 +180,64 @@ func TestRenderCardToolNameOffShowsPublishedName(t *testing.T) {
 	for _, unwanted := range []string{"unknown tool", "Secret Tool", "secret_key", "Other Tool", "other_key", "image"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("RenderCard() contains %q:\n%s", unwanted, got)
+		}
+	}
+}
+
+// url.Parse percent-decodes the path, so an accepted image URL can create control
+// characters after its text was sanitized (#728).
+func TestRenderCardSanitizesDecodedImageURL(t *testing.T) {
+	now := time.Unix(0, 0)
+	render := func(imageURL string) map[string]string {
+		if err := registry.ValidateHTTPURL(imageURL); err != nil {
+			t.Fatalf("ValidateHTTPURL(%q) = %v, want an accepted URL", imageURL, err)
+		}
+		activity := &presence.Activity{
+			LargeImage: presence.Image{Text: "Large", URL: imageURL},
+			SmallImage: presence.Image{URL: imageURL},
+		}
+		model, _ := NewWatchModelWithClock(func() time.Time { return now }).Update(ActivityMsg{Activity: activity})
+		return map[string]string{
+			"card":  RenderCard(CardState{Activity: activity, Now: now}, DefaultCardStyles()),
+			"watch": model.View(),
+		}
+	}
+
+	// Lip Gloss emits no color in tests, so any control byte but a newline is injected.
+	for name, tt := range map[string]struct{ url, want string }{
+		"complete OSC":        {"https://example.test/%1b%5d0;title%07logo.png", "[image: logo]"},
+		"OSC only":            {"https://example.test/%1b%5d0;title%07.png", "[image]"},
+		"resolved icon slug":  {"https://unpkg.com/dark/%1B%5D0%3Btitle%07logo.png", "[image: logo]"},
+		"newline":             {"https://example.test/lo%0ago.png", "[image: logo]"},
+		"space and non-ASCII": {"https://example.test/my%20caf%C3%A9.png", "[image: my café]"},
+	} {
+		for view, got := range render(tt.url) {
+			if n := strings.Count(got, tt.want); n != 2 {
+				t.Errorf("%s: %s shows %q %d times, want large and small image: %q", name, view, tt.want, n, got)
+			}
+		}
+	}
+
+	for r := rune(0); r <= 0x2069; r++ {
+		if !terminaltext.IsControlOrBidi(r) {
+			continue
+		}
+		urls := []string{"https://example.test/lo" + url.PathEscape(string(r)) + "go.png"}
+		if r <= 0xff {
+			urls = append(urls, fmt.Sprintf("https://example.test/lo%%%02xgo.png", r))
+		}
+		for _, imageURL := range urls {
+			for view, got := range render(imageURL) {
+				for _, c := range strings.ReplaceAll(got, "\n", "") {
+					if terminaltext.IsControlOrBidi(c) {
+						t.Errorf("%s of %s contains %U: %q", view, imageURL, c, got)
+						break
+					}
+				}
+				if n := strings.Count(got, "[image: "); n != 2 || strings.Contains(got, "lo\n") {
+					t.Errorf("%s of %s has a broken image line: %q", view, imageURL, got)
+				}
+			}
 		}
 	}
 }

@@ -333,6 +333,11 @@ func ValidateCustomTool(tool CustomTool) error {
 			return err
 		}
 	}
+	// Checked before resolveIcon, whose URL escaping would hide these characters.
+	// Surrounding whitespace is ignored because resolveIcon trims it.
+	if position, r, found := firstDisallowedRune(strings.TrimSpace(tool.IconSlug)); found {
+		return controlCharacterError("icon_slug", r, position)
+	}
 	resolved := Tool{
 		ImageKey:   tool.ImageKey,
 		ImageURL:   tool.ImageURL,
