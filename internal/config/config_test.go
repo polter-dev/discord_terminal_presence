@@ -655,6 +655,100 @@ func TestLoadPathBlankAndNonBlankLatencyPolicy(t *testing.T) {
 	})
 }
 
+// pausedReader is a fake config file and clock. file gives the content at a virtual time, and
+// pause[n] freezes termp for that long before its nth read; pause[0] applies before every read.
+func pausedReader(file func(time.Duration) string, pause map[int]time.Duration) (func(string) fileSnapshot, func() time.Time, func(time.Duration)) {
+	start := time.Unix(0, 0)
+	now, reads := start, 0
+	snapshot := func(string) fileSnapshot {
+		reads++
+		now = now.Add(pause[0] + pause[reads])
+		return fileSnapshot{exists: true, data: []byte(file(now.Sub(start)))}
+	}
+	return snapshot, func() time.Time { return now }, func(d time.Duration) { now = now.Add(d) }
+}
+
+// An unchanged file is settled however long termp was paused while reading it (#815).
+func TestLoadPathUnchangedConfigSettlesDespitePause(t *testing.T) {
+	pauses := map[string]map[int]time.Duration{
+		"one pause":         {2: 250 * time.Millisecond},
+		"slow first read":   {1: 600 * time.Millisecond},
+		"every read slower": {0: 12 * time.Millisecond},
+		"late pause":        {20: 5 * time.Second},
+	}
+	bodies := map[string]string{"empty": "", "broken": `pin = "vim`, "valid": `pin = "vim"`}
+	for pauseName, pause := range pauses {
+		for bodyName, body := range bodies {
+			t.Run(pauseName+"/"+bodyName, func(t *testing.T) {
+				_, wantErr := loadSnapshot("config.toml", fileSnapshot{exists: true, data: []byte(body)})
+				unchanged := func(time.Duration) string { return body }
+
+				snapshot, now, sleep := pausedReader(unchanged, pause)
+				_, settled, err := loadPathReadOnlyWith("config.toml", snapshot, now, sleep)
+				if !settled || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+					t.Errorf("read-only load = settled %v, err %v; want settled, err %v", settled, err, wantErr)
+				}
+				snapshot, now, sleep = pausedReader(unchanged, pause)
+				if _, err := loadPathWith("config.toml", snapshot, now, sleep); fmt.Sprint(err) != fmt.Sprint(wantErr) {
+					t.Errorf("whole-document load err = %v, want %v", err, wantErr)
+				}
+			})
+		}
+	}
+}
+
+// A pause must not weaken the protection against a half-written file (#815).
+func TestLoadPathChangingConfigStaysUnsettledDespitePause(t *testing.T) {
+	const ms = time.Millisecond
+	rewrite := func(at time.Duration, before, after string) func(time.Duration) string {
+		return func(elapsed time.Duration) string {
+			if elapsed < at {
+				return before
+			}
+			return after
+		}
+	}
+	tests := []struct {
+		name  string
+		file  func(time.Duration) string
+		pause map[int]time.Duration
+	}{
+		// 400 ms pause, then only 19 of the 20 equal reads before the write.
+		{"write just before the last read", rewrite(695*ms, "", `pin = "vim`), map[int]time.Duration{2: 400 * ms}},
+		// A change starts the 500 ms limit, so 20 equal reads after it do not fit.
+		{"quiet too late after a change", rewrite(250*ms, "", `pin = "vim`), nil},
+		{"valid file rewritten during a pause", rewrite(300*ms, `pin = "vim"`, `pin = "nvim"`), map[int]time.Duration{2: 600 * ms}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot, now, sleep := pausedReader(tt.file, tt.pause)
+			if _, settled, _ := loadPathReadOnlyWith("config.toml", snapshot, now, sleep); settled {
+				t.Error("read-only load certified a file that changed while it was read")
+			}
+			snapshot, now, sleep = pausedReader(tt.file, tt.pause)
+			if _, err := loadPathWith("config.toml", snapshot, now, sleep); !errors.Is(err, ErrConfigBeingWritten) {
+				t.Errorf("whole-document load err = %v, want ErrConfigBeingWritten", err)
+			}
+		})
+	}
+
+	t.Run("blank horizon outlasts a pause during the settle", func(t *testing.T) {
+		snapshot, now, sleep := pausedReader(rewrite(5*time.Second, "", `pin = "vim"`), map[int]time.Duration{2: 4 * time.Second})
+		cfg, err := loadPathWith("config.toml", snapshot, now, sleep)
+		if err != nil || cfg.Pin != "vim" {
+			t.Errorf("load = pin %q, err %v; want the content written within the horizon", cfg.Pin, err)
+		}
+	})
+
+	t.Run("pause after a change seen within the horizon", func(t *testing.T) {
+		// Reads 1-21 settle the blank, 22 sees the write, and the pause falls in the settle after it.
+		snapshot, now, sleep := pausedReader(rewrite(310*ms, "", `pin = "vim`), map[int]time.Duration{25: 400 * ms})
+		if _, err := loadPathWith("config.toml", snapshot, now, sleep); !errors.Is(err, ErrConfigBeingWritten) {
+			t.Errorf("load err = %v, want ErrConfigBeingWritten", err)
+		}
+	})
+}
+
 func TestLoadPathNeverSettlingWriterIsBounded(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1048,6 +1142,7 @@ func TestManagerStartupUnsettledSnapshotFailsClosed(t *testing.T) {
 	assertManagerLooseningGuardArmed(t, manager, "for an unsettled snapshot accepted at construction")
 
 	// The file on disk is the user's real config; it must win.
+	manager.snapshot = snapshotConfigFile // only construction reads the fake
 	if err := manager.Reload(); err != nil {
 		t.Fatalf("Reload() of the settled file = %v", err)
 	}
@@ -1105,6 +1200,7 @@ func TestManagerStartupUncertifiedSeedWithholdsOnlyPresenceAndPosture(t *testing
 	}
 	assertManagerLooseningGuardArmed(t, manager, "for an uncertified construction")
 
+	manager.snapshot = snapshotConfigFile // only construction reads the fake
 	if err := manager.Reload(); err != nil {
 		t.Fatalf("Reload() = %v", err)
 	}
