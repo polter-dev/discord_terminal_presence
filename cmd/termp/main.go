@@ -637,7 +637,7 @@ func completion(args []string) error {
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: termp completion <bash|zsh|fish>")
 		fmt.Fprintln(os.Stderr, "       termp completion uninstall [bash|zsh|fish]")
-		fmt.Fprintln(os.Stderr, "bash: source <(termp completion bash)")
+		fmt.Fprintln(os.Stderr, `bash: eval "$(termp completion bash)"`)
 		fmt.Fprintln(os.Stderr, "zsh:  termp completion zsh > ${fpath[1]}/_termp")
 		fmt.Fprintln(os.Stderr, "fish: termp completion fish > ~/.config/fish/completions/termp.fish")
 	}
@@ -714,7 +714,7 @@ func completionScript(shell string) (string, error) {
 	switch shell {
 	case "bash":
 		return `# termp bash completion.
-# Enable in the current session: source <(termp completion bash)
+# Enable in the current session: eval "$(termp completion bash)"
 # Or install permanently: termp completion bash > ~/.local/share/bash-completion/completions/termp
 _termp_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}"

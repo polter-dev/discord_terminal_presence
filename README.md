@@ -177,7 +177,7 @@ source ~/.local/share/bash-completion/completions/termp 2>/dev/null
 ```
 
 To enable completion only for the current session, use
-`source <(termp completion bash)` in bash, `source <(termp completion zsh)` in
+`eval "$(termp completion bash)"` in bash, `source <(termp completion zsh)` in
 zsh, or `termp completion fish | source` in fish. Each generated script starts
 with these instructions as comments, so it remains safe to redirect to a file.
 
