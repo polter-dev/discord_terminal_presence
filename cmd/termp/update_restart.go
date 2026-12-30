@@ -126,10 +126,19 @@ func (r *updateRestart) approve(ctx context.Context, currentConfig func() (confi
 	return true
 }
 
+// daemonExecutable returns the stable path an update restarts into. start pins
+// it, because a later lookup could find another termp on PATH (issue #827).
+var daemonExecutable = service.ResolveExecutable
+
+func pinDaemonExecutable() {
+	path, err := service.ResolveExecutable()
+	daemonExecutable = func() (string, error) { return path, err }
+}
+
 // nextDaemonVersion asks the binary this process would restart into for its
 // version. `--version` prints and exits without reading config or the network.
 var nextDaemonVersion = func(ctx context.Context) (string, error) {
-	path, err := service.ResolveExecutable()
+	path, err := daemonExecutable()
 	if err != nil {
 		return "", err
 	}
@@ -243,7 +252,7 @@ const replacedPIDEnv = "TERMP_REPLACED_PID"
 // It returns only on failure. This process keeps the PID file until the new one
 // has started, so a failure needs no recovery.
 func replaceDaemon(pidPath string) error {
-	path, err := service.ResolveExecutable()
+	path, err := daemonExecutable()
 	if err != nil {
 		return err
 	}

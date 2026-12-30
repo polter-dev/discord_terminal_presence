@@ -917,6 +917,7 @@ func start(args []string) error {
 		return err
 	}
 	verbose = options.verbose
+	pinDaemonExecutable()
 	var autostartConsoleErr error
 	if options.autostartFallback {
 		autostartConsoleErr = releaseAutostartConsole(os.Stdout)

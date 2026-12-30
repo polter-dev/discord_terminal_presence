@@ -422,11 +422,17 @@ installed; see **Automatic restart after an update** below (#686, which replaced
 detected or the featured tool's ID changes, whichever comes first.
 
 - *Mechanism:* `replaceDaemon` calls `syscall.Exec` on the stable invocation path
-  (`service.ResolveExecutable`) with the same arguments. One mechanism covers launchd,
+  (`daemonExecutable`) with the same arguments. One mechanism covers launchd,
   systemd and `termp start`: the PID never changes, so a supervisor sees no exit and there
   is never a second daemon. Exiting and being relaunched was rejected: `Restart=on-failure`
   ignores a clean exit and nothing relaunches a hand-started daemon. Windows has no exec
   and gets a nil `updateRestart`, which never restarts.
+- *Path:* `start` resolves that path once (`pinDaemonExecutable`, calling
+  `service.ResolveExecutable`), and both the version check and the exec use it. A `termp`
+  that appears earlier on PATH after the start is never run (#827). The path is absolute
+  but links in it are not followed, so a Homebrew link still leads to the new version. If
+  the path is gone at update time, the check fails and the old daemon keeps running.
+  Commands other than `start`, such as `termp update`, look the path up when they need it.
 - *Moments:* `updateRestart.observe` is fed every detection by `run` and never blocks;
   `arm` covers "already idle", because detections arrive only on change. The first
   detection is a baseline, not a change. Moments are handled on the
@@ -475,7 +481,7 @@ detected or the featured tool's ID changes, whichever comes first.
   `LastUpdate`; `termp update` prints it as `Last updated: v0.1.5 on 2026-12-29 18:40`.
 
 `TestInstalledUpdateRestartsTheRealDaemon` runs real binaries through all three start
-modes with a stand-in downloader and the test process as supervisor. Real launchd and
+modes, and a typed bare `termp` with another one landing earlier on PATH, with a stand-in downloader and the test process as supervisor. Real launchd and
 systemd are not exercised.
 
 Daemon detection here reuses `statusDaemonPID`, not `knownDaemonPID`. The two agree on
