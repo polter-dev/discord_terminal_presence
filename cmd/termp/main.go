@@ -741,7 +741,9 @@ _termp_complete() {
     completion)
       case " ${COMP_WORDS[*]:0:COMP_CWORD} " in
         *" bash "*|*" zsh "*|*" fish "*)
-          COMPREPLY=( $(compgen -W "bash zsh fish uninstall --help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "--help -h" -- "$cur") ) ;;
+        *" uninstall "*)
+          COMPREPLY=( $(compgen -W "bash zsh fish --verbose -v --help -h" -- "$cur") ) ;;
         *)
           COMPREPLY=( $(compgen -W "bash zsh fish uninstall --verbose -v --help -h" -- "$cur") ) ;;
       esac
@@ -809,7 +811,9 @@ _termp() {
       completion)
         case " ${words[1,CURRENT-1]} " in
           *" bash "*|*" zsh "*|*" fish "*)
-            compadd -- bash zsh fish uninstall --help -h ;;
+            compadd -- --help -h ;;
+          *" uninstall "*)
+            compadd -- bash zsh fish --verbose -v --help -h ;;
           *)
             compadd -- bash zsh fish uninstall --verbose -v --help -h ;;
         esac
@@ -868,7 +872,8 @@ compdef _termp termp
 		}
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from config; and not __fish_seen_subcommand_from init' -a init\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from init' -l force -d 'overwrite an existing config'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish uninstall'\n")
+		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish' -a 'bash zsh fish'\n")
+		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish uninstall' -a uninstall\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from autostart; and not __fish_seen_subcommand_from enable disable status install uninstall' -a 'enable disable status install uninstall'\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from autostart; and __fish_seen_subcommand_from install' -l force -d 'install even when the executable path is unstable'\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from autostart; and __fish_seen_subcommand_from status' -s v -l verbose -d 'enable verbose logging'\n")

@@ -179,6 +179,12 @@ after commands that accept it, each from its own hand-written list;
 commands actually parse (#696). After `termp completion`, and `termp completion
 uninstall`, all three scripts stop offering `-v`/`--verbose` once a shell name stands
 before the cursor, because the command rejects flags there; `-h`/`--help` stays (#710).
+The words follow the same rule: after a shell name nothing but `-h`/`--help` is offered,
+and after `uninstall` the shell names but not `uninstall` again (#773,
+`TestCompletionOffersOnlyWordsTheCommandAccepts`, which evaluates the fish conditions in Go
+because no CI job runs fish). A `-h`/`--help` already typed does not change the offers: the
+command then prints help and exits 0 whatever else is on the line. The fish script still
+offers `--all`, `--yes` and `--force` after `termp completion uninstall` (#711).
 
 Plain `termp uninstall` remains the start-at-login removal alias and points users to
 `termp uninstall --all`. Full uninstall confirms unless `--yes` is supplied, stops and
