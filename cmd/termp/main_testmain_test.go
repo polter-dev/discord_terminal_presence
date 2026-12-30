@@ -118,6 +118,9 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("XDG_CONFIG_HOME", xdgConfigHome); err != nil {
 		panic(err)
 	}
+	if err := os.Setenv("XDG_DATA_HOME", filepath.Join(testRoot, "data")); err != nil {
+		panic(err)
+	}
 	if err := os.Setenv("XDG_STATE_HOME", xdgStateHome); err != nil {
 		panic(err)
 	}

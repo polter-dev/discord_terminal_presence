@@ -156,6 +156,7 @@ func TestNewSetupModelWiresCompletionInstallWithTempHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("SHELL", "/usr/local/bin/fish")
 	manager := &fakeSetupServiceManager{}
 	cfg := config.Default()
