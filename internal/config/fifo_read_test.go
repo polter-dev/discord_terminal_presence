@@ -181,3 +181,58 @@ func TestWatchSurvivesConfigRepointedToFifo(t *testing.T) {
 	relink(private)
 	awaitEnabled(t, manager, false, "repointing from the pipe to a good file")
 }
+
+// #805 B: a config that cannot be read is reported once, and loaded once chmod
+// makes it readable, which changes neither its content, time nor size.
+func TestWatchLoadsConfigOnceReadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	for name, viaLink := range map[string]bool{"link repointed": true, "plain file replaced": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path, work, private := filepath.Join(dir, "config.toml"), filepath.Join(dir, "work.toml"), filepath.Join(dir, "private.toml")
+			for file, mode := range map[string]os.FileMode{work: 0o600, private: 0} {
+				body := "enabled = true\n"
+				if file == private {
+					body = "enabled = false\n"
+				}
+				if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(file, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			use := func(file string) {
+				t.Helper()
+				from := file
+				if viaLink {
+					from = filepath.Join(dir, "l")
+					symlinkOrSkip(t, file, from)
+				}
+				if err := os.Rename(from, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			use(work)
+			manager := NewManagerPath(path)
+			watchForTest(t, manager)
+			use(private)
+			for deadline := time.Now().Add(10 * time.Second); manager.LastError() == nil; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the unreadable config was not reported within 10s")
+				}
+			}
+			reloadsUntilQuiet(t, manager) // events may report the replacement more than once
+			if n := reloadsUntilQuiet(t, manager); n != 0 {
+				t.Errorf("%d more reports for a config that stays unreadable", n)
+			}
+			if err := os.Chmod(path, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			awaitEnabled(t, manager, false, "chmod made the config readable")
+		})
+	}
+}

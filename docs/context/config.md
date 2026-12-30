@@ -828,14 +828,34 @@ events miss a change of *which file* the path resolves to. On macOS, fsnotify's 
 backend opens the link's old target and never reports a name it has already seen, so a
 replaced `config.toml` link gave no event; and on every OS a moved folder link or middle
 link lies outside the watched directories. When the file's identity, modification time or
-size differs from the last one handled, the check reloads once. Events record the `Stat`
-before they reload, so an ordinary edit is not normally reloaded again by the check.
+size differs from what the last reload read, the check reloads once.
+
+Since #805 "what the last reload read" is `Manager.seen`, the settled snapshot itself, whose
+`info` comes from the open descriptor just before the read. It is recorded by every reload,
+whoever started it. Before, Watch remembered its own earlier `Stat`, so a link that moved
+between that `Stat` and the read, and moved back before the next check, counted as loaded.
+
+- A failed read (no permission, a lock, a pipe, a folder, too large) keeps its error in
+  `seen`. While the file looks the same, the check tries the read again and reloads only if
+  the outcome differs, so a `chmod` is noticed and a file that stays unreadable is reported
+  once. This extra open happens only in that state; otherwise the check is one `Stat`. A file
+  that was read but is invalid is not read again until it changes.
+- A reload that never settled clears `seen`, so the next check tries again. The loosening
+  retry fires only once; if its read did not settle, the held change used to be lost.
 
 The fsnotify watcher is never closed or reopened while the daemon runs, on purpose:
 fsnotify v1.10.1's kqueue `Close` can close a descriptor twice when it overlaps the handling
 of a delete, which in a daemon could hit an unrelated file. So after a repoint the check, not
 events, finds edits of the new file (within about 1 s). An edit of the old file may still
 cause a reload through the old watch; it loads the file the path leads to now, so nothing changes.
+
+When the file vanishes while a loosening change of it is held, the reload keeps the last
+config and drops the hold but keeps its snapshot (`firstSeen` zero), so later events for the
+same disappearance do the same (#805). When the file is back it is loaded, with a fresh horizon
+if it is still loosening. This also covers the hold armed at construction, where the "last
+config" has presence off: deleting such a config within the hold leaves presence off until a
+file exists again or the daemon restarts. A deletion with no hold in progress still leads to
+the defaults, as below.
 
 A path that does not `Stat` (missing, dangling, a link loop) is not a change for the check.
 A vanished config is event-driven as before: where an event arrives, the reload yields the
@@ -847,7 +867,10 @@ file replaced by one with the same inode, time and size is not noticed; and the 
 target behaves this way on Linux and Windows only when it lies outside the originally watched
 folders (inside them its removal gives an event). `TestWatchFollowsRepointedConfig`,
 `TestWatchKeepsConfigWhenRepointedTargetDisappears` and `TestWatchSurvivesSelfLinkedConfig`
-run on all OSes; `TestWatchSurvivesConfigRepointedToFifo` is Unix-only.
+run on all OSes; `TestWatchSurvivesConfigRepointedToFifo` is Unix-only. For #805,
+`TestWatchLoadsFileRelinkedDuringReload` and `TestWatchKeepsConfigWhenFileVanishesDuringHold`
+run on all OSes and `TestWatchLoadsConfigOnceReadable` is Unix-only. The first two control the
+reads through the constructor's `snapshot` argument, which reloads use too since #805.
 
 Until #573, `privacyPosture` covered only `enabled`, `show_directory`,
 `directory_basename_only`, and the directory allowlist. `display.collection` and
