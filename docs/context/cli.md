@@ -289,10 +289,10 @@ Two surfaces carry the fix, one per path:
   not there.
 - **Automatic (daemon).** That path has no user attached: its stdout is a log file, and
   its notice went to `debugf` where nobody saw it. It cannot print to a person, so the
-  recorded success is the carrier and `termp status` renders it.
+  recorded success is the carrier and `termp status` renders it until the daemon restarts.
   `automaticUpdatePendingRestart` (cmd/termp/main.go) shows the notice on the existing
   `Automatic` row when all four of these hold: a daemon is running, the last recorded
-  attempt succeeded, this binary is no longer behind the attempted target, and the running
+  attempt's installer succeeded (including `Unapplied`), this binary is no longer behind the attempted target, and the running
   daemon demonstrably started **before** the attempt (see **Start-generation evidence**
   below). A recorded **failure** still takes precedence on that row, being the more
   actionable of the two.
@@ -340,10 +340,47 @@ before the attempt so the assertion still describes the state it is about.
 (cmd/termp/update_notice_test.go) pins that, and fails loudly if a `restart` command is
 ever added so the copy gets revisited rather than silently going stale.
 
-Restarting the daemon automatically, or prompting to, is **out of scope by owner
-decision** (#584). An updater that stops and starts a daemon can orphan or double-start
-it, and this repo has a settled posture against reactivating anything on the user's
-behalf. Do not add it without an owner decision.
+`termp update` still never restarts the daemon. The daemon moves itself onto updates it
+installed; see **Automatic restart after an update** below (#686, which replaced the #584
+"out of scope" decision for the automatic path only).
+
+**Automatic restart after an update (#686).** `cmd/termp/update_restart.go`. With
+`auto_update` on, a daemon that has installed a release restarts onto it when no tool is
+detected or the featured tool's ID changes, whichever comes first.
+
+- *Mechanism:* `replaceDaemon` calls `syscall.Exec` on the stable invocation path
+  (`service.ResolveExecutable`) with the same arguments. One mechanism covers launchd,
+  systemd and `termp start`: the PID never changes, so a supervisor sees no exit and there
+  is never a second daemon. Exiting and being relaunched was rejected: `Restart=on-failure`
+  ignores a clean exit and nothing relaunches a hand-started daemon. Windows has no exec
+  and gets a nil `updateRestart`, which never restarts.
+- *Moments:* `updateRestart.observe` is fed every detection by `run` and never blocks;
+  `arm` covers "already idle", because detections arrive only on change. The first
+  detection is a baseline, not a change. Moments are handled on the
+  `runPeriodicAutomaticUpdate` goroutine, so a restart cannot interrupt an install.
+- *Confirmation:* `checkNextDaemon` runs `<path> --version` after the install and again at
+  the moment. It accepts the target or newer, because Homebrew can install a release
+  published after the cached check. **Every future release must keep `termp --version`
+  printing `termp <version>` first**, and must keep accepting the daemon's own `start`
+  flags, or older daemons cannot move onto it.
+- *Loop guard:* `installedReleases` seeds the per-process install dedupe from the recorded
+  attempt, so a release whose installer exited 0 is never installed again by a later daemon,
+  even if the binary did not change (`Unapplied`). An installer that *failed* is still
+  retried on the next daemon start. A failed confirmation or exec is not retried in that
+  process, and the reason shows in `termp status`.
+- *PID handling:* exec skips defers, so `replaceDaemon` removes the PID file first, refuses
+  if another daemon owns it, and claims it again if exec fails, after which `start` runs the
+  loop again on the old code. `discord.json` survives the exec and names the same PID and
+  start time, so `knownDaemonRecord` ignores a state that names the current process.
+- *Limit:* a daemon started by hand on Linux from a Homebrew install has the versioned
+  Caskroom path as argv[0] (`/proc/self/exe` is resolved), so confirmation fails and it
+  keeps the manual-restart reminder.
+- *Last update:* automatic and manual updates that are confirmed on disk write
+  `LastUpdate`; `termp update` prints it as `Last updated: v0.1.5 on 2026-12-29 18:40`.
+
+`TestInstalledUpdateRestartsTheRealDaemon` runs real binaries through all three start
+modes with a stand-in downloader and the test process as supervisor. Real launchd and
+systemd are not exercised.
 
 Daemon detection here reuses `statusDaemonPID`, not `knownDaemonPID`. The two agree on
 the PID file, which is the primary source, and differ only in the fallback: `statusDaemonPID`
@@ -737,9 +774,9 @@ daemon's checker and reports "no update" for a target this process already acted
 a daemon with `auto_update` on does not re-run `brew upgrade` (or re-download and re-run
 the generic installer) every 6h. It would, otherwise: the running process keeps reporting
 its own old version until it restarts, so the same target looks new on every tick. The
-dedupe is per process and per target, so a release published mid-session is still
-installed and a failed install is still retried at the next daemon start, exactly as
-before the ticker existed. It suppresses only the install: the cache write already
+dedupe is per target and seeded from disk with a release whose installer already succeeded
+(#686), so a release published mid-session is still installed and a failed install is still
+retried at the next daemon start, exactly as before the ticker existed. It suppresses only the install: the cache write already
 happened inside `Refresh`, and stale-record retirement still sees the version through
 `Result.Latest`.
 

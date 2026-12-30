@@ -19,7 +19,10 @@ install-aware exact-tag updater. `AutomaticUpdateAttempt`,
 recorded **success** is also read back, by `cmd/termp`, as the evidence that an
 unattended install landed while the daemon that performed it is still running the old
 code; the record is what carries that notice to `termp status`, so nothing in this
-package may treat a success record as write-only bookkeeping.
+package may treat a success record as write-only bookkeeping. `Unapplied` marks an error
+raised after the installer succeeded, which must not cause a reinstall. `LastUpdate`,
+`ReadLastUpdate` and `RecordLastUpdate` keep the last update that landed, automatic or
+manual; unlike an attempt it is never retired, and check-cache writes preserve it (#686).
 
 **Key files:** `internal/update/update.go` contains anonymous GitHub lookup, semver,
 cache/lock handling, attempt persistence, updater commands, install detection, and generic

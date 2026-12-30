@@ -971,17 +971,42 @@ func start(args []string) error {
 	}
 	log.Print(daemonStartMessage(version, daemonPath, daemonStartTrigger(options)))
 
-	// Refreshing the update-check cache (and, if auto_update is on, installing)
-	// is best-effort and asynchronous: it is triggered before the run loop, but
-	// can never delay or prevent daemon startup. It then repeats on a ticker so
-	// the cache does not go stale on a daemon that stays up past the cache
-	// lifetime (issue #460), and stops with ctx on shutdown. The config is read
-	// per refresh through the manager, so an opt-out applies from the next tick.
-	go runPeriodicAutomaticUpdate(ctx, manager.Current, version, releaseChecker, updatepkg.ExecRunner{Interactive: false}, daemonUpdateRefreshInterval)
+	restart := newUpdateRestart()
+	if runtime.GOOS == "windows" {
+		restart = nil // Windows cannot replace a process in place.
+	}
+	for {
+		runCtx, stopRun := context.WithCancelCause(ctx)
+		if restart != nil {
+			restart.stopRun = stopRun
+		}
+		// Refreshing the update-check cache (and, if auto_update is on, installing)
+		// is best-effort and asynchronous: it is triggered before the run loop, but
+		// can never delay or prevent daemon startup. It then repeats on a ticker so
+		// the cache does not go stale on a daemon that stays up past the cache
+		// lifetime (issue #460), and stops with ctx on shutdown. The config is read
+		// per refresh through the manager, so an opt-out applies from the next tick.
+		go runPeriodicAutomaticUpdate(ctx, manager.Current, version, releaseChecker, updatepkg.ExecRunner{Interactive: false}, daemonUpdateRefreshInterval, restart)
 
-	runErr := run(ctx, manager, control)
-	log.Print(daemonExitMessage(runErr, ctx.Err() != nil))
-	return runErr
+		runErr := run(runCtx, manager, control, restart.observe)
+		stopRun(nil)
+		if runErr != nil || ctx.Err() != nil || !errors.Is(context.Cause(runCtx), errRestartForUpdate) {
+			log.Print(daemonExitMessage(runErr, ctx.Err() != nil))
+			return runErr
+		}
+
+		// Returns only on failure. The old code is still loaded, so keep
+		// presence up on it rather than leave the user with no daemon, and
+		// do not try again in this process.
+		target := restart.pending()
+		log.Printf("restarting to finish the update to %s", target)
+		pidInfo, err = replaceDaemon(pidPath, pidInfo)
+		recordUnappliedUpdate(target, fmt.Errorf("installed, but the daemon could not restart onto it: %w", err))
+		if pidInfo == nil {
+			return err
+		}
+		restart = nil
+	}
 }
 
 // newWatchedConfigManager centralizes the safe startup ordering shared by the
@@ -1205,7 +1230,7 @@ func daemonExitMessage(runErr error, shutdownRequested bool) string {
 	return terminaltext.SanitizeSingleLine("daemon exiting: reason=" + reason)
 }
 
-func run(ctx context.Context, manager *config.Manager, control *daemonControl) error {
+func run(ctx context.Context, manager *config.Manager, control *daemonControl, observe func(detector.Detection)) error {
 	cfg, initialConfigErr := manager.Current()
 	fallbackMessage := selectFallbackMessage(cfg.FallbackMessages)
 	applied, err := newDetectionRuntime(cfg)
@@ -1301,6 +1326,7 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl) e
 					return
 				}
 				last, haveLast = detection, true
+				observe(detection)
 				if detection.None {
 					debugf("scan result: none")
 				} else {
@@ -2154,7 +2180,9 @@ func knownDaemonRecord(pidPath, discordStatePath string, alive func(int) bool, l
 		pidRecordIdentityMatches(record, alive, looksLikeTermp) {
 		return record
 	}
-	if state, ok := readDaemonDiscordState(discordStatePath); ok &&
+	// A daemon that restarted in place keeps its PID, so the state it left
+	// behind names itself, not another daemon.
+	if state, ok := readDaemonDiscordState(discordStatePath); ok && state.PID != os.Getpid() &&
 		processIdentityMatches(state.PID, state.StartTime, state.ExecutablePath, alive, looksLikeTermp) {
 		return daemonPIDRecord{PID: state.PID, StartTime: state.StartTime, ExecutablePath: state.ExecutablePath}
 	}
@@ -2411,8 +2439,9 @@ type runningDaemonEvidence struct {
 //
 //   - A daemon is running. With nothing running there is nothing stale and
 //     nothing to restart.
-//   - The last recorded attempt succeeded. A failure is more actionable and is
-//     reported by automaticUpdateFailure instead.
+//   - The installer of the last recorded attempt succeeded, even if the daemon
+//     then could not move onto it by itself (Unapplied). An install failure is
+//     more actionable and is reported by automaticUpdateFailure instead.
 //   - This binary is no longer behind the attempted target, so the install did
 //     land on disk. While the running version is still behind it, the update
 //     has not been observed to take, and the failure/retirement rules own it.
@@ -2432,7 +2461,7 @@ func automaticUpdatePendingRestart(path, current string, daemon runningDaemonEvi
 		return ""
 	}
 	attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(path)
-	if !ok || attempt.Error != "" || updatepkg.IsNewer(current, attempt.Target) {
+	if !ok || (attempt.Error != "" && !attempt.Unapplied) || updatepkg.IsNewer(current, attempt.Target) {
 		return ""
 	}
 	if !daemonPredatesAutomaticUpdate(daemon.startedAt, attempt.AttemptedAt, now) {

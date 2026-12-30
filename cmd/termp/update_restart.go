@@ -1,0 +1,232 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/config"
+	"github.com/polter-dev/discord_terminal_presence/internal/detector"
+	"github.com/polter-dev/discord_terminal_presence/internal/service"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
+	updatepkg "github.com/polter-dev/discord_terminal_presence/internal/update"
+)
+
+// nextDaemonVersionTimeout is generous because macOS can scan a new binary the
+// first time it runs. It never delays the run loop.
+const nextDaemonVersionTimeout = 30 * time.Second
+
+var errRestartForUpdate = errors.New("restarting to finish an update")
+
+// updateRestart holds an installed update until the daemon may move onto it:
+// when no tool is detected, or when the featured tool changes (issue #686).
+// A nil *updateRestart never restarts.
+type updateRestart struct {
+	stopRun context.CancelCauseFunc
+	moment  chan struct{}
+
+	mu       sync.Mutex
+	target   string // installed release waiting for a restart, or ""
+	seen     bool   // whether any detection has arrived yet
+	featured string // featured tool ID, or "" when no tool is detected
+}
+
+func newUpdateRestart() *updateRestart {
+	return &updateRestart{moment: make(chan struct{}, 1)}
+}
+
+// observe is called by the run loop for every detection and never blocks.
+func (r *updateRestart) observe(detection detector.Detection) {
+	if r == nil {
+		return
+	}
+	featured := ""
+	if !detection.None {
+		featured = detection.Tool.ID
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	changed := r.seen && featured != r.featured
+	r.seen, r.featured = true, featured
+	if featured == "" || changed {
+		r.signalLocked()
+	}
+}
+
+// arm sets the installed release to move onto. Detections arrive only on
+// change, so a daemon that is already idle gets its moment here.
+func (r *updateRestart) arm(target string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.target = target
+	if r.seen && r.featured == "" {
+		r.signalLocked()
+	}
+}
+
+func (r *updateRestart) signalLocked() {
+	if r.target == "" {
+		return
+	}
+	select {
+	case r.moment <- struct{}{}:
+	default:
+	}
+}
+
+func (r *updateRestart) moments() <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	return r.moment
+}
+
+func (r *updateRestart) pending() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.target
+}
+
+// approve runs at a restart moment. It stops the run loop, and reports true,
+// only if auto_update is still on and the binary is still the installed release.
+func (r *updateRestart) approve(ctx context.Context, currentConfig func() (config.Config, error)) bool {
+	target := r.pending()
+	if target == "" {
+		return false
+	}
+	if cfg, err := currentConfig(); err != nil || !cfg.AutoUpdate {
+		debugf("restart for %s skipped: auto_update is not on", target)
+		return false
+	}
+	if _, err := checkNextDaemon(ctx, target); err != nil {
+		if ctx.Err() == nil {
+			recordUnappliedUpdate(target, err)
+			r.arm("")
+		}
+		return false
+	}
+	r.stopRun(errRestartForUpdate)
+	return true
+}
+
+// nextDaemonVersion asks the binary this process would restart into for its
+// version. `--version` prints and exits without reading config or the network.
+var nextDaemonVersion = func(ctx context.Context) (string, error) {
+	path, err := service.ResolveExecutable()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nextDaemonVersionTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, path, "--version").Output()
+	if err != nil {
+		return "", fmt.Errorf("run %s --version: %w", path, err)
+	}
+	fields := strings.Fields(string(output))
+	if len(fields) < 2 || fields[0] != "termp" {
+		return "", fmt.Errorf("%s --version did not report a termp version", path)
+	}
+	return fields[1], nil
+}
+
+// checkNextDaemon returns the version on disk, or an error unless it is target
+// or newer: a package manager can install a release published after the check.
+func checkNextDaemon(ctx context.Context, target string) (string, error) {
+	installed, err := nextDaemonVersion(ctx)
+	if err != nil {
+		return "", fmt.Errorf("installed, but the new binary could not be confirmed: %w", err)
+	}
+	if !updatepkg.SameVersion(installed, target) && !updatepkg.IsNewer(target, installed) {
+		return "", fmt.Errorf("the installer finished, but the binary on disk is still %s", installed)
+	}
+	return installed, nil
+}
+
+// confirmAutomaticUpdate checks what an exit code of 0 cannot say: that the
+// release is on disk. It records the outcome either way.
+func confirmAutomaticUpdate(ctx context.Context, previous, target string) bool {
+	installed, err := checkNextDaemon(ctx, target)
+	if err != nil {
+		if ctx.Err() == nil {
+			recordUnappliedUpdate(target, err)
+		}
+		return false
+	}
+	recordLastUpdate(previous, installed)
+	return true
+}
+
+func recordManualUpdate(ctx context.Context, previous, target string) {
+	installed, err := checkNextDaemon(ctx, target)
+	if err != nil {
+		debugf("last update not recorded: %v", err)
+		return
+	}
+	recordLastUpdate(previous, installed)
+}
+
+func recordLastUpdate(previous, installed string) {
+	last := updatepkg.LastUpdate{Previous: previous, Version: installed, UpdatedAt: time.Now()}
+	if err := updatepkg.RecordLastUpdate(updatepkg.DefaultCachePath(), last); err != nil {
+		debugf("last update could not be recorded: %v", err)
+	}
+}
+
+type unappliedUpdateError struct{ error }
+
+func (unappliedUpdateError) AutomaticUpdateUnapplied() bool { return true }
+
+func recordUnappliedUpdate(target string, err error) {
+	log.Print(terminaltext.SanitizeSingleLine(fmt.Sprintf("automatic update to %s not applied: %v", target, err)))
+	if recordErr := updatepkg.RecordAutomaticUpdateAttempt(updatepkg.DefaultCachePath(), target, time.Now(), unappliedUpdateError{err}); recordErr != nil {
+		debugf("automatic update failure could not be recorded: %v", recordErr)
+	}
+}
+
+// installedReleases seeds installOncePerTarget from disk, so the guard survives
+// a restart: a release whose installer already succeeded is not installed again
+// even when this daemon still reports an older version.
+func installedReleases(statePath string) map[string]bool {
+	installed := map[string]bool{}
+	if attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath); ok && (attempt.Error == "" || attempt.Unapplied) {
+		installed[attempt.Target] = true
+	}
+	return installed
+}
+
+var execDaemon = syscall.Exec
+
+// replaceDaemon runs the installed binary in place of this process with the
+// same arguments. The PID does not change, so launchd, systemd and a terminal
+// all see one daemon that never exited, and no second one ever exists.
+//
+// It returns only on failure: with the PID file held again if this process is
+// still the daemon, or nil if it no longer is.
+func replaceDaemon(pidPath string, pidInfo os.FileInfo) (os.FileInfo, error) {
+	path, err := service.ResolveExecutable()
+	if err != nil {
+		return pidInfo, err
+	}
+	// Exec skips deferred calls, and a leftover PID file naming this PID would
+	// make the new process refuse to start.
+	result, err := removePIDIfOwnedResult(pidPath, os.Getpid(), pidInfo)
+	if err != nil {
+		return pidInfo, fmt.Errorf("release PID file: %w", err)
+	}
+	if result == pidRemovalChanged {
+		return pidInfo, errors.New("the PID file belongs to another daemon")
+	}
+	execErr := execDaemon(path, append([]string{path}, os.Args[1:]...), os.Environ())
+	pidInfo, err = writePIDOwned(pidPath, os.Getpid())
+	return pidInfo, errors.Join(execErr, err)
+}

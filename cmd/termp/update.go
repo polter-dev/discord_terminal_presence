@@ -99,11 +99,15 @@ func printCommandUpdateAlert(command string, args []string, stderrTerminal bool,
 //
 // Only the refresh repeats. The install does not: see installOncePerTarget.
 //
+// restart moves the daemon onto an installed update (issue #686); nil leaves
+// the update for the next start. Its moments are handled on this goroutine so a
+// restart can never interrupt an install.
+//
 // The whole loop is best-effort: callers run it in a goroutine, so neither the
 // startup refresh nor any tick can delay, block, or fail daemon startup or the
 // run loop, and every failure is swallowed by runAutomaticUpdate.
-func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (config.Config, error), current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, interval time.Duration) {
-	gate := &installOncePerTarget{inner: checker, attempted: map[string]bool{}}
+func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (config.Config, error), current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, interval time.Duration, restart *updateRestart) {
+	gate := &installOncePerTarget{inner: checker, attempted: installedReleases(updatepkg.DefaultCachePath())}
 	refresh := func() {
 		cfg, err := currentConfig()
 		if err != nil {
@@ -111,7 +115,9 @@ func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (confi
 			return
 		}
 		gate.mayInstall = cfg.AutoUpdate
-		runAutomaticUpdate(ctx, cfg, current, gate, runner)
+		if target := runAutomaticUpdate(ctx, cfg, current, gate, runner); target != "" && confirmAutomaticUpdate(ctx, current, target) {
+			restart.arm(target)
+		}
 	}
 
 	refresh()
@@ -131,13 +137,18 @@ func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (confi
 				return
 			}
 			refresh()
+		case <-restart.moments():
+			if restart.approve(ctx, currentConfig) {
+				return
+			}
 		}
 	}
 }
 
 // installOncePerTarget wraps the daemon's checker so a repeating refresh does
 // not re-run the installer for a release it has already acted on in this
-// process. The refresh half has to repeat — that is what the ticker is for —
+// process, or that an earlier daemon already installed (see installedReleases).
+// The refresh half has to repeat — that is what the ticker is for —
 // but the install half must not: the running process keeps reporting its own
 // old version until it restarts, so without this a daemon with auto_update on
 // would re-run `brew upgrade` (or re-download and re-run the generic installer)
@@ -148,8 +159,8 @@ func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (confi
 // stale-attempt retirement still sees the version through Result.Latest.
 //
 // The dedupe is per process and per target, so a newly published release is
-// still installed, and a failed install is retried on the next daemon start
-// exactly as it was before the ticker existed.
+// still installed, and an install whose command failed is retried on the next
+// daemon start exactly as it was before the ticker existed.
 //
 // It is only ever used by runPeriodicAutomaticUpdate's single goroutine, which
 // is why the fields need no locking.
@@ -183,17 +194,17 @@ func (c *installOncePerTarget) Refresh(ctx context.Context, current string, conf
 // never gets an unattended install.
 //
 // It is fail-open: startup callers never receive an update error. They run it
-// asynchronously so even a slow package manager cannot delay the daemon. The
-// installed release is used on the next daemon start.
-func runAutomaticUpdate(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner) {
-	runAutomaticUpdateWithStatePath(ctx, cfg, current, checker, runner, updatepkg.DefaultCachePath())
+// asynchronously so even a slow package manager cannot delay the daemon. It
+// returns the release whose installer just succeeded, or "".
+func runAutomaticUpdate(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner) string {
+	return runAutomaticUpdateWithStatePath(ctx, cfg, current, checker, runner, updatepkg.DefaultCachePath())
 }
 
-func runAutomaticUpdateWithStatePath(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, statePath string) {
-	runAutomaticUpdateWithStatePathForPlatform(ctx, cfg, current, checker, runner, statePath, runtime.GOOS)
+func runAutomaticUpdateWithStatePath(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, statePath string) string {
+	return runAutomaticUpdateWithStatePathForPlatform(ctx, cfg, current, checker, runner, statePath, runtime.GOOS)
 }
 
-func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, statePath, goos string) {
+func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, statePath, goos string) string {
 	// Either opt-out — update_check = false or NO_UPDATE_CHECK — makes the
 	// whole automatic-update path inert: no network call for either purpose,
 	// and no write to the state file below.
@@ -211,7 +222,7 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 	// is in force. That is already true of update_check = false and is
 	// recoverable: unset the opt-out and the next daemon start clears it.
 	if !cfg.UpdateCheck || updatepkg.DisabledByEnv() || checker == nil {
-		return
+		return ""
 	}
 	// Refresh writes the result to the shared cache even when the running
 	// version is already current, which is what keeps the command alert
@@ -228,14 +239,14 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 
 	if !ok {
 		debugf("automatic update check skipped or found no newer release")
-		return
+		return ""
 	}
 
 	if !cfg.AutoUpdate {
 		// The cache is refreshed; installing without being asked is not on
 		// the table. The command alert takes it from here.
 		debugf("update check cached %s; automatic install is disabled", result.Latest)
-		return
+		return ""
 	}
 
 	if err := automaticUpdatePlatformPreflight(goos, result.Method, result.Latest); err != nil {
@@ -243,7 +254,7 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 			debugf("automatic update skip could not be recorded: %v", recordErr)
 		}
 		debugf("automatic update skipped: %v", err)
-		return
+		return ""
 	}
 
 	if result.Method == updatepkg.InstallGeneric {
@@ -252,7 +263,7 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 				debugf("automatic update skip could not be recorded: %v", recordErr)
 			}
 			debugf("automatic update skipped: %v", err)
-			return
+			return ""
 		}
 	}
 
@@ -265,7 +276,7 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 			debugf("automatic update failure could not be recorded: %v", recordErr)
 		}
 		debugf("automatic update skipped: %v", err)
-		return
+		return ""
 	}
 	if err := updatepkg.RecordAutomaticUpdateAttempt(statePath, result.Latest, time.Now(), nil); err != nil {
 		debugf("automatic update success could not be recorded: %v", err)
@@ -275,7 +286,8 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 	// code (issue #584). This path has no user attached to write to: it runs
 	// inside the daemon, whose stdout is a log file or /dev/null, so status is
 	// the only place the notice can honestly reach a person.
-	debugf("automatic update installed %s; it will take effect on next start", result.Latest)
+	debugf("automatic update installed %s", result.Latest)
+	return result.Latest
 }
 
 // retireStaleAutomaticUpdateAttempt clears a recorded automatic-update failure
@@ -438,7 +450,15 @@ func updateCommand(args []string) error {
 	}
 	checkCtx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 	defer cancel()
-	return runUpdate(checkCtx, context.Background(), version, releaseChecker, updatepkg.ExecRunner{Interactive: true}, os.Stdin, os.Stdout, os.Stderr, updateDaemonRunning)
+	err := runUpdate(checkCtx, context.Background(), version, releaseChecker, updatepkg.ExecRunner{Interactive: true}, os.Stdin, os.Stdout, os.Stderr, updateDaemonRunning)
+	printLastUpdate(os.Stdout, updatepkg.DefaultCachePath())
+	return err
+}
+
+func printLastUpdate(stdout io.Writer, statePath string) {
+	if last, ok := updatepkg.ReadLastUpdate(statePath); ok {
+		fmt.Fprintf(stdout, "Last updated: v%s on %s\n", strings.TrimPrefix(last.Version, "v"), last.UpdatedAt.Local().Format("2006-01-02 15:04"))
+	}
 }
 
 // updateDaemonRunning reports whether a daemon is running right now, using the
@@ -491,6 +511,7 @@ func runUpdateForPlatform(checkCtx, updateCtx context.Context, current string, c
 		fmt.Fprintln(stdout, "termp is managed by your system package manager.")
 		fmt.Fprintf(stdout, "Updating termp from %s to %s...\n", current, result.Latest)
 		if err := updatepkg.PerformUpdate(updateCtx, result.Method, result.Latest, runner, stdin, stdout, stderr); err == nil {
+			recordManualUpdate(updateCtx, current, result.Latest)
 			printUpdateComplete(stdout, current, result.Latest, daemonRunning)
 			return nil
 		} else {
@@ -514,6 +535,7 @@ func runUpdateForPlatform(checkCtx, updateCtx context.Context, current string, c
 		}
 		return err
 	}
+	recordManualUpdate(updateCtx, current, result.Latest)
 	printUpdateComplete(stdout, current, result.Latest, daemonRunning)
 	return nil
 }
@@ -531,9 +553,8 @@ func runUpdateForPlatform(checkCtx, updateCtx context.Context, current string, c
 //
 // There is no `termp restart`, so the two real commands are named explicitly.
 //
-// Restarting the daemon automatically is deliberately not done here. That is a
-// product decision the owner has reserved (issue #584), and an updater that
-// stops and starts a daemon can orphan or double-start it.
+// The daemon is deliberately not restarted from here: only the daemon itself
+// moves onto an update, and only one it installed (issue #686).
 func printUpdateComplete(stdout io.Writer, current, latest string, daemonRunning func() bool) {
 	fmt.Fprintf(stdout, "Updated termp from %s to %s.\n", current, latest)
 	if daemonRunning == nil || !daemonRunning() {

@@ -37,7 +37,7 @@ func TestStartupUpdateCheckOptOutAppliesDuringHorizon(t *testing.T) {
 
 	checker := newSignallingChecker("")
 	// interval 0 runs only the startup refresh, as the daemon does first.
-	runPeriodicAutomaticUpdate(ctx, manager.Current, "1.0.0", checker, &recordingUpdateRunner{}, 0)
+	runPeriodicAutomaticUpdate(ctx, manager.Current, "1.0.0", checker, &recordingUpdateRunner{}, 0, nil)
 	if got := checker.count(); got != 0 {
 		t.Fatalf("daemon startup performed %d release check(s) although the saved config says update_check = false", got)
 	}

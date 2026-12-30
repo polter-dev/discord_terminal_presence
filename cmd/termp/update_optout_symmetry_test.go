@@ -165,7 +165,7 @@ func TestAutomaticUpdateOptOutsLeaveStateAlone(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				runPeriodicAutomaticUpdate(ctx, staticConfig(cfg), symmetryCurrent, loopStub, &recordingUpdateRunner{}, time.Millisecond)
+				runPeriodicAutomaticUpdate(ctx, staticConfig(cfg), symmetryCurrent, loopStub, &recordingUpdateRunner{}, time.Millisecond, nil)
 			}()
 			time.Sleep(50 * time.Millisecond)
 			cancel()

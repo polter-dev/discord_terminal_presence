@@ -38,7 +38,7 @@ config file.
 | `enabled` | bool | `true` | Master switch; false clears presence |
 | `start_at_login` | bool | `true` | Setup preference mirrored by login-service installation |
 | `update_check` | bool | `true` | Permit anonymous GitHub release checks |
-| `auto_update` | bool | `false` | Attempt a best-effort update when the daemon starts |
+| `auto_update` | bool | `false` | Install newer releases in the background, best effort; on macOS and Linux the daemon then restarts itself onto the new version when no tool is detected or the featured tool changes |
 | `scan_interval` | duration | `"3s"` | Process-scan cadence; must be positive |
 | `idle_clear_timeout` | duration | `"20m"` | Terminal-idle timeout; zero disables idle clearing |
 | `pin` | string | `""` | Preferred featured tool ID while it is eligible |
