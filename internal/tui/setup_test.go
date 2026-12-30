@@ -3,7 +3,11 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -490,6 +494,145 @@ func TestSetupErrorKeepsLineBreaksBetweenJoinedErrors(t *testing.T) {
 		for _, control := range []string{"\r", "\t", "\x1b]", "\x1b[2J", "\u202e"} {
 			if strings.Contains(view, control) {
 				t.Fatalf("width %d: setup error emitted control %q:\n%q", width, control, view)
+			}
+		}
+	}
+}
+
+// completionCommandCases are notes as completioninstall.Note writes them, with the command
+// in each that the user pastes into a startup file.
+func completionCommandCases() []struct{ name, note, command string } {
+	const bashFile = "/bash-completion/completions/termp"
+	const bashNote = "Bash loads this file by itself only through the bash-completion 2 package.\n" +
+		"~/.bashrc on Linux, then open a new terminal:\n"
+	const inHome = "source ~/.local/share" + bashFile + " 2>/dev/null"
+	const outside = "source /Volumes/work-disk/shared-projects/xdg-data" + bashFile + " 2>/dev/null"
+	const spaced = "source '/Volumes/work disk/shared data" + bashFile + "' 2>/dev/null"
+	const hyphens = "source ~/a-b-c-d-e-f-g-h-i-j-k-l-m" + bashFile + " 2>/dev/null"
+	const quoted = `source '/Volumes/it'\''s $my  long-data ` + "`x` & more" + bashFile + "' 2>/dev/null"
+	const fpath = "fpath=(~/.zsh/completions $fpath)"
+	return []struct{ name, note, command string }{
+		{"default", bashNote + inHome, inHome},
+		{"long folder", bashNote + outside, outside},
+		{"spaced", bashNote + spaced, spaced},
+		{"hyphens", bashNote + hyphens, hyphens},
+		{"quoted", bashNote + quoted, quoted},
+		{"zsh", "If needed, add `" + fpath + "` to ~/.zshrc before compinit.", fpath},
+	}
+}
+
+func appliedCompletionSetup(note string, selected bool) tea.Model {
+	model := NewSetupModel(config.Default(), nil, nil, nil, nil).WithCompletion(
+		"shell", "/tmp/termp", note, func() ([]string, error) { return []string{"/tmp/termp"}, nil },
+	)
+	model.choices[model.completionChoice].value = selected
+	_, cmd := model.startApply()
+	applied, _ := model.Update(cmd())
+	return applied
+}
+
+// runCopied returns what a real shell makes of text pasted into a startup file: the file
+// it would source for bash, the resulting fpath for zsh. A line break inside a word, or
+// between source and its file, gives something else than the whole command does.
+func runCopied(t *testing.T, shell, text string) string {
+	t.Helper()
+	script := `source() { printf 'sources %s' "$1"; }` + "\n" + text + "\n"
+	args := []string{"--noprofile", "--norc", "-c", script}
+	if filepath.Base(shell) == "zsh" {
+		args = []string{"-f", "-c", "fpath=(/one /two)\n" + text + "\nprint -r -- $fpath\n"}
+	}
+	cmd := exec.Command(shell, args...)
+	cmd.Env = []string{"HOME=/home/al", "PATH=/nonexistent"} // a broken row must not run anything
+	out, _ := cmd.Output()
+	return string(out)
+}
+
+// A terminal copies the rows of the summary with a line break after each. They must work
+// in the shell like that wherever a break outside a word is possible; elsewhere the edge
+// alone may cut the command, and the summary points at the whole line (#783).
+func TestSetupSummaryKeepsCompletionCommandCopyable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("setup installs completion for Unix login shells")
+	}
+	for _, tt := range completionCommandCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			name := "bash"
+			if tt.name == "zsh" {
+				name = "zsh"
+			}
+			shell, err := exec.LookPath(name)
+			if err != nil {
+				t.Skipf("%s is not installed", name)
+			}
+			want := runCopied(t, shell, tt.command)
+			if !strings.Contains(want, "completions") {
+				t.Fatalf("whole command gives %q", want)
+			}
+			// The command as it stands on the screen, with any line breaks and margins inside it.
+			var pattern strings.Builder
+			for _, r := range tt.command {
+				if r != ' ' {
+					pattern.WriteString(regexp.QuoteMeta(string(r)))
+				}
+				pattern.WriteString(`\s*?`)
+			}
+			onScreen := regexp.MustCompile(pattern.String())
+			breakable := strings.LastIndex(tt.command, " ")
+			applied := appliedCompletionSetup(tt.note, true)
+			works := map[string]bool{}
+			for width := 20; width <= 200; width++ {
+				updated, _ := applied.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+				view := updated.View()
+				if got := lipgloss.Width(view); got > width {
+					t.Fatalf("view width = %d, terminal width = %d:\n%s", got, width, view)
+				}
+				lines := strings.Split(view, "\n")
+				for i := range lines {
+					lines[i] = strings.TrimRight(lines[i], " ")
+				}
+				copied := onScreen.FindString(strings.Join(lines, "\n"))
+				if copied == "" {
+					t.Fatalf("command missing at %d columns:\n%s", width, view)
+				}
+				if _, ok := works[copied]; !ok {
+					works[copied] = runCopied(t, shell, copied) == want
+				}
+				if works[copied] {
+					continue
+				}
+				if breakable <= width {
+					t.Errorf("%d columns: copied rows do not work in %s:\n%s", width, name, copied)
+				}
+				// Every row is padded to width, so a break before the edge leaves spaces in the command.
+				if !strings.Contains(strings.ReplaceAll(view, "\n", ""), tt.command) || !strings.Contains(view, "(printed whole") {
+					t.Errorf("%d columns: command is broken before the edge, or not announced for exit:\n%s", width, view)
+				}
+			}
+		})
+	}
+}
+
+// Rows copied from the full-screen view hold a line break each, so a command wider than
+// the terminal is also printed after setup exits, and the summary says so (#783).
+func TestSetupWideCompletionNoteIsPrintedOnExit(t *testing.T) {
+	for _, tt := range completionCommandCases() {
+		for width := 20; width <= 200; width++ {
+			size := tea.WindowSizeMsg{Width: width, Height: 24}
+			want := ""
+			if len(tt.command) > width {
+				want = tt.note
+			}
+			updated, _ := appliedCompletionSetup(tt.note, true).Update(size)
+			if got := updated.(SetupModel).WideCompletionNote(); got != want {
+				t.Errorf("%s at %d columns: note = %q, want %q", tt.name, width, got, want)
+			}
+			view := strings.Join(strings.Fields(updated.View()), " ")
+			if got := strings.Contains(view, "(printed whole on exit)"); got != (want != "") {
+				t.Errorf("%s at %d columns: summary announces the note = %t:\n%s", tt.name, width, got, updated.View())
+			}
+			updated, _ = appliedCompletionSetup(tt.note, false).Update(size)
+			if got := updated.(SetupModel).WideCompletionNote(); got != "" {
+				t.Errorf("%s at %d columns: completion not installed, but note = %q", tt.name, width, got)
 			}
 		}
 	}

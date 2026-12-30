@@ -561,6 +561,9 @@ func setupWithConfigLoader(args []string, load func() (config.Config, error)) er
 	if ok && setupModel.Err() != nil {
 		return setupModel.Err()
 	}
+	if ok && setupModel.WideCompletionNote() != "" {
+		fmt.Println(setupModel.WideCompletionNote())
+	}
 	if ok && setupModel.AutostartWarning() != "" {
 		fmt.Fprintf(os.Stderr, "Warning: setup saved your config but skipped autostart: %s\n", setupModel.AutostartWarning())
 	}

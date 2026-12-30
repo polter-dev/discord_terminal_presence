@@ -98,6 +98,17 @@ would join the activation note to the installed path (#772) and one joined error
 (#778). Use it only where the program puts line breaks between messages; single values such as
 paths stay on `renderTerminalText`.
 Without `WithCompletion` the summary has no completion line at all (#788).
+The command in the completion note is there to be copied. When word wrapping would break it, the
+summary gives it its own rows. Bubble Tea ends every row with a line break, so rows copied from
+the full-screen view paste as several lines. The command is therefore broken at its last space
+(before `2>/dev/null` or `$fpath)`), where a line break is harmless to the shell; only when that
+is beyond the terminal edge is it cut at the edge, and then the pasted rows do not work.
+Whenever the command is wider than the terminal the summary says "(printed whole on exit)", in
+place of a blank row, and `termp setup` prints `WideCompletionNote` after the program ends, for
+the terminal itself to wrap. That holds for the harmless break too: with `2>/dev/null` on its own
+row, new shells complain once `termp uninstall` has removed the file (#783).
+`completionCommand` finds the command by the shape of `completioninstall.Note`: its last line,
+or the backticked text of a single-line note. Its last space must stay a harmless one.
 
 The setup table must fit the terminal, or its rightmost column, State, is clipped. Each
 choice has a `short` label, used for that row alone when `labelFits` says the full one
