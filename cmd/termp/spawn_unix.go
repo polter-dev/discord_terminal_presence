@@ -12,7 +12,8 @@ func detachedExecutable() (string, error) {
 	return os.Executable()
 }
 
-func startDetachedProcess(command *exec.Cmd) error {
+// startDetachedProcess is a variable so that TestMain can refuse it (#744).
+var startDetachedProcess = func(command *exec.Cmd) error {
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return command.Start()
 }

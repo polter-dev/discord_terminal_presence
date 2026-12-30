@@ -824,6 +824,15 @@ if a future test forgets to inject lifecycle state, while the shipped binary con
 test-tree policy. Direct platform signal tests continue to call the real platform
 function so they still verify OS signaling.
 
+No test can start a daemon from the test binary (#744). Under `go test` the daemon
+executable is the test binary, so when `start(nil)` got past the "already running" check it
+launched a copy that reran the suite, without bound. `startDetachedProcess` (Unix and
+Windows) and `execDaemon` are variables that `TestMain` replaces with a refusal, and
+`TestMain` exits at once in a process that carries `--internal-detached-child`, before any
+test runs. `spawn_guard_test.go` covers all three; its checks run in an order that starts
+nothing if a refusal is missing. Keep that order, and never mutate these guards on a
+development machine.
+
 The #590 call-site audit found three direct test references: the start test in
 `command_more_test.go` injects `XDG_RUNTIME_DIR`, the PID-path test in `main_test.go`
 injects the runtime/cache/home inputs, and `stop_darwin_test.go` injects both HOME and
