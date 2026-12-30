@@ -515,7 +515,7 @@ func TestSetupErrorAndSummaryWrapWithinTerminal(t *testing.T) {
 			m.step, m.path, m.autostart = 2, configPath, "installed"
 		}, []string{"Config: " + configPath, "Autostart: installed", guidance}},
 	} {
-		for _, size := range []struct{ width, height int }{{40, 24}, {80, 24}, {80, 12}, {120, 24}} {
+		for _, size := range []struct{ width, height int }{{40, 24}, {80, 24}, {80, 14}, {120, 24}} {
 			t.Run(fmt.Sprintf("%s %dx%d", state.name, size.width, size.height), func(t *testing.T) {
 				model := NewSetupModel(config.Default(), nil, nil, nil, nil)
 				state.apply(&model)
@@ -593,6 +593,65 @@ func TestSetupKeepsStateColumnWithinTerminal(t *testing.T) {
 					t.Fatalf("%s %s at %d columns: path in table = %t, in confirmation = %t, want exactly one:\n%s\n%s", shell, home, width, inTable, inConfirm, shown, confirm)
 				}
 			}
+		}
+	}
+}
+
+// The keys still act on the choices after a failed apply, so the error must never push
+// them or the key hint off the screen, however long it is (#776). 10 rows is the lowest
+// height that shows every choice and Apply under an error.
+func TestSetupErrorNeverHidesTheChoices(t *testing.T) {
+	const notice = "full error printed on exit"
+	for name, failure := range map[string]string{
+		"short":     "permission denied",
+		"wrapped":   "launchd plist " + strings.Repeat("/Users/someone/Library", 8) + " belongs to a different installation; re-run with --force",
+		"joined":    strings.Repeat("launchctl load failed: Input/output error\nrestore previous config: permission denied\n", 4) + "end",
+		"very long": strings.Repeat("tool output\n", 1000) + "end",
+	} {
+		for width := 40; width <= 120; width += 40 {
+			for height := 10; height <= 40; height++ {
+				model := NewSetupModel(config.Default(), nil, nil, nil, nil).WithCompletion(
+					"zsh", "/Users/someone/.zsh/completions/_termp", "", func() ([]string, error) { return nil, nil },
+				)
+				updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: height})
+				updated, _ = updated.Update(setupApplyResultMsg{err: errors.New(failure)})
+				model = updated.(SetupModel)
+				for cursor := range len(model.choices) + 1 {
+					model.cursor = cursor
+					view := model.View()
+					where := fmt.Sprintf("%s error at %dx%d, cursor %d", name, width, height, cursor)
+					if lipgloss.Height(view) > height || lipgloss.Width(view) > width {
+						t.Fatalf("%s: view is %dx%d:\n%s", where, lipgloss.Width(view), lipgloss.Height(view), view)
+					}
+					if got := strings.Count(view, "○ Off") + strings.Count(view, "● On"); got != len(model.choices) {
+						t.Fatalf("%s: %d of %d choices visible:\n%s", where, got, len(model.choices), view)
+					}
+					if !strings.Contains(view, "› ") || !strings.Contains(view, "Apply") {
+						t.Fatalf("%s: cursor row or Apply is not visible:\n%s", where, view)
+					}
+					if height > 10 && !strings.Contains(view, "q quit") {
+						t.Fatalf("%s: key hint is not visible:\n%s", where, view)
+					}
+					whole := strings.Contains(strings.Join(strings.Fields(view), ""), strings.Join(strings.Fields("setup failed: "+failure), ""))
+					if !strings.Contains(view, "setup failed: ") || whole == strings.Contains(view, notice) {
+						t.Fatalf("%s: want the whole error or the notice that it was cut:\n%s", where, view)
+					}
+					updated, _ = model.Update(tea.KeyMsg{Type: tea.KeySpace})
+					if updated.View() == view {
+						t.Fatalf("%s: space changed nothing on screen:\n%s", where, view)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSetupKeyHintFitsNarrowTerminal(t *testing.T) {
+	model := NewSetupModel(config.Default(), nil, nil, nil, nil)
+	for width := 40; width <= 60; width++ {
+		updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		if view := updated.View(); !strings.Contains(view, "q quit") {
+			t.Fatalf("%d columns: key hint lost its end (#807):\n%s", width, view)
 		}
 	}
 }
