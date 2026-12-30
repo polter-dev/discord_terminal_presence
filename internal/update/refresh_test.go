@@ -223,3 +223,22 @@ func TestRefreshIsSafeUnderConcurrentCheck(t *testing.T) {
 		t.Fatal("harness broken: no lookups happened at all")
 	}
 }
+
+// A later check rewrites the cache entry; the last update must survive it.
+func TestLastUpdateSurvivesAReleaseCheck(t *testing.T) {
+	_ = os.Unsetenv("NO_UPDATE_CHECK")
+	path := filepath.Join(t.TempDir(), "update-check.json")
+	if _, ok := ReadLastUpdate(path); ok {
+		t.Fatal("read an update that was never recorded")
+	}
+	want := LastUpdate{Previous: "0.1.4", Version: "0.1.5", UpdatedAt: time.Now().UTC()}
+	if err := RecordLastUpdate(path, want); err != nil {
+		t.Fatal(err)
+	}
+	if result, ok := NewChecker(&countingSource{latest: "v0.2.0"}, path).Refresh(context.Background(), "0.1.5", true); !ok || result.Latest != "v0.2.0" {
+		t.Fatalf("Refresh() = %+v, %t", result, ok)
+	}
+	if got, ok := ReadLastUpdate(path); !ok || !got.UpdatedAt.Equal(want.UpdatedAt) || got.Version != want.Version || got.Previous != want.Previous {
+		t.Fatalf("ReadLastUpdate() = %+v, %t; want %+v", got, ok, want)
+	}
+}

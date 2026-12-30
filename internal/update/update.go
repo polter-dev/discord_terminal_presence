@@ -489,6 +489,32 @@ type cacheEntry struct {
 	CheckedAt       time.Time               `json:"checked_at"`
 	Latest          string                  `json:"latest_version,omitempty"`
 	AutomaticUpdate *AutomaticUpdateAttempt `json:"automatic_update,omitempty"`
+	LastUpdate      *LastUpdate             `json:"last_update,omitempty"`
+}
+
+// LastUpdate records the last update that landed on disk, automatic or manual.
+// Unlike an AutomaticUpdateAttempt it is never retired.
+type LastUpdate struct {
+	Previous  string    `json:"previous_version"`
+	Version   string    `json:"version"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ReadLastUpdate reads the last recorded update from the update cache.
+func ReadLastUpdate(path string) (LastUpdate, bool) {
+	entry, ok := readCache(path)
+	if !ok || entry.LastUpdate == nil || entry.LastUpdate.UpdatedAt.IsZero() {
+		return LastUpdate{}, false
+	}
+	return *entry.LastUpdate, true
+}
+
+// RecordLastUpdate replaces the last recorded update.
+func RecordLastUpdate(path string, last LastUpdate) error {
+	return cacheTransaction(path, func(entry cacheEntry) (cacheEntry, bool) {
+		entry.LastUpdate = &last
+		return entry, true
+	})
 }
 
 // AutomaticUpdateAttempt records the outcome of the last automatic install
@@ -498,6 +524,10 @@ type AutomaticUpdateAttempt struct {
 	Target      string    `json:"target_version"`
 	Error       string    `json:"error,omitempty"`
 	Skipped     bool      `json:"skipped,omitempty"`
+	// Unapplied marks an Error raised after the installer itself succeeded:
+	// the daemon did not move onto the release, but running the installer
+	// again would change nothing.
+	Unapplied bool `json:"unapplied,omitempty"`
 }
 
 // ReadAutomaticUpdateAttempt reads the last automatic install attempt from the
@@ -553,6 +583,12 @@ func RecordAutomaticUpdateAttempt(path, target string, attemptedAt time.Time, up
 		if errors.As(updateErr, &skip) {
 			attempt.Skipped = skip.AutomaticUpdateSkipped()
 		}
+		var unapplied interface {
+			AutomaticUpdateUnapplied() bool
+		}
+		if errors.As(updateErr, &unapplied) {
+			attempt.Unapplied = unapplied.AutomaticUpdateUnapplied()
+		}
 	}
 	return cacheTransaction(path, func(entry cacheEntry) (cacheEntry, bool) {
 		entry.AutomaticUpdate = attempt
@@ -591,6 +627,7 @@ func writeCache(path string, entry cacheEntry) error {
 		if entry.AutomaticUpdate == nil {
 			entry.AutomaticUpdate = previous.AutomaticUpdate
 		}
+		entry.LastUpdate = previous.LastUpdate
 		return entry, true
 	})
 }

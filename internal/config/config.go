@@ -318,7 +318,7 @@ func AnnotatedSample() string {
 enabled = %t                # Master switch. When false, no Discord presence is shown.
 start_at_login = %t         # Start termp automatically when you log in.
 update_check = %t           # Check GitHub Releases for updates; NO_UPDATE_CHECK also disables this.
-auto_update = %t            # Silently install newer releases on daemon start. Off by default.
+auto_update = %t            # Silently install newer releases; the daemon restarts itself to apply them. Off by default.
 scan_interval = %q        # How often termp scans local processes.
 idle_clear_timeout = %q       # Clear presence after this much terminal inactivity; "0" disables idle clear.
 #                              On Windows, a system-wide input timer means injected input can prevent idle clear.

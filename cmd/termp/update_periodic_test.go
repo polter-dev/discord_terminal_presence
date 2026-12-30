@@ -72,7 +72,7 @@ func runPeriodicInBackground(ctx context.Context, currentConfig func() (config.C
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runPeriodicAutomaticUpdate(ctx, currentConfig, "1.0.0", checker, runner, interval)
+		runPeriodicAutomaticUpdate(ctx, currentConfig, "1.0.0", checker, runner, interval, nil)
 	}()
 	return done
 }
@@ -286,7 +286,7 @@ func TestPeriodicUpdateRefreshNeverInstallsWithAutoUpdateOff(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runPeriodicAutomaticUpdate(ctx, staticConfig(cfg), "1.0.0", checker, runner, time.Millisecond)
+		runPeriodicAutomaticUpdate(ctx, staticConfig(cfg), "1.0.0", checker, runner, time.Millisecond, nil)
 	}()
 
 	// Give the loop real work to repeat before judging it.
@@ -316,6 +316,7 @@ func TestPeriodicUpdateRefreshNeverInstallsWithAutoUpdateOff(t *testing.T) {
 // restart. (This is the test that distinguishes `gate.mayInstall =
 // cfg.AutoUpdate` from an unconditional `= true`.)
 func TestPeriodicUpdateMidRunOptInStillInstalls(t *testing.T) {
+	isolateUpdateState(t, "1.0.0") // the dedupe is seeded from disk
 	_ = os.Unsetenv("NO_UPDATE_CHECK")
 	t.Cleanup(func() { _ = os.Unsetenv("NO_UPDATE_CHECK") })
 
@@ -365,6 +366,7 @@ func TestPeriodicUpdateMidRunOptInStillInstalls(t *testing.T) {
 // its own old version, so every tick would otherwise re-run the installer for a
 // release it has already installed (or already failed to install).
 func TestPeriodicUpdateInstallsATargetOnlyOnce(t *testing.T) {
+	isolateUpdateState(t, "1.0.0") // the dedupe is seeded from disk
 	_ = os.Unsetenv("NO_UPDATE_CHECK")
 	t.Cleanup(func() { _ = os.Unsetenv("NO_UPDATE_CHECK") })
 

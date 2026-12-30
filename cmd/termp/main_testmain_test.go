@@ -1,10 +1,16 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// hostEnviron is the environment before TestMain redirects it, for tests that
+// run the go tool and need its real caches.
+var hostEnviron []string
 
 // TestMain redirects user cache and runtime paths away from the developer's
 // real ones.
@@ -58,6 +64,7 @@ import (
 // case-insensitive, so os.Setenv("APPDATA", ...) here is read by
 // os.UserConfigDir's internal Getenv("AppData") on a real Windows host.
 func TestMain(m *testing.M) {
+	hostEnviron = os.Environ()
 	testRoot, err := os.MkdirTemp("", "termp-test-cache")
 	if err != nil {
 		panic(err)
@@ -110,6 +117,10 @@ func TestMain(m *testing.M) {
 	}
 	if err := os.Setenv("USERPROFILE", home); err != nil {
 		panic(err)
+	}
+	// The default runs this test binary with --version.
+	nextDaemonVersion = func(context.Context) (string, error) {
+		return "", errors.New("nextDaemonVersion is not stubbed")
 	}
 	testSignalRoot = testRoot
 	commandSignalTermpProcessAtPath = guardedTestSignalTermpProcessAtPath

@@ -233,8 +233,13 @@ self-updated; after exiting termp, run `scoop update termp`. `termp update`
 detects Scoop installs and prints that command.
 Windows archive installs cannot self-update; download the new release archive
 or use `go install`.
-Automatic updates are opt-in with `auto_update = true`; they run silently when
-`termp start` launches, never delay daemon startup, and take effect next start.
+`termp update` also prints when termp was last updated, once an update has been recorded.
+Automatic updates are opt-in with `auto_update = true`; they run silently in the
+background and never delay the daemon. On macOS and Linux the daemon then moves onto
+the new version by itself as soon as no tool is detected or the featured tool changes,
+whichever comes first. If it cannot, `termp status` reports it and the daemon log says why.
+One setup still needs a manual `termp stop` and `termp start` after each update: a daemon
+started by hand on Linux from a Homebrew install.
 
 ## About the packaged installer
 
@@ -288,7 +293,7 @@ termp config init --force  # replace an existing config
 |---|---|---|---|
 | `enabled` | bool | `true` | Main on/off switch. When false, no presence is shown. |
 | `update_check` | bool | `true` | Checks GitHub Releases in `termp status` and `termp version`; set false to disable. |
-| `auto_update` | bool | `false` | Silently installs newer releases when `termp start` launches; the update takes effect next start. |
+| `auto_update` | bool | `false` | Silently installs newer releases in the background; on macOS and Linux the daemon restarts itself onto the new version when no tool is detected or the featured tool changes. |
 | `scan_interval` | duration | `"3s"` | How often termp scans running tools. Invalid or zero values fall back to 3 seconds. |
 | `idle_clear_timeout` | duration | `"20m"` | Clears presence after terminal inactivity lasts this long. On Windows, losing foreground starts that clock and CPU inactivity corroborates it. Set `"0"` to disable; quiet work can appear idle. |
 | `pin` | string | `""` | ID of a running tool that should always take the spotlight. |

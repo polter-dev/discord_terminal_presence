@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
@@ -162,7 +163,10 @@ type discordReconnector interface {
 }
 
 type daemonControl struct {
-	ready       chan struct{}
+	ready     chan struct{}
+	readyOnce sync.Once
+
+	mu          sync.Mutex
 	reconnector discordReconnector
 }
 
@@ -170,15 +174,22 @@ func newDaemonControl() *daemonControl {
 	return &daemonControl{ready: make(chan struct{})}
 }
 
+// setReconnector is called once per run loop, so again when a daemon that could
+// not restart onto an update carries on (issue #686).
 func (control *daemonControl) setReconnector(reconnector discordReconnector) {
+	control.mu.Lock()
 	control.reconnector = reconnector
-	close(control.ready)
+	control.mu.Unlock()
+	control.readyOnce.Do(func() { close(control.ready) })
 }
 
 func (control *daemonControl) handle(ctx context.Context, request controlRequest) controlResponse {
 	select {
 	case <-control.ready:
-		return daemonControlHandler(control.reconnector)(ctx, request)
+		control.mu.Lock()
+		reconnector := control.reconnector
+		control.mu.Unlock()
+		return daemonControlHandler(reconnector)(ctx, request)
 	case <-ctx.Done():
 		return controlResponse{Error: fmt.Sprintf("daemon control is not ready: %v", ctx.Err())}
 	}
