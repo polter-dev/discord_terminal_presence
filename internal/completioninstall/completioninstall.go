@@ -73,10 +73,10 @@ func xdgDir(variable, fallback string) string {
 }
 
 // Install writes script to the shell's autoload location, replacing any
-// previous termp completion file, including one at the path earlier versions
-// used. It returns the exact path written.
+// previous termp completion file. It returns the exact path modified. A file at
+// the path earlier versions used stays: a startup file may still source it.
 func Install(shell, script string, homeDir HomeDirFunc) ([]string, error) {
-	path, old, err := completionPaths(shell, homeDir)
+	path, err := TargetPath(shell, homeDir)
 	if err != nil {
 		return nil, err
 	}
@@ -112,37 +112,29 @@ func Install(shell, script string, homeDir HomeDirFunc) ([]string, error) {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return nil, fmt.Errorf("replace completion file %s: %w", path, err)
 	}
-	if err := removeOldCopy(path, old); err != nil {
-		return nil, fmt.Errorf("installed %s, but could not remove the old copy: %w", path, err)
-	}
 	return []string{path}, nil
 }
 
-// removeOldCopy removes a regular file at old unless it is the installed file
-// itself, reached through a linked folder.
-func removeOldCopy(path, old string) error {
-	oldInfo, err := os.Lstat(old)
-	if err != nil || !oldInfo.Mode().IsRegular() {
-		return nil
+// UninstallPaths returns every file Uninstall tries to remove: the shell's
+// completion file and, when it differs, the path earlier versions used.
+func UninstallPaths(shell string, homeDir HomeDirFunc) ([]string, error) {
+	path, old, err := completionPaths(shell, homeDir)
+	if err != nil {
+		return nil, err
 	}
-	info, err := os.Lstat(path)
-	if err != nil || os.SameFile(info, oldInfo) {
-		return err
+	if old == path {
+		return []string{path}, nil
 	}
-	return os.Remove(old)
+	return []string{path, old}, nil
 }
 
 // Uninstall removes the completion file managed by Install and one at the path
 // earlier versions used. Absent files are ignored. It returns every path removed,
 // also when it returns an error.
 func Uninstall(shell string, homeDir HomeDirFunc) ([]string, error) {
-	path, old, err := completionPaths(shell, homeDir)
+	candidates, err := UninstallPaths(shell, homeDir)
 	if err != nil {
 		return nil, err
-	}
-	candidates := []string{path}
-	if old != path {
-		candidates = append(candidates, old)
 	}
 	var removed []string
 	var removeErrors []error

@@ -131,6 +131,53 @@ func TestUninstallAllUsesIsolatedPathsAndStopsBeforeDeleting(t *testing.T) {
 	}
 }
 
+// The user confirms the plan, so it has to name every completion file that goes,
+// including copies earlier versions left at the fixed paths (#787).
+func TestUninstallAllPlanListsEveryRemovedCompletion(t *testing.T) {
+	home := t.TempDir()
+	resolveHome := func() (string, error) { return home, nil }
+	install := func(shell string) string {
+		paths, err := completioninstall.Install(shell, "# completion\n", resolveHome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths[0]
+	}
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	oldBash, oldFish := install("bash"), install("fish")
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "cfg"))
+	want := []string{install("bash"), oldBash, install("zsh"), install("fish"), oldFish}
+
+	var output bytes.Buffer
+	deps := uninstallAllDeps{
+		stopDaemon:       func() (int, bool, error) { return 0, false, nil },
+		removeAutostart:  func(bool, bool) error { return nil },
+		removeCompletion: completioninstall.UninstallAll,
+		homeDir:          resolveHome,
+		targets:          func() ([]uninstallRemovalTarget, error) { return nil, nil },
+		detectInstall:    func() updatepkg.InstallMethod { return updatepkg.InstallGeneric },
+		genericBinDir:    func() (string, error) { return filepath.Join(home, "bin"), nil },
+		goos:             "darwin",
+		stdout:           &output,
+	}
+	if err := uninstallAllWithDeps(false, true, deps); err != nil {
+		t.Fatal(err)
+	}
+	var planned, removed []string
+	for _, line := range strings.Split(output.String(), "\n") {
+		if path, ok := strings.CutPrefix(line, "  shell completion: "); ok {
+			planned = append(planned, path)
+		} else if path, ok := strings.CutPrefix(line, "Removed shell completion: "); ok {
+			removed = append(removed, path)
+		}
+	}
+	if !reflect.DeepEqual(planned, want) || !reflect.DeepEqual(removed, want) {
+		t.Fatalf("planned %q\nremoved %q\nwant both %q", planned, removed, want)
+	}
+}
+
 func TestUninstallAllStopFailureLeavesEverythingUntouched(t *testing.T) {
 	root := t.TempDir()
 	target := uninstallRemovalTarget{label: "config", path: filepath.Join(root, "termp"), directory: true}

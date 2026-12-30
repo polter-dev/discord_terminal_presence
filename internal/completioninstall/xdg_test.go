@@ -42,14 +42,10 @@ func TestInstallFollowsXDG(t *testing.T) {
 				t.Fatalf("Install() = %q, %v; want %q", paths, err, want)
 			}
 			assertFileContents(t, want, "new")
-			if _, err := os.Lstat(fixed); !os.IsNotExist(err) {
-				t.Fatalf("old copy left at %s: %v", fixed, err)
-			}
+			// Setup leaves the old file alone: it may be the user's own, or still sourced.
+			assertFileContents(t, fixed, "old")
 
-			// Uninstall also removes a copy the earlier version left behind.
-			if err := os.WriteFile(fixed, []byte("old"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			// Uninstall removes both.
 			if paths, err := UninstallAll(homeDir); err != nil || !reflect.DeepEqual(paths, []string{want, fixed}) {
 				t.Fatalf("UninstallAll() = %q, %v; want %q and %q", paths, err, want, fixed)
 			}
@@ -69,20 +65,6 @@ func TestInvalidXDGValueIsUnset(t *testing.T) {
 			}
 		}
 	}
-}
-
-// With ~/.config linked to the XDG folder both paths are one file, which must survive.
-func TestInstallKeepsFileReachedThroughLinkedFolder(t *testing.T) {
-	home, base := t.TempDir(), t.TempDir()
-	if err := os.Symlink(base, filepath.Join(home, ".config")); err != nil {
-		t.Skipf("symlinks unavailable on this account: %v", err)
-	}
-	t.Setenv("XDG_CONFIG_HOME", base)
-	paths, err := Install("fish", "new", func() (string, error) { return home, nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertFileContents(t, paths[0], "new")
 }
 
 func TestUninstallRemovesOtherCopyAfterFailure(t *testing.T) {

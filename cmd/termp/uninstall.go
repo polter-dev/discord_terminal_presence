@@ -141,13 +141,13 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 }
 
 func uninstallCompletionPaths(homeDir completioninstall.HomeDirFunc) ([]string, error) {
-	paths := make([]string, 0, 3)
+	var paths []string
 	for _, shell := range []string{"bash", "zsh", "fish"} {
-		path, err := completioninstall.TargetPath(shell, homeDir)
+		shellPaths, err := completioninstall.UninstallPaths(shell, homeDir)
 		if err != nil {
 			return nil, err
 		}
-		paths = append(paths, path)
+		paths = append(paths, shellPaths...)
 	}
 	return paths, nil
 }
