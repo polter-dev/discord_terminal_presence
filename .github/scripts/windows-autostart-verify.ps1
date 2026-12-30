@@ -3,6 +3,9 @@
 Runs the Windows autostart checks that #472 and #545 left without a recorded
 run, against the archive and Scoop manifest GoReleaser produced in -Dist.
 
+It also runs the plain background `termp start` with its own state folders,
+because only a real detached child inherits an open log handle (#871).
+
 It registers and runs the real "\Terminal Presence\termp" scheduled task, so
 it is only for a disposable CI runner. It cannot observe a real logon or
 whether a console window is visible; the runner has no interactive desktop.
@@ -106,15 +109,74 @@ function Test-Uninstall([string]$Label, [string]$Termp) {
     Check "${Label}: autostart uninstall (no --force) exits 0 and removes the task" ($uninstall.Code -eq 0 -and -not (Get-TaskAction)) $uninstall.Output
 }
 
-function Test-ShippedLayout {
+function Get-ShippedArchive {
     $zips = @(Get-ChildItem $Dist -Filter 'termp_*_windows_amd64.zip')
     if ($zips.Count -ne 1) { throw "want exactly one windows_amd64 archive in $Dist, found $($zips.Count)" }
+    $zips[0]
+}
+
+# One background `termp start`, checked, then `termp stop`.
+function Test-DetachedRun([string]$Label, [string]$Termp, [string]$StateLog) {
+    $start = Invoke-Native $Termp @('start')
+    $started = $start.Output -match 'started in the background \(pid (\d+)\)'
+    Check "${Label}: termp start exits 0 and reports the background daemon" ($start.Code -eq 0 -and $started) `
+        "exit code $($start.Code)`n$($start.Output)termp.log:`n$(Get-Content $StateLog -Tail 5 | Out-String)"
+    if (-not $started) { return }
+    $daemonPid = [int]$Matches[1]
+
+    Start-Sleep -Seconds 5
+    Check "${Label}: daemon is still running 5s later" ([bool](Get-Process -Id $daemonPid -ErrorAction SilentlyContinue)) "pid $daemonPid"
+    $record = Get-Content $StateLog | Where-Object { $_ -like '*daemon started: *trigger="background start"*' }
+    Check "${Label}: termp.log has the background start record" ([bool]$record) (Get-Content $StateLog -Tail 5 | Out-String)
+
+    $stop = Invoke-Native $Termp @('stop')
+    $gone = Wait-Until { -not (Get-Process -Id $daemonPid -ErrorAction SilentlyContinue) } 20
+    Check "${Label}: termp stop exits 0 and the daemon is gone" ($stop.Code -eq 0 -and $gone) $stop.Output
+}
+
+function Test-DetachedStart {
+    $state = Join-Path $env:RUNNER_TEMP 'detached-start'
+    $dir = Join-Path $state 'app'
+    Expand-Archive (Get-ShippedArchive).FullName -DestinationPath $dir
+    $termp = Join-Path $dir 'termp.exe'
+    $saved = @{}
+    foreach ($name in 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        $folder = (New-Item -ItemType Directory (Join-Path $state $name)).FullName
+        [Environment]::SetEnvironmentVariable($name, $folder)
+    }
+    $stateLog = Join-Path $env:LOCALAPPDATA 'termp\termp.log'
+    try {
+        Test-DetachedRun '#871 termp start' $termp $stateLog
+
+        # The child rotates at startup, while its inherited stderr is still open.
+        Add-Content $stateLog ("filler line`n" * 100000)
+        $size = (Get-Item $stateLog).Length
+        Test-DetachedRun '#871 termp start with a full log' $termp $stateLog
+        $rotated = Get-Item "$stateLog.1" -ErrorAction SilentlyContinue
+        Check '#871 full log: rotation moved the whole log to termp.log.1 and nothing wrote to it after' `
+            ($rotated.Length -eq $size -and (Get-Item $stateLog).Length -lt 1MB) "want $size bytes, termp.log.1 has $($rotated.Length)"
+
+        # A child that fails before it owns the log can only report through its inherited stderr.
+        Remove-Item "$stateLog.lock"
+        $null = New-Item -ItemType Directory "$stateLog.lock"
+        $start = Invoke-Native $termp @('start')
+        $reported = Get-Content $stateLog | Where-Object { $_ -like '*open daemon log rotation lock*' }
+        Check '#871 early failure: termp start fails and termp.log holds the reason' ($start.Code -ne 0 -and $reported) "$($start.Output)$reported"
+    } finally {
+        $null = Invoke-Native $termp @('stop')
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+}
+
+function Test-ShippedLayout {
+    $zip = Get-ShippedArchive
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\termp'
-    Expand-Archive $zips[0].FullName -DestinationPath $dir -Force
+    Expand-Archive $zip.FullName -DestinationPath $dir -Force
     $termp = Join-Path $dir 'termp.exe'
     $launcher = Join-Path $dir 'termpw.exe'
     Check '#545: shipped archive puts termp.exe and termpw.exe side by side' ((Test-Path $termp) -and (Test-Path $launcher)) `
-        "$($zips[0].Name): $((Get-ChildItem $dir).Name -join ', ')"
+        "$($zip.Name): $((Get-ChildItem $dir).Name -join ', ')"
 
     $install = Invoke-Native $termp @('autostart', 'install')
     Check '#545 shipped layout: autostart install exits 0 with no missing-launcher warning' `
@@ -207,7 +269,7 @@ function Test-Scoop {
     }
 }
 
-foreach ($part in 'Test-ShippedLayout', 'Test-Scoop') {
+foreach ($part in 'Test-DetachedStart', 'Test-ShippedLayout', 'Test-Scoop') {
     Write-Host "`n== $part"
     try { & $part } catch { Check "$part completed without an unexpected error" $false ($_ | Out-String) }
 }
