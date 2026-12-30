@@ -20,7 +20,9 @@ type Manager struct {
 	mu               sync.RWMutex
 	current          Config
 	accepted         fileSnapshot
-	seen             fileSnapshot // what the last reload read, loaded or not; zero if it never settled
+	seen             fileSnapshot // what the last reload read, loaded or not; no info if it never settled
+	home             string       // the file whose deletion the check reports; set by Watch on macOS only (#859)
+	allWatched       bool         // whether Watch could ask for events in every folder
 	lastErr          error
 	pendingLoosening pendingEnabledLoosening
 	horizon          time.Duration
@@ -239,7 +241,7 @@ func (m *Manager) reload() error {
 	if !ok {
 		// This may have been the loosening retry, which fires once, so let the check in Watch try again.
 		m.mu.Lock()
-		m.seen = fileSnapshot{}
+		m.seen = fileSnapshot{exists: true} // no info, so any file differs, and a missing one counts as deleted
 		m.mu.Unlock()
 		return nil
 	}
@@ -253,6 +255,14 @@ func (m *Manager) reload() error {
 		return nil
 	}
 	m.seen = snap
+	if m.home != "" && snap.exists {
+		// Like the file-watching library, move on to a new file only once the old one is gone.
+		if info, err := os.Lstat(m.home); err != nil || info.Mode()&os.ModeSymlink != 0 {
+			if now, err := filepath.EvalSymlinks(m.path); err == nil {
+				m.home = now
+			}
+		}
+	}
 	if held := m.pendingLoosening.snapshot; held.exists && !snap.exists {
 		// The file vanished while its change was held: keep the last config, not defaults that may
 		// turn presence on (#805). Keeping the snapshot without firstSeen makes every later look at
@@ -366,7 +376,8 @@ func (m *Manager) Watch(ctx context.Context) error {
 		return err
 	}
 	dir := filepath.Dir(m.path)
-	if err := addDir(watcher, dir); err != nil {
+	allWatched, err := addDir(watcher, dir)
+	if err != nil {
 		_ = watcher.Close()
 		return err
 	}
@@ -381,10 +392,19 @@ func (m *Manager) Watch(ctx context.Context) error {
 	if err == nil && resolved != target {
 		target = resolved
 		if targetDir := filepath.Dir(target); targetDir != dir {
-			if err := addDir(watcher, targetDir); err != nil {
+			watched, err := addDir(watcher, targetDir)
+			if err != nil {
 				m.reportWatchFailure(err) // keep watching the link's directory as before
 			}
+			allWatched = allWatched && watched
 		}
+	}
+
+	if runtime.GOOS == "darwin" {
+		// Events miss a deletion in a folder addDir skipped, or once a pipe blocks the library.
+		m.mu.Lock()
+		m.home, m.allWatched = target, allWatched
+		m.mu.Unlock()
 	}
 
 	// When the link's directory is itself reached through a symlink, both watches are one
@@ -428,9 +448,9 @@ func (m *Manager) Watch(ctx context.Context) error {
 
 // addDir watches dir for events. On macOS the library opens every entry of dir, following
 // links, and waits forever on a pipe (#806), so a folder with a link to anything but a file or
-// folder, or with a device in it, is left to the check in Watch.
+// folder, or with a device in it, is left to the check in Watch, and watched is false.
 // shortcut: a link to a pipe made after this look still blocks the library, until it opens files without waiting.
-func addDir(watcher *fsnotify.Watcher, dir string) error {
+func addDir(watcher *fsnotify.Watcher, dir string) (watched bool, err error) {
 	if runtime.GOOS == "darwin" {
 		entries, _ := os.ReadDir(dir) // Add reports an unreadable folder
 		for _, entry := range entries {
@@ -439,27 +459,39 @@ func addDir(watcher *fsnotify.Watcher, dir string) error {
 			}
 			info, err := os.Stat(filepath.Join(dir, entry.Name()))
 			if err == nil && !info.Mode().IsRegular() && !info.IsDir() {
-				return nil
+				return false, nil
 			}
 		}
 	}
-	return watcher.Add(dir)
+	err = watcher.Add(dir)
+	return err == nil, err
 }
 
 // fileChanged reports whether path now leads to something the last reload did not read.
 func (m *Manager) fileChanged() bool {
 	now, err := statConfig(m.path)
-	if err != nil {
-		return false // a missing file is left to the events
-	}
 	m.mu.RLock()
-	seen := m.seen
+	seen, home, allWatched := m.seen, m.home, m.allWatched
 	m.mu.RUnlock()
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist) && seen.exists && home != "" && deletedFrom(home, allWatched)
+	}
 	if !os.SameFile(now, seen.info) || !now.ModTime().Equal(seen.info.ModTime()) || now.Size() != seen.info.Size() {
 		return true
 	}
 	// Permission or a lock can be lifted without changing the file, so try a failed read again.
 	return seen.err != nil && !snapshotsEqual(m.snapshot(m.path), seen)
+}
+
+// deletedFrom reports whether a config that is no longer found was deleted, rather than its link
+// removed or repointed, which leaves the file at home and keeps the last config (#770).
+func deletedFrom(home string, allWatched bool) bool {
+	if _, err := os.Stat(home); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	// A folder that vanished without an event may be an ejected drive, which also keeps the last config.
+	_, err := os.Stat(filepath.Dir(home))
+	return err == nil || !allWatched
 }
 
 func statConfig(path string) (os.FileInfo, error) {

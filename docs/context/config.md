@@ -857,7 +857,7 @@ between that `Stat` and the read, and moved back before the next check, counted 
   the outcome differs, so a `chmod` is noticed and a file that stays unreadable is reported
   once. This extra open happens only in that state; otherwise the check is one `Stat`. A file
   that was read but is invalid is not read again until it changes.
-- A reload that never settled clears `seen`, so the next check tries again. The loosening
+- A reload that never settled leaves `seen` without file info, so the next check tries again. The loosening
   retry fires only once; if its read did not settle, the held change used to be lost.
 
 The fsnotify watcher is never closed or reopened while the daemon runs, on purpose:
@@ -871,13 +871,30 @@ watched folder, following links and without a non-blocking flag. One link to a n
 (`config.toml` itself or any other) blocked `Add`, and so `Watch` and a daemon's start and stop,
 forever; a link to a socket made `Add` fail. `config.toml -> /dev/zero` would have had it open
 everything in `/dev`. So on macOS a folder holding a link to anything but a file or folder, or
-holding a device, is not added, and the one-second check alone finds changes there: edits load
-within about 1 s, and a deleted config keeps the last config, as in the known gaps below. This
+holding a device, is not added, and the one-second check alone finds changes there: edits and
+deletions (#859, below) apply up to about 1 s later than with events. This
 lasts until Watch starts again. Linux (inotify) and Windows open only the folder, so nothing
 changes there. Remaining gap: a link to a pipe created in an already watched folder still blocks
 the library's own event goroutine on macOS; the check keeps working and stopping is not affected.
 `TestWatchStartsOnNonRegularTarget` (Unix-only) covers a pipe, device, folder, socket and an
 unrelated link to a pipe; the pipe and socket cases fail without this on macOS only.
+
+Since #859 the check also notices a deleted config, on macOS only: events miss it in a folder
+`addDir` skipped, or once a pipe link created later blocks the library. Until then the last
+config, for example `show_directory = true`, stayed in force. The check only starts a reload, so
+the settle and hold rules are those of an event: defaults that hide more apply within about 1.3 s
+of the deletion, defaults that show more within about 4.6 s, and a file that is back before the
+300 ms settle ends never shows the defaults. To keep the decision below on removed links and
+repointed targets, a missing config counts as deleted only if `Manager.home` is missing too.
+`home` is the file the path led to when Watch started; it moves to the file last loaded only once
+the old one is gone (or was replaced by a link), which is also when the library moves its watch. If
+the folder of `home` is missing as well, the check keeps the last config, because events report a
+deleted folder and do not report an ejected drive. A skipped folder has no events, so there a
+missing folder does count as a deletion, an ejected drive (after the hold) included. On Linux and
+Windows `home` stays empty and a missing config is left to events. `TestWatchNoticesDeletedConfig`,
+`TestPeriodicCheckOfMissingConfig` and `TestWatchSetsHomeOnMacOnly` run on all OSes (cases with a
+link to `/dev/null` not on Windows), `TestWatchIgnoresShortDisappearance` on Unix, and
+`TestWatchKeepsConfigWhenLinkIsRemovedNextToDevice` on macOS only.
 
 When the file vanishes while a loosening change of it is held, the reload keeps the last
 config and drops the hold but keeps its snapshot (`firstSeen` zero), so later events for the
@@ -887,8 +904,8 @@ config" has presence off: deleting such a config within the hold leaves presence
 file exists again or the daemon restarts. A deletion with no hold in progress still leads to
 the defaults, as below.
 
-A path that does not `Stat` (missing, dangling, a link loop) is not a change for the check.
-A vanished config is event-driven as before: where an event arrives, the reload yields the
+Apart from that macOS case, a path that does not `Stat` (missing, dangling, a link loop) is not a
+change for the check. A vanished config is event-driven: where an event arrives, the reload yields the
 missing-file defaults through the loosening horizon; where none does, the last config stays
 until the path resolves again. That is so when the link itself is removed on macOS, and,
 accepted on purpose, when the new target of a repointed link (or its folder) is removed: it
