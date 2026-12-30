@@ -237,6 +237,7 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 	checkCtx, cancelCheck := context.WithTimeout(ctx, updateCheckTimeout)
 	result, ok := checker.Refresh(checkCtx, current, cfg.UpdateCheck)
 	cancelCheck()
+	settleUnconfirmedUpdate(statePath, current)
 	// Retiring a stale record runs on both check outcomes and ahead of the
 	// auto_update branch below. A record stranded by turning auto_update off
 	// after a failure is precisely the one that has to clear (issue #458), so
@@ -281,12 +282,14 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 	updateCtx, cancelUpdate := context.WithTimeout(ctx, automaticUpdateTimeout)
 	defer cancelUpdate()
 	// `termp update` or the package manager may have installed it already.
-	_, notOnDisk := checkNextDaemon(updateCtx, result.Latest)
+	diskVersion, notOnDisk := checkNextDaemon(updateCtx, result.Latest)
 	onDisk := notOnDisk == nil
 	// Homebrew owns Homebrew-installed binaries, so PerformUpdate delegates to
 	// `brew upgrade polter-dev/tap/termp` instead of replacing the executable directly.
 	var err error
-	if !onDisk {
+	if onDisk {
+		settleUnconfirmedUpdate(statePath, diskVersion)
+	} else {
 		err = updatepkg.PerformUpdate(updateCtx, result.Method, result.Latest, runner, nil, io.Discard, io.Discard)
 	}
 	if err != nil {
@@ -296,10 +299,14 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 		debugf("automatic update skipped: %v", err)
 		return "", false
 	}
-	if err := updatepkg.RecordAutomaticUpdateAttempt(statePath, result.Latest, time.Now(), nil); err != nil {
-		debugf("automatic update success could not be recorded: %v", err)
+	var outcome error
+	if !onDisk {
+		outcome = errUnconfirmedUpdate // until confirmAutomaticUpdate has seen it
 	}
-	// The success is recorded above, and `termp status` turns that record into
+	if err := updatepkg.RecordAutomaticUpdateAttempt(statePath, result.Latest, time.Now(), outcome); err != nil {
+		debugf("automatic update result could not be recorded: %v", err)
+	}
+	// The result is recorded above, and `termp status` turns that record into
 	// a user-visible notice for as long as this daemon keeps running the old
 	// code (issue #584). This path has no user attached to write to: it runs
 	// inside the daemon, whose stdout is a log file or /dev/null, so status is
@@ -482,6 +489,7 @@ func updateCommand(args []string) error {
 	checkCtx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 	defer cancel()
 	err := runUpdate(checkCtx, context.Background(), version, releaseChecker, updatepkg.ExecRunner{Interactive: true}, os.Stdin, os.Stdout, os.Stderr, updateDaemonRunning)
+	settleUnconfirmedUpdate(updatepkg.DefaultCachePath(), version)
 	printLastUpdate(os.Stdout, updatepkg.DefaultCachePath())
 	return err
 }

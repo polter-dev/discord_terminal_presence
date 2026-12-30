@@ -201,13 +201,40 @@ func checkNextDaemon(ctx context.Context, target string) (string, error) {
 func confirmAutomaticUpdate(ctx context.Context, previous, target string) bool {
 	installed, err := checkNextDaemon(ctx, target)
 	if err != nil {
-		// Also on shutdown: the success recorded before this check would
-		// stop the next daemon from installing.
-		recordUnappliedUpdate(target, err, false)
+		// On shutdown the unconfirmed record stays for the next daemon.
+		if ctx.Err() == nil {
+			recordUnappliedUpdate(target, err, false)
+		}
 		return false
 	}
+	// In this order, a daemon killed in between leaves nothing false.
 	recordLastUpdate(previous, installed)
+	if err := updatepkg.RecordAutomaticUpdateAttempt(updatepkg.DefaultCachePath(), target, time.Now(), nil); err != nil {
+		debugf("automatic update success could not be recorded: %v", err)
+	}
 	return true
+}
+
+// errUnconfirmedUpdate is recorded from the moment the installer exits 0 until
+// the release is seen on disk, so a daemon that ends in between, in any way,
+// leaves an attempt the next one retries (issue #828).
+var errUnconfirmedUpdate = unappliedUpdateError{errors.New("the installer finished, but the new version has not been confirmed on disk"), false}
+
+// settleUnconfirmedUpdate completes the last-update record when such a daemon's
+// release turns out to be on disk. The attempt itself is left alone.
+func settleUnconfirmedUpdate(statePath, onDisk string) {
+	attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath)
+	if !ok || attempt.Error != errUnconfirmedUpdate.Error() || !updatepkg.SameVersion(onDisk, attempt.Target) {
+		return
+	}
+	if last, ok := updatepkg.ReadLastUpdate(statePath); ok && !last.UpdatedAt.Before(attempt.AttemptedAt) {
+		return
+	}
+	// The previous version is not known here, and no command shows it.
+	last := updatepkg.LastUpdate{Version: onDisk, UpdatedAt: attempt.AttemptedAt}
+	if err := updatepkg.RecordLastUpdate(statePath, last); err != nil {
+		debugf("last update could not be recorded: %v", err)
+	}
 }
 
 // confirmManualUpdate is the same check for `termp update`, which shows the

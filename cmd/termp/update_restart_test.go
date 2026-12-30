@@ -392,11 +392,11 @@ func TestUnconfirmedInstallIsRetriedOncePerDaemonStart(t *testing.T) {
 	}
 }
 
-// A daemon stopped while it checks the new binary must not leave the success
-// recorded before the check, and a failed exec must keep its guard.
+// A daemon stopped while it checks the new binary must not leave a success, and
+// a failed exec must keep its guard.
 func TestOnlyAConfirmedReleaseSurvivesAsInstalled(t *testing.T) {
 	statePath := isolateUpdateState(t, "1.0.0")
-	if err := updatepkg.RecordAutomaticUpdateAttempt(statePath, "v1.1.0", time.Now(), nil); err != nil {
+	if err := updatepkg.RecordAutomaticUpdateAttempt(statePath, "v1.1.0", time.Now(), errUnconfirmedUpdate); err != nil {
 		t.Fatal(err)
 	}
 	stopped, cancel := context.WithCancel(context.Background())
