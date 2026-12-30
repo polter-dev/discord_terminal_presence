@@ -1035,7 +1035,7 @@ func start(args []string) error {
 		// per refresh through the manager, so an opt-out applies from the next tick.
 		go runPeriodicAutomaticUpdate(ctx, manager.Current, version, releaseChecker, updatepkg.ExecRunner{Interactive: false}, daemonUpdateRefreshInterval, restart)
 
-		runErr := run(runCtx, manager, control, restart.observe)
+		runErr := run(runCtx, manager, control, restart)
 		stopRun(nil)
 		if runErr != nil || ctx.Err() != nil || !errors.Is(context.Cause(runCtx), errRestartForUpdate) {
 			log.Print(daemonExitMessage(runErr, ctx.Err() != nil))
@@ -1274,7 +1274,7 @@ func daemonExitMessage(runErr error, shutdownRequested bool) string {
 	return terminaltext.SanitizeSingleLine("daemon exiting: reason=" + reason)
 }
 
-func run(ctx context.Context, manager *config.Manager, control *daemonControl, observe func(detector.Detection)) error {
+func run(ctx context.Context, manager *config.Manager, control *daemonControl, restart *updateRestart) error {
 	cfg, initialConfigErr := manager.Current()
 	fallbackMessage := selectFallbackMessage(cfg.FallbackMessages)
 	applied, err := newDetectionRuntime(cfg)
@@ -1370,7 +1370,7 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, o
 					return
 				}
 				last, haveLast = detection, true
-				observe(detection)
+				restart.observe(detection)
 				if detection.None {
 					debugf("scan result: none")
 				} else {
@@ -1416,6 +1416,7 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, o
 					usageStore.Prune(registryToolIDs(applied.registry.Tools()), time.Now())
 				}
 				debugf("config reloaded")
+				restart.configReloaded()
 				if haveLast && !change.detector {
 					if !send(buildActivity(applied.config, last, fallbackMessage)) {
 						return

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,6 +114,126 @@ func TestRestartMoments(t *testing.T) {
 				t.Fatalf("restart moment = %t, want %t", got, tt.want)
 			}
 		})
+	}
+}
+
+// A config reload is a moment only for an armed restart on an idle daemon.
+func TestConfigReloadIsARestartMomentOnlyWhenIdle(t *testing.T) {
+	(*updateRestart)(nil).configReloaded() // Windows
+
+	idle, tool := detector.Detection{None: true}, detected("claude")
+	for name, tt := range map[string]struct {
+		target     string
+		detections []detector.Detection
+		want       bool
+	}{
+		"idle":             {"v1.1.0", []detector.Detection{idle}, true},
+		"tool open":        {"v1.1.0", []detector.Detection{tool}, false},
+		"tool just opened": {"v1.1.0", []detector.Detection{idle, tool}, false},
+		"no detection yet": {"v1.1.0", nil, false},
+		"nothing armed":    {"", []detector.Detection{idle}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newUpdateRestart("linux")
+			r.arm(tt.target)
+			for _, d := range tt.detections {
+				r.observe(d)
+			}
+			hasMoment(r) // refused by the config
+			r.configReloaded()
+			r.configReloaded()
+			if got := hasMoment(r); got != tt.want {
+				t.Fatalf("restart moment = %t, want %t", got, tt.want)
+			}
+			if hasMoment(r) {
+				t.Fatal("two reloads left two moments")
+			}
+			if tt.target != "" {
+				r.observe(idle)
+				if !hasMoment(r) {
+					t.Fatal("no moment once the tool closed")
+				}
+			}
+		})
+	}
+}
+
+// However often auto_update is toggled, a refused restart is tried at most once
+// per reload, never happens while the setting is off, and happens once when it
+// ends up on, also if an even newer release is on disk by then.
+func TestTogglingAutoUpdateRestartsAtMostOnce(t *testing.T) {
+	for _, endsOn := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ends on %t", endsOn), func(t *testing.T) {
+			checker := updatepkg.NewChecker(fixedReleaseSource("v1.0.0"), isolateUpdateState(t, "1.2.0")) // nothing to install
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var on atomic.Bool
+			var reads, restarts atomic.Int32
+			r := newUpdateRestart("linux")
+			r.stopRun = func(error) { restarts.Add(1) }
+			r.observe(detector.Detection{None: true})
+			r.arm("v1.1.0")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				runPeriodicAutomaticUpdate(ctx, func() (config.Config, error) {
+					reads.Add(1)
+					return autoUpdateConfig(on.Load())()
+				}, "1.0.0", checker, &recordingUpdateRunner{}, time.Hour, r)
+			}()
+			const offReloads = 200
+			for i := 0; i < offReloads; i++ {
+				r.configReloaded()
+				time.Sleep(50 * time.Microsecond)
+			}
+			time.Sleep(100 * time.Millisecond) // a loop would keep reading
+			if got := reads.Load(); got < 2 || got > offReloads+2 {
+				t.Fatalf("config read %d times for %d reloads", got, offReloads)
+			}
+			if restarts.Load() != 0 {
+				t.Fatal("restarted with auto_update off")
+			}
+			if endsOn {
+				for i := 0; i < 101; i++ { // on, off, ..., on
+					on.Store(i%2 == 0)
+					r.configReloaded()
+				}
+			} else {
+				cancel()
+			}
+			waitForStop(t, done)
+			r.configReloaded()
+			want := int32(0)
+			if endsOn {
+				want = 1
+			}
+			if got := restarts.Load(); got != want {
+				t.Fatalf("%d restarts, want %d", got, want)
+			}
+		})
+	}
+}
+
+// A daemon started by hand while a restart was pending is already the new
+// version: it clears the record and a reload does not restart it.
+func TestManualRestartClearsThePendingOne(t *testing.T) {
+	statePath := isolateUpdateState(t, "1.1.0")
+	if err := updatepkg.RecordAutomaticUpdateAttempt(statePath, "v1.1.0", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := updatepkg.MarkAutomaticUpdateRestartPending(statePath, "v1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	r := newUpdateRestart("linux")
+	r.observe(detector.Detection{None: true})
+	checker := updatepkg.NewChecker(fixedReleaseSource("v1.1.0"), statePath)
+	runPeriodicAutomaticUpdate(context.Background(), autoUpdateConfig(true), "1.1.0", checker, &recordingUpdateRunner{}, 0, r)
+	r.configReloaded()
+	if hasMoment(r) {
+		t.Fatal("the new version would restart itself")
+	}
+	if attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath); ok {
+		t.Fatalf("the pending restart is still recorded: %+v", attempt)
 	}
 }
 
@@ -599,6 +720,11 @@ func TestStatusAsksForARestartOnlyWhenTheDaemonWillNotDoIt(t *testing.T) {
 			got := statusLine(statePath)
 			if !strings.Contains(got, "installed v1.1.0") || strings.Contains(got, "by itself") != automatic || strings.Contains(got, byHand) == automatic {
 				t.Errorf("status = %q, want an automatic restart = %t", got, automatic)
+			}
+			// With auto_update off the daemon does not switch, so nothing may say it does.
+			daemon := runningDaemonEvidence{running: true, startedAt: time.Now().Add(-time.Hour)}
+			if got := automaticUpdateStatus(statePath, false, "1.1.0", goos, updatepkg.InstallGeneric, daemon, time.Now()); got != "" {
+				t.Errorf("status with auto_update off = %q, want no row", got)
 			}
 
 			recordUnappliedUpdate("v1.1.0", errors.New("exec refused"), true)
