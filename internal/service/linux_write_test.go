@@ -4,6 +4,7 @@ package service
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -28,6 +29,25 @@ func failFileWrites(t *testing.T, during func()) {
 	during()
 }
 
+// inSubprocess reruns the calling test in a child process and reports whether it
+// did. The file-size limit is process-wide, and under it the log `go test` keeps
+// for its result cache can fail to flush, which fails the whole package.
+func inSubprocess(t *testing.T) bool {
+	t.Helper()
+	const child = "TERMP_TEST_FILE_LIMIT_CHILD"
+	if os.Getenv(child) != "" {
+		return false
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.Env = append(os.Environ(), child+"=1")
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s", out)
+	if err != nil {
+		t.Errorf("child test process: %v", err)
+	}
+	return true
+}
+
 func activeUnitRunner() *recordingRunner {
 	return &recordingRunner{out: map[string]string{
 		"systemctl --user is-enabled " + ServiceName: "enabled\n",
@@ -38,6 +58,9 @@ func activeUnitRunner() *recordingRunner {
 // #712: a failed unit write used to leave an empty termp.service, which then
 // made a plain retry refuse termp's own file.
 func TestLinuxInstallWriteFailureKeepsPreviousUnit(t *testing.T) {
+	if inSubprocess(t) {
+		return
+	}
 	const exe = "/opt/termp/termp"
 	for _, prior := range []bool{true, false} {
 		name := "no previous unit"
