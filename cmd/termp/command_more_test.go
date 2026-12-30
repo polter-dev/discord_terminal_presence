@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -974,24 +976,109 @@ func TestFishCompletionOffersVerboseOnlyWhereAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offered := map[string]bool{}
-	for _, line := range strings.Split(script, "\n") {
-		rest, ok := strings.CutPrefix(line, "complete -c termp -n '__fish_seen_subcommand_from ")
-		condition, action, _ := strings.Cut(rest, "'")
-		// A condition joined with "; and" covers a nested action, not the bare command.
-		if !ok || strings.Contains(condition, ";") || !strings.Contains(action, "-s v -l verbose") {
-			continue
-		}
-		for _, command := range strings.Fields(condition) {
-			offered[command] = true
-		}
-	}
 	for _, command := range commandNames() {
 		// -h stops every command during flag parsing, so only a rejected -v is an error.
 		accepted := dispatchCommand(command, []string{"-v", "-h"}) == nil
-		if offered[command] != accepted {
-			t.Errorf("fish offers -v/--verbose for %q = %t, but the command accepts it = %t", command, offered[command], accepted)
+		if offered := slices.Contains(fishOptions(script, []string{command}), "--verbose"); offered != accepted {
+			t.Errorf("fish offers -v/--verbose for %q = %t, but the command accepts it = %t", command, offered, accepted)
 		}
+	}
+}
+
+// fishOptions evaluates the generated fish conditions against the words before
+// the cursor, so the check does not need fish installed.
+func fishOptions(script string, before []string) []string {
+	var options []string
+	for _, line := range strings.Split(script, "\n") {
+		rest, ok := strings.CutPrefix(line, "complete -c termp -n '")
+		if !ok {
+			continue
+		}
+		condition, action, _ := strings.Cut(rest, "'")
+		matches := true
+		for _, clause := range strings.Split(condition, "; and ") {
+			names, negated := strings.CutPrefix(clause, "not ")
+			seen := false
+			for _, name := range strings.Fields(names)[1:] {
+				seen = seen || slices.Contains(before, name)
+			}
+			matches = matches && seen != negated
+		}
+		fields := strings.Fields(action)
+		for i, field := range fields[:len(fields)-1] {
+			switch {
+			case !matches:
+			case field == "-s":
+				options = append(options, "-"+fields[i+1])
+			case field == "-l":
+				options = append(options, "--"+fields[i+1])
+			}
+		}
+	}
+	return options
+}
+
+// shellOptions runs the generated bash or zsh function with the cursor on "-"
+// between before and after, and returns what it offers.
+func shellOptions(t *testing.T, shell, script, before, after string) []string {
+	t.Helper()
+	path, err := exec.LookPath(shell)
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skipf("%s is not available", shell)
+	}
+	words := "termp " + before + " - " + after
+	cursor := len(strings.Fields(before)) + 1
+	args := []string{"--noprofile", "--norc", "-c", script + fmt.Sprintf(
+		"COMP_WORDS=(%s); COMP_CWORD=%d; _termp_complete; echo \"${COMPREPLY[*]}\"", words, cursor)}
+	if shell == "zsh" {
+		args = []string{"-f", "-c", "compdef() { :; }; compadd() { print -r -- $*; }\n" + script + fmt.Sprintf(
+			"words=(%s); CURRENT=%d; _termp", words, cursor+1)}
+	}
+	command := exec.Command(path, args...)
+	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", shell, err, out)
+	}
+	return strings.Fields(string(out))
+}
+
+func TestCompletionStopsOfferingVerboseAfterShellName(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			script, err := completionScript(shell)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tt := range []struct {
+				before, after string
+				verbose       bool
+			}{
+				{before: "completion", verbose: true},
+				{before: "completion", after: "bash", verbose: true},
+				{before: "completion bash"},
+				{before: "completion zsh"},
+				{before: "completion fish"},
+				{before: "completion -v bash"},
+				{before: "completion uninstall", verbose: true},
+				{before: "completion uninstall", after: "fish", verbose: true},
+				{before: "completion uninstall bash"},
+				{before: "completion uninstall zsh"},
+				{before: "completion uninstall fish"},
+			} {
+				var offered []string
+				if shell == "fish" {
+					offered = fishOptions(script, strings.Fields(tt.before)) // fish conditions only see words before the cursor
+				} else {
+					offered = shellOptions(t, shell, script, tt.before, tt.after)
+				}
+				for flag, want := range map[string]bool{"-v": tt.verbose, "--verbose": tt.verbose, "-h": true, "--help": true} {
+					if got := slices.Contains(offered, flag); got != want {
+						t.Errorf("termp %s [TAB] %s: offers %s = %t, want %t", tt.before, tt.after, flag, got, want)
+					}
+				}
+			}
+		})
 	}
 }
 

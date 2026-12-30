@@ -720,7 +720,12 @@ _termp_complete() {
       fi
       ;;
     completion)
-      COMPREPLY=( $(compgen -W "bash zsh fish uninstall --verbose -v --help -h" -- "$cur") )
+      case " ${COMP_WORDS[*]:0:COMP_CWORD} " in
+        *" bash "*|*" zsh "*|*" fish "*)
+          COMPREPLY=( $(compgen -W "bash zsh fish uninstall --help -h" -- "$cur") ) ;;
+        *)
+          COMPREPLY=( $(compgen -W "bash zsh fish uninstall --verbose -v --help -h" -- "$cur") ) ;;
+      esac
       ;;
     autostart)
       if [[ " ${COMP_WORDS[*]} " == *" install "* ]]; then
@@ -783,7 +788,12 @@ _termp() {
         fi
         ;;
       completion)
-        compadd -- bash zsh fish uninstall --verbose -v --help -h
+        case " ${words[1,CURRENT-1]} " in
+          *" bash "*|*" zsh "*|*" fish "*)
+            compadd -- bash zsh fish uninstall --help -h ;;
+          *)
+            compadd -- bash zsh fish uninstall --verbose -v --help -h ;;
+        esac
         ;;
       autostart)
         if [[ " ${words[*]} " == *" install "* ]]; then
@@ -854,7 +864,8 @@ compdef _termp termp
 			b.WriteString("complete -c termp -n '__fish_seen_subcommand_from connect' -l force -d 'reconnect even when already connected'\n")
 			b.WriteString("complete -c termp -n '__fish_seen_subcommand_from connect' -s v -l verbose -d 'enable verbose logging'\n")
 		}
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from start stop status settings watch version update setup completion' -s v -l verbose -d 'enable verbose logging'\n")
+		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from start stop status settings watch version update setup' -s v -l verbose -d 'enable verbose logging'\n")
+		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish' -s v -l verbose -d 'enable verbose logging'\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from init' -s v -l verbose -d 'enable verbose logging'\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from " + commands + "' -s h -l help -d 'show help'\n")
 		return b.String(), nil
