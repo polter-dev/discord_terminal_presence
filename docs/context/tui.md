@@ -50,8 +50,9 @@ exact, prefix, substring, subsequence, then bounded Levenshtein matches; no matc
 an explicit row. `fuzzyScore` keeps those tiers 1000 apart so a detail within one tier
 (length, index, gaps, distance) never outranks a better tier; equal scores keep the
 empty-search order. A query with no letters or digits, such as `---`, matches nothing
-(#697). Settings compares the working config with its last successfully saved
-snapshot: `q` and top-level Esc on a dirty model offer save, discard, or cancel, while a
+(#697). The typo limit (1, 2 or 3 edits) depends on the query length in runes, not bytes,
+because the edit distance is in runes (#739).
+Settings compares the working config with its last successfully saved snapshot: `q` and top-level Esc on a dirty model offer save, discard, or cancel, while a
 clean model quits immediately; Esc still closes an open sub-column first, and Ctrl+C
 remains an unconditional terminal escape hatch in every mode. The text-edit, pin-search,
 and confirm branches of `Model.Update` each capture keys before the normal bindings, so
