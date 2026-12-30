@@ -367,7 +367,10 @@ detected or the featured tool's ID changes, whichever comes first.
   attempt, so a release whose installer exited 0 is never installed again by a later daemon,
   even if the binary did not change (`Unapplied`). An installer that *failed* is still
   retried on the next daemon start. A failed confirmation or exec is not retried in that
-  process, and the reason shows in `termp status`.
+  process. The reason goes to the daemon log and `update-check.json`
+  (`automatic_update.error`). `termp status` shows it only while the binary on disk is
+  still older than the target; once the target is on disk (always so after a failed exec)
+  it says only that the daemon is still on the previous version and to stop and start it.
 - *PID handling:* the PID file stays in place through the exec, so there is no gap for a
   concurrent `termp start` or `stop`. `TERMP_REPLACED_PID` tells the new process that a file
   naming its own PID is its own; it drops the file and writes a new one with a new
@@ -381,6 +384,8 @@ detected or the featured tool's ID changes, whichever comes first.
   `TestDaemonSurvivesARestartThatCannotGoAhead` covers both cases under `-race`.
 - *Manual update under a running daemon:* if the release is already on disk, the daemon's
   next check skips the installer, keeps the recorded update time, and arms the restart.
+  That holds only for a release this daemon has not tried yet: after a failed, skipped or
+  `Unapplied` attempt the dedupe ignores it, so the user has to stop and start the daemon.
 - *Limit:* a daemon started by hand on Linux from a Homebrew install has the versioned
   Caskroom path as argv[0] (`/proc/self/exe` is resolved), so confirmation fails and it
   keeps the manual-restart reminder.

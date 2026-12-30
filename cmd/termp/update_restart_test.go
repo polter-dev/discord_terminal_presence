@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -416,5 +419,31 @@ func TestManualUpdateIsRecordedOnlyWhenItLanded(t *testing.T) {
 		if last, ok := updatepkg.ReadLastUpdate(statePath); ok != (onDisk == "1.1.0") {
 			t.Errorf("with %s on disk, last update = %+v, %t", onDisk, last, ok)
 		}
+	}
+}
+
+// packageRunner downloads a package whose checksum matches.
+type packageRunner struct{ recordingUpdateRunner }
+
+func (r *packageRunner) Run(ctx context.Context, command updatepkg.Command, in io.Reader, out, errOut io.Writer) error {
+	if err := r.recordingUpdateRunner.Run(ctx, command, in, out, errOut); err != nil || !strings.Contains(strings.Join(command.Args, " "), "/checksums.txt") {
+		return err
+	}
+	line := fmt.Sprintf("%x  termp_1.1.0_linux_%s.deb\n", sha256.Sum256([]byte("#!/bin/sh\n")), runtime.GOARCH)
+	return os.WriteFile(command.Args[len(command.Args)-1], []byte(line), 0o600)
+}
+
+func TestManualSystemPackageUpdateIsRecorded(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("system package updates run only on Linux")
+	}
+	statePath := isolateUpdateState(t, "1.1.0")
+	checker := stubLatestChecker{result: updatepkg.Result{Latest: "v1.1.0", Method: updatepkg.InstallDebian}}
+	var out, stderr strings.Builder
+	if err := runUpdate(context.Background(), context.Background(), "1.0.0", checker, &packageRunner{}, nil, &out, &stderr, nil); err != nil {
+		t.Fatal(err)
+	}
+	if last, ok := updatepkg.ReadLastUpdate(statePath); !ok || last.Previous != "1.0.0" || last.Version != "1.1.0" {
+		t.Errorf("last update = %+v, %t\n%s%s", last, ok, &out, &stderr)
 	}
 }
