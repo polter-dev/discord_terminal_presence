@@ -51,6 +51,11 @@ exclude branches slash-normalize it. A full-catalog legacy-versus-hoisted equiva
 covers both separator regimes, including drive-letter, UNC, mixed-separator,
 trailing-separator, case, and shell-interpreter inputs.
 
+A surface is one name or path, not a command line, so a built-in regex anchors a command name with
+`(^|/)` and `$`, never `\s`. Nine older entries accepted a space on either side, so a folder such as
+`claude notes` published Claude Code for anything run inside it (#691). `pgcli` is the only
+exception, for the `setproctitle` reason given below, and keeps that false positive.
+
 Built-ins are embedded and custom entries with an existing ID replace that built-in.
 Regexes are compiled once and case-insensitively. Image resolution prefers explicit URL,
 key, then configured icon source, with the self-hosted generic mark as fallback; flagship
