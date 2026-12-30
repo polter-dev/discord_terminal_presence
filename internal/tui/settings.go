@@ -356,19 +356,31 @@ func (m Model) View() string {
 		return view
 	}
 	b.WriteString(m.columnsView())
+	b.WriteString(m.belowColumnsView())
+	view := b.String()
+	if m.width > 0 {
+		return truncateBlock(view, m.width)
+	}
+	return view
+}
+
+// belowColumnsView renders the banners and footer. visibleRowBudget measures it,
+// so wrapped lines take their height from the rows above.
+func (m Model) belowColumnsView() string {
+	var b strings.Builder
 	b.WriteByte('\n')
 	if m.notice != "" {
 		b.WriteString("\n")
-		b.WriteString(renderTerminalText(m.styles.warning, m.notice))
+		b.WriteString(renderTerminalText(m.styles.warning.Width(m.width), m.notice))
 		b.WriteByte('\n')
 	}
 	if m.editErr != nil {
 		b.WriteString("\n")
-		b.WriteString(renderTerminalText(m.styles.error, m.editErr.Error()))
+		b.WriteString(renderTerminalText(m.styles.error.Width(m.width), m.editErr.Error()))
 		b.WriteByte('\n')
 	} else if m.err != nil {
 		b.WriteString("\n")
-		b.WriteString(renderTerminalText(m.styles.error, "save failed: "+m.err.Error()))
+		b.WriteString(renderTerminalText(m.styles.error.Width(m.width), "save failed: "+m.err.Error()))
 		b.WriteByte('\n')
 	} else if m.saved {
 		b.WriteString("\n")
@@ -386,11 +398,7 @@ func (m Model) View() string {
 		b.WriteString(m.styles.muted.Render(m.keybindingFooter()))
 	}
 	b.WriteByte('\n')
-	view := b.String()
-	if m.width > 0 {
-		return truncateBlock(view, m.width)
-	}
-	return view
+	return b.String()
 }
 
 func (m Model) columnsView() string {
@@ -536,21 +544,11 @@ func (m Model) visibleRowBudget() int {
 		return budget
 	}
 
-	// Reserve two title lines, four table chrome lines, one spacer, the
-	// footer, and the view's trailing line. Status messages add a blank
-	// line and their own line.
-	fixedHeight := 2 + 4 + 1 + 2 + 1
-	if m.editing >= 0 {
-		fixedHeight--
-	}
+	// Reserve two title lines, four table chrome lines, and whatever the
+	// banners and footer occupy below the table.
+	fixedHeight := 2 + 4 + strings.Count(m.belowColumnsView(), "\n")
 	if m.searching() {
 		fixedHeight++
-	}
-	if m.notice != "" {
-		fixedHeight += 2
-	}
-	if m.editErr != nil || m.err != nil || m.saved || m.status != "" {
-		fixedHeight += 2
 	}
 	budget := m.height - fixedHeight
 	if budget < 1 {

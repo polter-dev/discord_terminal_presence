@@ -62,8 +62,12 @@ is not applied, the editor stays open with the offending text, and the error is 
 below the table, so a value like `5` (no unit) can never be saved and lock the user out
 of settings on the next load (#475). Esc cancels and clears the error; starting a new
 edit clears it. Separately, `WithNotice` renders a persistent warning banner (used when
-the command recovered from an unloadable config and opened against fail-closed defaults),
-sized into the height budget alongside the save/status line.
+the command recovered from an unloadable config and opened against fail-closed defaults).
+The notice and the save/edit errors wrap to the terminal width, after sanitizing, so the
+overwrite warning is never clipped (#695). `visibleRowBudget` measures the rendered
+`belowColumnsView` (banners plus footer) instead of assuming line counts, so anything added
+below the table must go through that function. When even one row does not fit, the view is
+taller than the terminal and Bubble Tea drops its top lines, keeping the notice and footer.
 
 `RenderCard` does no I/O and never renders a raw asset URL. The card title is the large
 image text, then `activity.Name`, then "unknown tool". The middle step matters with
