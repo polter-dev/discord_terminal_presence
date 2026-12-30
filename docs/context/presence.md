@@ -333,9 +333,10 @@ connection before anything is measured; a silently failed bind would make the po
 control as vacuous as the hole it closes.
 
 Writer tests on `fakeWriteClock` must call `waitForTimerCount` before `Advance`: the fake
-clock only fires timers that already exist, and the writer arms its retry timer after
-`Logout` and the connection hook, so seeing either does not mean the timer is armed (#757).
-The real clock cannot miss it, because `time.NewTimer` counts from when it is created.
+clock only fires timers that already exist. The writer arms its retry timer after `Logout`
+and the connection hook, and its reapply timer after `SetActivity`, so seeing those calls
+does not mean the timer is armed (#757). The real clock cannot miss either, because
+`time.NewTimer` counts from when it is created.
 
 **Depends on / used by:** Consumes `internal/detector` and `internal/registry`; used by
 the daemon, status command, and TUI activity rendering.

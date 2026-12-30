@@ -445,6 +445,7 @@ func TestWriterPublicationStateHookIgnoresRepeatedSuccessfulReapply(t *testing.T
 	// rejected" ever changed.
 	clock.Advance(15 * time.Second)
 	client.waitForSet(t, 2)
+	clock.waitForTimerCount(t, 2) // next reapply scheduled
 	clock.Advance(15 * time.Second)
 	client.waitForSet(t, 3)
 
