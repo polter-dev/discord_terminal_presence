@@ -1793,3 +1793,49 @@ func TestModelFeedbackURLWrapsWithinTerminal(t *testing.T) {
 		})
 	}
 }
+
+// A cut hint loses its end, which is where the way back is (#775).
+func TestModelHintsFitWithinTerminal(t *testing.T) {
+	menu := NewSettingsModel(config.Default(), nil, nil, nil, nil)
+	submenu := openCategory(t, menu, "Global")
+	submenu.columns[1].cursor = findColumnRow(t, submenu, 1, rowText, "Scan interval")
+	updated, _ := submenu.Update(key("enter"))
+	editing := updated.(Model)
+	updated, _ = openCategory(t, menu, "Pin Specific Tool").Update(key("enter"))
+	search := updated.(Model)
+
+	for _, tt := range []struct {
+		name  string
+		model Model
+		back  string
+	}{
+		{"menu", menu, "s save • q/esc quit"},
+		{"submenu", submenu, " back"},
+		{"editing", editing, "esc cancel"},
+		{"pin search", search, " back"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for width := 40; width <= 200; width++ {
+				updated, _ := tt.model.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+				model := updated.(Model)
+				if hints := model.belowColumnsView(); lipgloss.Width(hints) > width {
+					t.Errorf("hint is cut at %d columns:%s", width, hints)
+				}
+				if view := model.View(); !strings.Contains(view, tt.back) {
+					t.Errorf("no %q at %d columns:\n%s", tt.back, width, view)
+				}
+			}
+		})
+	}
+
+	for width, want := range map[int]string{
+		60: "↑/↓ move  •  enter change  •  esc back\n",
+		80: "↑/k ↓/j move  •  enter/space/right change  •  esc/left back\n",
+		88: "↑/k ↓/j navigate  •  enter/space/right activate, toggle, edit, or open  •  esc/left back\n",
+	} {
+		submenu.width = width
+		if got := submenu.belowColumnsView(); !strings.Contains(got, want) {
+			t.Errorf("submenu hint at %d columns = %q, want %q", width, got, want)
+		}
+	}
+}

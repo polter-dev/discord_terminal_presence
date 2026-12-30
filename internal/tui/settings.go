@@ -405,7 +405,9 @@ func (m Model) belowColumnsView() string {
 	}
 	b.WriteString("\n")
 	if m.editing >= 0 {
-		b.WriteString(m.styles.muted.Render("type to edit  •  enter apply  •  esc cancel"))
+		b.WriteString(m.styles.muted.Render(fitHint(m.width,
+			"type to edit  •  enter apply  •  esc cancel",
+			"type to edit • enter apply • esc cancel")))
 	} else {
 		b.WriteString(m.styles.muted.Render(m.keybindingFooter()))
 	}
@@ -794,25 +796,39 @@ func (m Model) pinnedToolLabel() string {
 }
 
 func (m Model) keybindingFooter() string {
-	column := m.columns[len(m.columns)-1]
-	compact := m.width > 0 && m.width <= 60
-	switch column.kind {
+	var hints []string // longest first
+	switch m.columns[len(m.columns)-1].kind {
 	case columnMenu:
-		if compact {
-			return "↑/↓ move  •  enter open\ns save • q/esc quit (asks if unsaved)\nctrl+c force quit"
+		hints = []string{
+			"↑/k ↓/j navigate  •  enter/space/right open or activate\ns save • q/esc quit (asks if unsaved) • ctrl+c force quit",
+			"↑/↓ move  •  enter open\ns save • q/esc quit (asks if unsaved)\nctrl+c force quit",
 		}
-		return "↑/k ↓/j navigate  •  enter/space/right open or activate\ns save • q/esc quit (asks if unsaved) • ctrl+c force quit"
 	case columnChoices:
-		if compact {
-			return "type to search  •  ↑/↓ results\nenter pin  •  esc back  •  ctrl+c quit"
+		hints = []string{
+			"type to search  •  ↑/↓ navigate results  •  enter pin or unpin\nesc/left back  •  ctrl+c quit",
+			"type to search  •  ↑/↓ results\nenter pin  •  esc back  •  ctrl+c quit",
 		}
-		return "type to search  •  ↑/↓ navigate results  •  enter pin or unpin\nesc/left back  •  ctrl+c quit"
 	default:
-		if compact {
-			return "↑/↓ move  •  enter change  •  esc back\ns save • q quit (asks if unsaved)\nctrl+c force quit"
+		hints = []string{
+			"↑/k ↓/j navigate  •  enter/space/right activate, toggle, edit, or open  •  esc/left back\ns save • q quit (asks if unsaved) • ctrl+c force quit",
+			"↑/k ↓/j move  •  enter/space/right change  •  esc/left back\ns save • q quit (asks if unsaved) • ctrl+c force quit",
+			"↑/↓ move  •  enter change  •  esc back\ns save • q quit (asks if unsaved)\nctrl+c force quit",
 		}
-		return "↑/k ↓/j navigate  •  enter/space/right activate, toggle, edit, or open  •  esc/left back\ns save • q quit (asks if unsaved) • ctrl+c force quit"
 	}
+	if m.width > 0 && m.width <= 60 {
+		return hints[len(hints)-1] // small terminals get the short hint even if a longer one fits
+	}
+	return fitHint(m.width, hints...)
+}
+
+// fitHint returns the first hint that fits width whole, or the last one if none does.
+func fitHint(width int, hints ...string) string {
+	for _, hint := range hints {
+		if width <= 0 || lipgloss.Width(hint) <= width {
+			return hint
+		}
+	}
+	return hints[len(hints)-1]
 }
 
 func truncateBlock(block string, width int) string {
