@@ -263,6 +263,7 @@ func TestWriterConnectionStateHookTracksTransitions(t *testing.T) {
 	client.waitForLogout(t, 1)
 	assertConnectionStates(t, &statesMu, &states, []bool{true, false})
 
+	clock.waitForTimerCount(t, 2) // the writer arms the retry only after Logout and the hook
 	clock.Advance(0)
 	client.waitForSet(t, 2)
 	assertConnectionStates(t, &statesMu, &states, []bool{true, false, true})
@@ -444,6 +445,7 @@ func TestWriterPublicationStateHookIgnoresRepeatedSuccessfulReapply(t *testing.T
 	// rejected" ever changed.
 	clock.Advance(15 * time.Second)
 	client.waitForSet(t, 2)
+	clock.waitForTimerCount(t, 2) // next reapply scheduled
 	clock.Advance(15 * time.Second)
 	client.waitForSet(t, 3)
 
