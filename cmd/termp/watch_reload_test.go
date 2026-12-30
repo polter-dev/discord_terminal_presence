@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,6 +88,69 @@ func TestWatchConfigChangeMakesCustomToolDetectable(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for custom tool detection after watch reload")
+	}
+}
+
+type flakyWatchTestLister struct {
+	watchTestLister
+	failNext atomic.Bool
+}
+
+func (l *flakyWatchTestLister) List() ([]detector.Process, error) {
+	if l.failNext.CompareAndSwap(true, false) {
+		return nil, errors.New("transient process scan failure")
+	}
+	return l.watchTestLister.List()
+}
+
+// A reload that changes detection leaves publishing its privacy settings to the
+// detector's forced emission, so one failed scan must not lose it (#688).
+func TestWatchPublishesPrivacyChangeAfterFailedReloadScan(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	cfg := config.Default()
+	cfg.Privacy.ShowDirectory = true
+	cfg.ScanInterval = "1h"
+	applied, err := newDetectionRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A debounce of one publishes the first scan, before the hour-long interval.
+	applied.detectorConfig.DebounceCycles = 1
+	lister := &flakyWatchTestLister{watchTestLister: watchTestLister{processes: []detector.Process{{Owned: true, Pid: 1, Name: "claude"}}}}
+	det, err := detector.New(applied.registry, lister, applied.detectorConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reloads := make(chan config.ReloadResult)
+	updates := make(chan watchActivityUpdate, 4)
+	go bridgeWatchActivityUpdates(ctx, reloads, make(chan error), det, applied, det.RunReadOnly(ctx), func(cfg config.Config, detection detector.Detection) {
+		updates <- watchActivityUpdate{config: cfg, detection: detection}
+	}, func(string) {})
+	receive := func(stage string) watchActivityUpdate {
+		t.Helper()
+		select {
+		case update := <-updates:
+			return update
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for %s", stage)
+			return watchActivityUpdate{}
+		}
+	}
+	if initial := receive("initial detection"); initial.detection.None || !initial.config.Privacy.ShowDirectory {
+		t.Fatalf("initial update = %#v", initial)
+	}
+
+	next := cfg
+	next.ScanInterval = "1ms"
+	next.Enabled = false
+	next.Privacy.ShowDirectory = false
+	lister.failNext.Store(true)
+	reloads <- config.ReloadResult{Config: next}
+	if update := receive("reloaded privacy settings"); update.config.Enabled || update.config.Privacy.ShowDirectory {
+		t.Fatalf("reloaded update = %#v, want disabled and directory hidden", update)
 	}
 }
 

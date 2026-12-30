@@ -166,6 +166,15 @@ Blocked detection emissions continue to service reconfiguration requests. A
 mid-emit reload invalidates the candidate derived from the old registry/config,
 acknowledges the reload, and immediately re-scans before emitting.
 
+The emission a reload owes is `run` loop state (`forceEmit`), set in `applyReconfigure`
+and cleared only when a detection is sent (#688). It used to be an argument to one scan,
+so a single failed scan right after a reload lost it: `sameDetection` compares IDs, not
+metadata, and the daemon and `watch` reload handlers leave publishing co-saved privacy,
+display and `enabled` changes to this emission. The first healthy scan now publishes it
+without debounce. If failures reach the threshold first, the emitted `None` settles it and
+recovery debounces normally. Covered by `TestRunReconfigureEmitsAfterFailedScans` and, in
+`cmd/termp`, `TestWatchPublishesPrivacyChangeAfterFailedReloadScan`.
+
 Gopsutil `CmdlineSlice` is preserved as structured argv; string cmdline remains a
 fallback. Episode-store load and save failures reach the detector debug callback. The
 detector continues with its in-memory store, preserving scan and elapsed-timer semantics.
@@ -231,9 +240,8 @@ its proxy for "is something currently published," checked against the still-inta
 `emitted` Detection; resetting only `hasEmitted` desynced the two so that after any
 reload, every subsequent failed scan hit the guard's `!hasEmitted` term and returned
 early forever; the daemon-published `None` clear on persistent scan failure never fired
-again for the rest of that run, leaving stale presence on Discord indefinitely. All three
-`applyReconfigure` call sites already force an immediate re-render (`forceEmit = true` or
-`scan(true)`), so the reset was never needed for its stated purpose ("registry metadata
+again for the rest of that run, leaving stale presence on Discord indefinitely.
+`applyReconfigure` already forces a re-render (`forceEmit = true`), so the reset was never needed for its stated purpose ("registry metadata
 ... can change the rendered activity even when the selected IDs stay the same"). The
 sibling reset, `candidateSet = false`, has the same redundant relationship to that stated
 purpose (streak/debug bookkeeping only, also bypassed by the forced re-render) but is not

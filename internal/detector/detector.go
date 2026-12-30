@@ -783,6 +783,9 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 		candidateSet bool
 		streak       int
 		scanFailures int
+		// forceEmit outlives a single scan: a reload's emission stays owed
+		// across failed scans until something is actually published (#688).
+		forceEmit bool
 	)
 	statePath := d.presenceStatePath
 	episodes, err := LoadEpisodeStore(statePath)
@@ -821,10 +824,8 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 			ticker.Reset(request.config.ScanInterval)
 		}
 		// Registry metadata and selection settings can change the rendered
-		// activity even when the selected IDs stay the same, so every
-		// applyReconfigure call site forces an immediate re-render
-		// (forceEmit = true, or an explicit scan(true)) rather than relying
-		// on this to trigger one. hasEmitted intentionally is NOT reset
+		// activity even when the selected IDs stay the same, so force the
+		// next emission. hasEmitted intentionally is NOT reset
 		// here (#615): it is the scan-failure guard's proxy
 		// for "is something currently published" (checked against the
 		// still-intact `emitted` Detection), and resetting it desynced the
@@ -834,10 +835,11 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 		// path, both already bypassed here by the forced re-render, so it
 		// is redundant in the same way but not independently buggy.
 		candidateSet = false
+		forceEmit = true
 		close(request.done)
 	}
 
-	scan := func(forceEmit bool) bool {
+	scan := func() bool {
 		for {
 			processes, err := listProcesses(d.lister)
 			if err != nil {
@@ -854,10 +856,10 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 					candidate = none
 					candidateSet = true
 					streak = 0
+					forceEmit = false
 					return true
 				case request := <-d.reconfigure:
 					applyReconfigure(request)
-					forceEmit = true
 					continue
 				case <-ctx.Done():
 					return false
@@ -893,17 +895,17 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 				d.debugf("detection emitted: %s", detectionSummary(candidate))
 				emitted = candidate
 				hasEmitted = true
+				forceEmit = false
 				return true
 			case request := <-d.reconfigure:
 				applyReconfigure(request)
-				forceEmit = true
 			case <-ctx.Done():
 				return false
 			}
 		}
 	}
 
-	if !scan(false) {
+	if !scan() {
 		return
 	}
 
@@ -913,12 +915,12 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 	for {
 		select {
 		case <-ticker.C:
-			if !scan(false) {
+			if !scan() {
 				return
 			}
 		case request := <-d.reconfigure:
 			applyReconfigure(request)
-			if !scan(true) {
+			if !scan() {
 				return
 			}
 		case <-ctx.Done():
