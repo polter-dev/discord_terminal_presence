@@ -35,8 +35,10 @@ miss is better than a false presence. Subcommands such as `deno run` and `bun ru
 flags and are still read as the entrypoint. The matcher reads at most `MaxMatchArgs` (8)
 argv entries, subcommand included; the detector's no-match memo keys on that constant.
 
-Structured argv from the detector is authoritative. If unavailable, the registry parses
-the command line into argv as a fallback. Generic shell interpreters are rejected, and
+Structured argv from the detector is authoritative. Only if it is unavailable does the registry
+parse the command line into argv, and take argv0 from it, as a fallback. The detector joins argv
+into `Cmdline` without quotes, so its first word can be a piece of a directory name, such as
+`/Users/me/agy` from `/Users/me/agy demo/server` (#687). Generic shell interpreters are rejected, and
 the catalog intentionally avoids ubiquitous names such as shells, `ssh`, `node`,
 `python`, and plain `git`. Wrapper patterns must stay narrow enough to identify known
 tool entrypoints without turning a runtime process into a false positive.

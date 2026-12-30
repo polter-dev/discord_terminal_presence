@@ -514,10 +514,13 @@ func processIdentityForMatch(process ProcessInfo) processIdentity {
 
 func processMatchIdentity(process ProcessInfo) ([]string, string) {
 	argv := process.Argv
+	cmdlineArgv0 := ""
 	if len(argv) == 0 {
+		// Fallback only: Cmdline can be unquoted, so splitting it can cut a path at a space (#687).
 		argv = argvFromCmdline(process.Cmdline)
+		cmdlineArgv0 = argv0FromCmdline(process.Cmdline)
 	}
-	identities := uniqueNonEmpty(process.Name, process.Argv0, process.Exe, argv0FromCmdline(process.Cmdline))
+	identities := uniqueNonEmpty(process.Name, process.Argv0, process.Exe, cmdlineArgv0)
 	if len(argv) == 0 {
 		return identities, ""
 	}

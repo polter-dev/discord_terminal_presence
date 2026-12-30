@@ -935,6 +935,37 @@ func TestEmbeddedCatalogApprovedToolLaunchShapes(t *testing.T) {
 	}
 }
 
+// TestMatchProcessKeepsSpacedArgv0Whole covers #687: the detector joins argv
+// into Cmdline without quotes, so its first word can be part of a directory name.
+func TestMatchProcessKeepsSpacedArgv0Whole(t *testing.T) {
+	reg, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		argv []string
+		want string
+	}{
+		{"server", []string{"/Users/me/agy demo/server", "30"}, ""},
+		{"worker", []string{"/Users/me/task runner/worker"}, ""},
+		{"node.exe", []string{`C:\Users\Pi Smith\AppData\Local\nvm\v22\node.exe`, `C:\srv\app.js`}, ""},
+		{"nvim", []string{"/Users/me/agy workspace/bin/nvim", "30"}, "nvim"},
+	} {
+		tool, ok := reg.MatchProcess(ProcessInfo{
+			Name:    tt.name,
+			Exe:     tt.argv[0],
+			Argv0:   tt.argv[0],
+			Argv:    tt.argv,
+			Cmdline: strings.Join(tt.argv, " "),
+		})
+		if tool.ID != tt.want {
+			t.Errorf("argv %q: got (%q, %v), want %q", tt.argv, tool.ID, ok, tt.want)
+		}
+	}
+}
+
 // TestEmbeddedCatalogSharedNameTools covers #681: tools whose command name
 // another program also uses. exe is the resolved path the OS reports, which is
 // the link target when the command is a symlink.
