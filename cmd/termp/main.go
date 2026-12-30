@@ -1010,7 +1010,7 @@ func start(args []string) error {
 		target := restart.pending()
 		log.Printf("restarting to finish the update to %s", target)
 		err := replaceDaemon(pidPath)
-		recordUnappliedUpdate(target, fmt.Errorf("installed, but the daemon could not restart onto it: %w", err))
+		recordUnappliedUpdate(target, fmt.Errorf("installed, but the daemon could not restart onto it: %w", err), true)
 		restart = nil
 	}
 }

@@ -50,15 +50,20 @@ func stubNextDaemonVersion(t *testing.T, installed string) {
 	nextDaemonVersion = func(context.Context) (string, error) { return installed, nil }
 }
 
-// landingRunner is an installer that puts version on disk.
+// landingRunner is an installer that exits 0 and puts version on disk. A
+// non-nil check replaces what the next version check answers.
 type landingRunner struct {
 	recordingUpdateRunner
 	t       *testing.T
 	version string
+	check   func(context.Context) (string, error)
 }
 
 func (r *landingRunner) Run(ctx context.Context, command updatepkg.Command, in io.Reader, out, errOut io.Writer) error {
 	stubNextDaemonVersion(r.t, r.version)
+	if r.check != nil {
+		nextDaemonVersion = r.check
+	}
 	return r.recordingUpdateRunner.Run(ctx, command, in, out, errOut)
 }
 
@@ -198,42 +203,106 @@ func TestCheckNextDaemonVersions(t *testing.T) {
 	}
 }
 
-// Each pass is a new daemon process that still reports the old version. The
-// installer exits 0 every time, whether or not it put the release on disk.
-func TestRestartedDaemonDoesNotInstallAgain(t *testing.T) {
-	for _, onDisk := range []string{"1.0.0", "1.1.0"} {
-		t.Run(onDisk+" on disk", func(t *testing.T) {
+// startedDaemon is what one simulated daemon process did.
+type startedDaemon struct{ installs, restarts int }
+
+// runSimulatedDaemon is a new idle 1.0.0 daemon that refreshes at least 20
+// times, unless a restart ends it first.
+func runSimulatedDaemon(t *testing.T, runner *landingRunner) startedDaemon {
+	t.Helper()
+	before := runner.calls
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := newUpdateRestart("linux")
+	restarts := 0
+	r.stopRun = func(error) { restarts++; cancel() }
+	r.observe(detector.Detection{None: true})
+	checker := newSignallingChecker("v1.1.0")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runPeriodicAutomaticUpdate(ctx, autoUpdateConfig(true), "1.0.0", checker, runner, time.Millisecond, r)
+	}()
+	for i := 0; i < 20 && ctx.Err() == nil; i++ {
+		select {
+		case <-checker.seen:
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Fatal("the daemon stopped refreshing")
+		}
+	}
+	cancel()
+	waitForStop(t, done)
+	return startedDaemon{installs: runner.calls - before, restarts: restarts}
+}
+
+// An installer that exits 0 without a confirmed new binary is a failed install:
+// one run per daemon start, no restart, and it recovers once it works (#760).
+func TestUnconfirmedInstallIsRetriedOncePerDaemonStart(t *testing.T) {
+	for name, tt := range map[string]struct {
+		check  func(context.Context) (string, error)
+		reason string
+	}{
+		"binary unchanged": {func(context.Context) (string, error) { return "1.0.0", nil }, "the binary on disk is still 1.0.0"},
+		"check times out":  {func(context.Context) (string, error) { return "", context.DeadlineExceeded }, "could not be confirmed: context deadline exceeded"},
+	} {
+		t.Run(name, func(t *testing.T) {
 			statePath := isolateUpdateState(t, "1.0.0")
-			runner := &landingRunner{t: t, version: onDisk}
-			for i := 0; i < 3; i++ {
-				ctx, cancel := context.WithCancel(context.Background())
-				r := newUpdateRestart("linux")
-				restarts := 0
-				r.stopRun = func(error) { restarts++; cancel() }
-				r.observe(detector.Detection{None: true})
-				done := make(chan struct{})
-				checker := newSignallingChecker("v1.1.0")
-				go func() {
-					defer close(done)
-					runPeriodicAutomaticUpdate(ctx, autoUpdateConfig(true), "1.0.0", checker, runner, time.Millisecond, r)
-				}()
-				if onDisk == "1.0.0" || i > 0 {
-					checker.waitForRefreshes(t, 3)
-					cancel()
+			runner := &landingRunner{t: t, check: tt.check}
+			for i := 0; i < 25; i++ {
+				if got, want := runSimulatedDaemon(t, runner), (startedDaemon{installs: 1}); got != want {
+					t.Fatalf("daemon start %d: %+v, want %+v", i, got, want)
 				}
-				waitForStop(t, done)
-				cancel()
-				if want := onDisk == "1.1.0" && i == 0; (restarts == 1) != want || restarts > 1 {
-					t.Fatalf("daemon %d restarted %d times", i, restarts)
+				attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath)
+				if !ok || !strings.Contains(attempt.Error, tt.reason) {
+					t.Fatalf("recorded attempt = %+v, want the reason %q", attempt, tt.reason)
 				}
 			}
-			if runner.calls != 1 {
-				t.Fatalf("installer ran %d times across 3 daemons, want 1", runner.calls)
+			if _, ok := updatepkg.ReadLastUpdate(statePath); ok {
+				t.Fatal("an install that was not confirmed was recorded as an update")
 			}
-			if _, ok := updatepkg.ReadLastUpdate(statePath); ok != (onDisk == "1.1.0") {
-				t.Fatalf("last update recorded = %t with %s on disk", ok, onDisk)
+
+			runner.check, runner.version = nil, "1.1.0"
+			if got, want := runSimulatedDaemon(t, runner), (startedDaemon{installs: 1, restarts: 1}); got != want {
+				t.Fatalf("the release became installable: %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// A daemon stopped while it checks the new binary must not leave the success
+// recorded before the check, and a failed exec must keep its guard.
+func TestOnlyAConfirmedReleaseSurvivesAsInstalled(t *testing.T) {
+	statePath := isolateUpdateState(t, "1.0.0")
+	if err := updatepkg.RecordAutomaticUpdateAttempt(statePath, "v1.1.0", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	if confirmAutomaticUpdate(stopped, "1.0.0", "v1.1.0") || installedReleases(statePath)["v1.1.0"] {
+		t.Fatal("an unconfirmed release counts as installed")
+	}
+	recordUnappliedUpdate("v1.1.0", errors.New("exec refused"), true)
+	if !installedReleases(statePath)["v1.1.0"] {
+		t.Fatal("a confirmed release would be installed again")
+	}
+}
+
+// Each pass is a new daemon process that still reports the old version even
+// though the installer did put the release on disk.
+func TestRestartedDaemonDoesNotInstallAgain(t *testing.T) {
+	statePath := isolateUpdateState(t, "1.0.0")
+	runner := &landingRunner{t: t, version: "1.1.0"}
+	if got, want := runSimulatedDaemon(t, runner), (startedDaemon{installs: 1, restarts: 1}); got != want {
+		t.Fatalf("first daemon: %+v, want %+v", got, want)
+	}
+	for i := 0; i < 25; i++ {
+		if got := runSimulatedDaemon(t, runner); got != (startedDaemon{}) {
+			t.Fatalf("daemon start %d after the restart: %+v, want nothing", i, got)
+		}
+	}
+	if _, ok := updatepkg.ReadLastUpdate(statePath); !ok {
+		t.Fatal("no last update recorded")
 	}
 }
 
@@ -371,7 +440,7 @@ func TestOwnDiscordStateIsNotAnotherDaemon(t *testing.T) {
 // place for the old daemon, and never for one that started afterwards (#606).
 func TestStatusStillReportsAnUnappliedUpdate(t *testing.T) {
 	statePath := isolateUpdateState(t, "1.1.0")
-	recordUnappliedUpdate("v1.1.0", errors.New("could not restart"))
+	recordUnappliedUpdate("v1.1.0", errors.New("could not restart"), true)
 	attempt, _ := updatepkg.ReadAutomaticUpdateAttempt(statePath)
 	for offset, want := range map[time.Duration]bool{-time.Minute: true, time.Minute: false} {
 		daemon := runningDaemonEvidence{running: true, startedAt: attempt.AttemptedAt.Add(offset)}

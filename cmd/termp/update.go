@@ -160,8 +160,8 @@ func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (confi
 // stale-attempt retirement still sees the version through Result.Latest.
 //
 // The dedupe is per process and per target, so a newly published release is
-// still installed, and an install whose command failed is retried on the next
-// daemon start exactly as it was before the ticker existed.
+// still installed, and an install that failed, or that was not confirmed on
+// disk, is retried once by the next daemon start.
 //
 // It is only ever used by runPeriodicAutomaticUpdate's single goroutine, which
 // is why the fields need no locking.
