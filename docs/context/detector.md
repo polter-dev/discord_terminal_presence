@@ -139,6 +139,11 @@ detections across an exclude flip and a reload. `no_match_key_test.go` pins the 
 `python -m <tool> <subcommand>`, empty-argv `Cmdline` and argv-length forms that answer
 differently must get different keys. It fails if the argv cap drops below the matcher's
 limit or `Cmdline` leaves the key.
+The memo outlives the scan, so a truncated field in a key must not share memory with the
+full command line: `BoundIdentityField` copies it (#730). `identity_retention_test.go`
+measures this with real processes on macOS and Linux. The full `Argv` and the joined
+command line live only for the scan. Do not shorten `Argv` to save memory: the matcher
+tests whether any later entry is non-empty (`splitProcessTitle`).
 
 Tmux pane discovery is a lazy per-scan snapshot (#596): constructing an enricher does
 not spawn `tmux`; the first `Detached` lookup queries once and all later lookups in that
