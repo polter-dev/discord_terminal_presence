@@ -3989,7 +3989,7 @@ image_key = "mytool"
 // only real structural nesting counts.
 func TestNestingDepthIgnoresStringsAndComments(t *testing.T) {
 	t.Run("brackets in a string value", func(t *testing.T) {
-		if tomlNestingTooDeep([]byte(`details_format = "using {tool}"`)) {
+		if checkTOMLCost([]byte(`details_format = "using {tool}"`)) != nil {
 			t.Fatal("a single brace pair inside a string value should not count toward nesting depth")
 		}
 		// A string value containing far more brace pairs than the depth
@@ -4000,7 +4000,7 @@ func TestNestingDepthIgnoresStringsAndComments(t *testing.T) {
 			b.WriteString("{{{")
 		}
 		b.WriteString(`"` + "\n")
-		if tomlNestingTooDeep([]byte(b.String())) {
+		if checkTOMLCost([]byte(b.String())) != nil {
 			t.Fatal("brackets inside a string value must not count toward nesting depth, however many there are")
 		}
 	})
@@ -4012,7 +4012,7 @@ func TestNestingDepthIgnoresStringsAndComments(t *testing.T) {
 			b.WriteString("{{{")
 		}
 		b.WriteString("\nenabled = true\n")
-		if tomlNestingTooDeep([]byte(b.String())) {
+		if checkTOMLCost([]byte(b.String())) != nil {
 			t.Fatal("brackets inside a comment must not count toward nesting depth")
 		}
 	})
