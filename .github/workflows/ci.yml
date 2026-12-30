@@ -22,8 +22,8 @@ jobs:
           - windows-latest
           - macos-latest
     env:
-      # Fails the completion tests, instead of skipping them, when fish is missing.
-      TERMP_REQUIRE_SHELL: ${{ matrix.os == 'ubuntu-latest' && 'fish' || '' }}
+      # Fails the completion tests, instead of skipping them, when one of these is missing.
+      TERMP_REQUIRE_SHELL: ${{ matrix.os == 'ubuntu-latest' && 'fish zsh' || '' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -40,12 +40,13 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Install fish and the awks install.sh may meet
+      - name: Install fish, zsh and the awks install.sh may meet
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish mawk gawk busybox
+          sudo apt-get install -y --no-install-recommends fish zsh mawk gawk busybox
           fish --version
+          zsh --version
 
       - name: Test
         run: go test ./... -count=1

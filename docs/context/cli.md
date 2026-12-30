@@ -198,10 +198,10 @@ completion.
 Its `fish` subtest builds termp, runs `termp completion fish | source` in a real fish
 and asks `complete -C '<line>'` (#803); `fish_conditions` evaluates the same script in
 Go, so it also runs without fish. A shell that is not installed is skipped, unless
-`TERMP_REQUIRE_SHELL` names it: the Linux `Test` job in `ci.yml` installs the
-distribution's fish and sets that to `fish`. Each OS's `Test` job repeats this one test
-with `-v`, so the log shows which shells ran and what they offered. Windows skips all
-three real shells. To run it locally with fish installed:
+`TERMP_REQUIRE_SHELL`, a space-separated list, names it: the Linux `Test` job in `ci.yml`
+installs the distribution's fish and zsh and sets that to `fish zsh` (#811). Each OS's
+`Test` job repeats this one test with `-v`, so the log shows which shells ran and what they
+offered. Windows skips all three real shells. To run it locally with fish installed:
 `TERMP_REQUIRE_SHELL=fish go test ./cmd/termp -run TestCompletionOffersOnlyWordsTheCommandAccepts -v`.
 
 For the current session, bash users are told to run `eval "$(termp completion bash)"`, not

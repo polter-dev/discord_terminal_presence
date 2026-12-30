@@ -1023,13 +1023,13 @@ func fishOptions(script string, before []string) []string {
 	return slices.Compact(options) // fish lists a word once, however many lines offer it
 }
 
-// findShell returns the path of shell, or skips the test without it. CI names the shell it
-// installs in TERMP_REQUIRE_SHELL, so losing that shell fails instead of skipping.
+// findShell returns the path of shell, or skips the test without it. CI names the shells it
+// installs, separated by spaces, in TERMP_REQUIRE_SHELL, so losing one fails instead of skipping.
 func findShell(t *testing.T, shell string) string {
 	t.Helper()
 	path, err := exec.LookPath(shell)
-	if err != nil && os.Getenv("TERMP_REQUIRE_SHELL") == shell {
-		t.Fatalf("TERMP_REQUIRE_SHELL=%s, but it is not available: %v", shell, err)
+	if err != nil && slices.Contains(strings.Fields(os.Getenv("TERMP_REQUIRE_SHELL")), shell) {
+		t.Fatalf("TERMP_REQUIRE_SHELL names %s, but it is not available: %v", shell, err)
 	}
 	if err != nil || runtime.GOOS == "windows" {
 		t.Skipf("%s is not available", shell)
