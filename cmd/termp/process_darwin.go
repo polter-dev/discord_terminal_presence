@@ -4,10 +4,12 @@ package main
 
 import (
 	"bytes"
+	"debug/buildinfo"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"unsafe"
 
@@ -138,12 +140,17 @@ func validatedDarwinIdentity(pid int, expectedPath string, expectedStartTime uin
 }
 
 // darwinProcessImage returns the path to compare with expectedPath. The kernel's
-// image path is direct evidence, but it has none once the image is deleted and
-// it follows renames, so any other answer falls back to the path the process
-// was started by.
+// image path is direct evidence, so a program there that is not termp settles it
+// (#726). It has none once the image is deleted, and it follows renames and hard
+// links, so any other answer falls back to the path the process was started by.
 func darwinProcessImage(pid int, expectedPath string, startTimeMatches bool) (string, error) {
-	if path, err := darwinKernelProcessImage(pid); err == nil && path == expectedPath {
-		return path, nil
+	if path, err := darwinKernelProcessImage(pid); err == nil {
+		if path == expectedPath {
+			return path, nil
+		}
+		if isTermp, err := darwinIsTermpBuild(path); !isTermp && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("process is running %q, which is not termp", path)
+		}
 	}
 	procArgs, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
@@ -173,6 +180,17 @@ func darwinProcessImage(pid int, expectedPath string, startTimeMatches bool) (st
 		}
 	}
 	return resolved, nil
+}
+
+// darwinIsTermpBuild reports whether the file at path is any version of this
+// program, by the package path Go embeds in every binary.
+func darwinIsTermpBuild(path string) (bool, error) {
+	info, err := buildinfo.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	self, ok := debug.ReadBuildInfo()
+	return ok && info.Path == self.Path, nil
 }
 
 func normalizeDarwinExecutablePath(path string) (string, error) {
