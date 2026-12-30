@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -306,6 +307,19 @@ func TestRestartedDaemonDoesNotInstallAgain(t *testing.T) {
 	}
 }
 
+// inheritReplacedPID gives this process the marker a process started with env
+// would read: the first entry, as os.Getenv resolves duplicates.
+func inheritReplacedPID(t *testing.T, env []string) {
+	t.Helper()
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, replacedPIDEnv+"="); ok {
+			t.Setenv(replacedPIDEnv, value)
+			return
+		}
+	}
+	t.Error("the new process got no " + replacedPIDEnv)
+}
+
 func TestReplaceDaemonHandsOverThePIDFile(t *testing.T) {
 	oldExec := execDaemon
 	t.Cleanup(func() { execDaemon = oldExec })
@@ -326,8 +340,7 @@ func TestReplaceDaemonHandsOverThePIDFile(t *testing.T) {
 		if owner, err := readPID(pidPath); err != nil || owner != os.Getpid() {
 			t.Errorf("PID file at exec = %d, %v; want it still held", owner, err)
 		}
-		name, value, _ := strings.Cut(env[len(env)-1], "=")
-		t.Setenv(name, value)
+		inheritReplacedPID(t, env)
 		return errors.New("exec refused")
 	}
 	if err := replaceDaemon(pidPath); err == nil || !strings.Contains(err.Error(), "exec refused") {
@@ -337,13 +350,73 @@ func TestReplaceDaemonHandsOverThePIDFile(t *testing.T) {
 	if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the new process kept its old PID file: %v", err)
 	}
-	// Another daemon's file is never dropped.
-	if err := writePID(pidPath, os.Getppid()); err != nil {
+	if value, ok := os.LookupEnv(replacedPIDEnv); ok {
+		t.Errorf("%s=%s would reach child processes", replacedPIDEnv, value)
+	}
+}
+
+// A marker inherited from an unrelated process names another PID (issue #826).
+func TestStaleReplacedPIDDoesNotBlockTheRestartedDaemon(t *testing.T) {
+	oldExec := execDaemon
+	t.Cleanup(func() { execDaemon = oldExec })
+	pidPath := filepath.Join(t.TempDir(), "termp.pid")
+	if err := writePID(pidPath, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(replacedPIDEnv, strconv.Itoa(os.Getppid()))
+	execDaemon = func(_ string, _, env []string) error {
+		inheritReplacedPID(t, env)
+		return errors.New("exec refused")
+	}
+	if err := replaceDaemon(pidPath); err == nil || !strings.Contains(err.Error(), "exec refused") {
+		t.Fatalf("replaceDaemon() = %v", err)
+	}
 	dropReplacedPIDFile(pidPath)
-	if owner, err := readPID(pidPath); err != nil || owner != os.Getppid() {
-		t.Fatalf("PID file of another daemon = %d, %v", owner, err)
+	if record := knownPIDFileDaemon(t, pidPath); record.PID != 0 {
+		t.Fatalf("the restarted daemon would refuse to start: %v", daemonAlreadyRunningError(record, ""))
+	}
+}
+
+// knownPIDFileDaemon is the live-daemon check start makes after
+// dropReplacedPIDFile, with every process taken for a live termp.
+func knownPIDFileDaemon(t *testing.T, pidPath string) daemonPIDRecord {
+	t.Helper()
+	return knownDaemonRecord(pidPath, filepath.Join(t.TempDir(), "discord.json"),
+		func(int) bool { return true }, func(int, string) bool { return true })
+}
+
+// The marker is consumed whatever it says, and no value of it gets a start past
+// a live daemon: not even this process's own PID, which a stale marker can name
+// once the PID is reused.
+func TestReplacedPIDIsConsumedOnceAndNeverFreesALiveDaemonsPIDFile(t *testing.T) {
+	self, other := os.Getpid(), os.Getppid()
+	for name, tt := range map[string]struct {
+		marker, owner int
+		kept          bool
+	}{
+		"restart":                             {self, self, false},
+		"stale marker, own PID file":          {other, self, true},
+		"stale marker names the live daemon":  {other, other, true},
+		"stale marker matches the reused PID": {self, other, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pidPath := filepath.Join(t.TempDir(), "termp.pid")
+			if err := writePID(pidPath, tt.owner); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(replacedPIDEnv, strconv.Itoa(tt.marker))
+			dropReplacedPIDFile(pidPath)
+			want := 0
+			if tt.kept {
+				want = tt.owner
+			}
+			if got := knownPIDFileDaemon(t, pidPath).PID; got != want {
+				t.Errorf("live-daemon check found pid %d, want %d", got, want)
+			}
+			if value, ok := os.LookupEnv(replacedPIDEnv); ok {
+				t.Errorf("%s=%s would reach child processes", replacedPIDEnv, value)
+			}
+		})
 	}
 }
 

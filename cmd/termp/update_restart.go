@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -249,15 +250,26 @@ func replaceDaemon(pidPath string) error {
 	if owner, err := readPID(pidPath); err == nil && owner != os.Getpid() {
 		return errors.New("the PID file belongs to another daemon")
 	}
-	env := append(os.Environ(), fmt.Sprintf("%s=%d", replacedPIDEnv, os.Getpid()))
-	return execDaemon(path, append([]string{path}, os.Args[1:]...), env)
+	return execDaemon(path, append([]string{path}, os.Args[1:]...), replacementEnv(os.Environ(), os.Getpid()))
+}
+
+// replacementEnv drops any inherited marker, because the new process would read
+// the first one.
+func replacementEnv(inherited []string, pid int) []string {
+	env := slices.DeleteFunc(inherited, func(entry string) bool {
+		return strings.HasPrefix(entry, replacedPIDEnv+"=")
+	})
+	return append(env, fmt.Sprintf("%s=%d", replacedPIDEnv, pid))
 }
 
 // dropReplacedPIDFile removes the PID file this process held before it replaced
-// itself. Any other start leaves the file for the live-daemon check.
+// itself. Any other start leaves the file for the live-daemon check. The marker
+// is unset either way, so no child process inherits it.
 func dropReplacedPIDFile(pidPath string) {
 	pid := os.Getpid()
-	if os.Getenv(replacedPIDEnv) != strconv.Itoa(pid) {
+	replaced := os.Getenv(replacedPIDEnv)
+	_ = os.Unsetenv(replacedPIDEnv)
+	if replaced != strconv.Itoa(pid) {
 		return
 	}
 	if owner, info, err := readPIDRecord(pidPath); err == nil && owner == pid {
