@@ -24,9 +24,9 @@ func main() {
 			// only asserting the broader install method (#406).
 			fmt.Println(updatepkg.DetectRPMManager())
 			return
-		case "homebrew-update":
-			// Runs the updater the way the daemon does for a Homebrew install (#708).
-			if err := updatepkg.PerformUpdate(context.Background(), updatepkg.InstallHomebrew, "v99.0.0", nil, nil, os.Stdout, os.Stderr); err != nil {
+		case "update":
+			// Detects the install and updates it the way the daemon does (#708, #759).
+			if err := updatepkg.PerformUpdate(context.Background(), updatepkg.DetectInstallMethod(), "v99.0.0", nil, nil, os.Stdout, os.Stderr); err != nil {
 				log.Fatal(err)
 			}
 			return
