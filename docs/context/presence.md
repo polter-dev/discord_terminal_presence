@@ -57,6 +57,20 @@ payload: it keeps the connection, does not schedule transport backoff or reapply
 payload, and attempts normally again when the desired activity changes. Transport,
 timeout, and connection failures retain the existing reconnect backoff.
 
+`SetActivity` accepts only the reply that echoes its own `nonce` (#836). Discord's
+[RPC documentation](https://docs.discord.com/developers/topics/rpc) puts a nonce "in
+responses to commands (not subscribed events)", including `ERROR` responses. `readReply`
+(`client.go`) skips every other frame, for at most `maxReplyFrames` (16) frames and within
+one `ioTimeout` deadline for the whole call; `maxPayload` still applies to each frame. If
+our reply does not arrive (deadline, frame limit, malformed frame, other opcode), the
+connection is dropped and the error is not permanent, so the writer reconnects through its
+normal backoff and never blames the activity. Before this, one stray frame counted as the
+reply, every later reply was off by one, and a late 4000 was pinned on the next, valid
+activity. A fake peer in a test must therefore echo the nonce (`echoNonce`). `Login` still
+reads exactly one frame: `READY` is sent immediately after connecting, and anything else
+closes that connection, so a stray frame there cannot shift a later reply. Clear and logout
+only close the connection and read no reply.
+
 `Writer` reports the outcome of that permanent-rejection handling through
 `WithPublicationState(func(error))`, separate from `WithConnectionState`: connection
 health and "did the last publish actually land" are different facts, and a healthy

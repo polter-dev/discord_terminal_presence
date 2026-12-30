@@ -159,16 +159,16 @@ func TestSetActivityResponseMatrix(t *testing.T) {
 			serverErr := make(chan error, 1)
 			closeServer := make(chan struct{})
 			go func() {
-				if _, err := readFrame(serverConn); err != nil {
+				request, err := readFrame(serverConn)
+				if err != nil {
 					serverErr <- err
 					_ = serverConn.Close()
 					return
 				}
-				var err error
 				if raw, ok := tt.payload.(rawJSON); ok {
 					err = writeRawFrame(serverConn, tt.opcode, []byte(raw))
 				} else {
-					err = writeJSONFrame(serverConn, tt.opcode, tt.payload)
+					err = writeJSONFrame(serverConn, tt.opcode, echoNonce(request, tt.payload.(map[string]any)))
 				}
 				serverErr <- err
 				<-closeServer

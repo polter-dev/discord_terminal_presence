@@ -227,7 +227,7 @@ func TestSetActivitySanitizesControlCharactersEndToEnd(t *testing.T) {
 			return
 		}
 		captured <- append([]byte(nil), frame.payload...)
-		if err := writeJSONFrame(serverConn, opcodeFrame, map[string]any{"evt": "READY", "data": map[string]any{}}); err != nil {
+		if err := writeJSONFrame(serverConn, opcodeFrame, echoNonce(frame, map[string]any{"evt": "READY", "data": map[string]any{}})); err != nil {
 			serverErr <- err
 			return
 		}
@@ -310,7 +310,7 @@ func captureSetActivity(t *testing.T, activity Activity) setActivityPayload {
 			return
 		}
 		captured <- append([]byte(nil), frame.payload...)
-		if err := writeJSONFrame(serverConn, opcodeFrame, map[string]any{"evt": "READY", "data": map[string]any{}}); err != nil {
+		if err := writeJSONFrame(serverConn, opcodeFrame, echoNonce(frame, map[string]any{"evt": "READY", "data": map[string]any{}})); err != nil {
 			serverErr <- err
 			return
 		}
@@ -600,13 +600,13 @@ func TestSetActivitySurfacesDiscordErrorResponse(t *testing.T) {
 			serverErr <- fmt.Errorf("opcode = %d, want %d", frame.opcode, opcodeFrame)
 			return
 		}
-		if err := writeJSONFrame(serverConn, opcodeFrame, map[string]any{
+		if err := writeJSONFrame(serverConn, opcodeFrame, echoNonce(frame, map[string]any{
 			"evt": "ERROR",
 			"data": map[string]any{
 				"code":    4000,
 				"message": "large_image is not allowed to be empty",
 			},
-		}); err != nil {
+		})); err != nil {
 			serverErr <- err
 			return
 		}
