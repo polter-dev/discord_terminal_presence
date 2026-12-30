@@ -264,6 +264,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if key, ok := msg.(tea.KeyMsg); ok && m.editing >= 0 {
 		switch key.String() {
+		case "ctrl+c":
+			m.quitting = true
+			return m, tea.Quit
 		case "enter":
 			m.commitEdit()
 			return m, nil
