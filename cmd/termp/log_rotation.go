@@ -40,7 +40,7 @@ func newRotatingLogWriter(path string, maxBytes int64, retained int) (*rotatingL
 	if err := tightenLogDirectoryPermissions(dir); err != nil {
 		return nil, fmt.Errorf("tighten daemon log directory permissions: %w", err)
 	}
-	lockFile, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, err := openLogLockFile(path + ".lock")
 	if err != nil {
 		return nil, fmt.Errorf("open daemon log rotation lock: %w", err)
 	}

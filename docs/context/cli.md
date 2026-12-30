@@ -1139,6 +1139,15 @@ fixes in the same window:
   Windows has no POSIX mode bits to tighten. `newRotatingLogWriter` also `Chmod`s the log
   directory to 0700 after `MkdirAll`, since `MkdirAll` no-ops (and does not tighten the
   mode) on an already-existing directory.
+- **#735 (daemon log rotation lock hardening).** `termp.log.lock` opens through
+  `openLogLockFile`, so it gets the log's own checks and a refusal does what a refused log
+  does: `newRotatingLogWriter` returns the error, the daemon does not start, and the error
+  names the path. On Unix it is `openLogFile` itself, which now opens `O_RDWR` because a
+  write-only open of a named pipe blocked daemon start before the regular-file check ran.
+  On Windows it shares only the handle checks (`secureLogFileHandle`): `LockFileEx` needs
+  read or write data access and a second writer must be able to open the lock to wait on
+  it, so it keeps the access and sharing `os.OpenFile` gave it. A hard link passes, as it
+  does for the log: it is a regular file the user owns, so it is locked and set to 0600.
 - **#562 (full uninstall no longer recursively deletes unknown files).** Full
   uninstall's directory targets (config, state, presence-state, update-cache) are termp's
   own namespace directories, but `removeUninstallTarget` used to hand each one whole to
