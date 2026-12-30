@@ -369,14 +369,15 @@ func (m *Manager) Watch(ctx context.Context) error {
 				if !event.Has(fsnotify.Write) && !event.Has(fsnotify.Create) && !event.Has(fsnotify.Rename) && !event.Has(fsnotify.Remove) {
 					continue
 				}
-				last = nil // unless the target is unchanged, the next check reopens the watcher
-				if watchTarget(m.path) == target {
-					last = statConfig(m.path) // before the reload, so a change during it is still seen
-				}
+				last = statConfig(m.path) // before the reload, so a change during it is still seen
 			case <-ticker.C:
 				now := statConfig(m.path)
 				// A missing file is left to the events, as before.
-				if now == nil || os.SameFile(now, last) && now.ModTime().Equal(last.ModTime()) {
+				if now == nil {
+					continue
+				}
+				changed := !os.SameFile(now, last) || !now.ModTime().Equal(last.ModTime())
+				if !changed && watchTarget(m.path) == target {
 					continue
 				}
 				last = now
@@ -384,6 +385,9 @@ func (m *Manager) Watch(ctx context.Context) error {
 				if next, nextTarget, err := m.openWatcher(); err == nil {
 					_ = watcher.Close()
 					watcher, target = next, nextTarget
+				}
+				if !changed {
+					continue // an event already reloaded it
 				}
 			case err, ok := <-watcher.Errors:
 				if !ok {

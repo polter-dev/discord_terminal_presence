@@ -828,13 +828,14 @@ events miss a change of *which file* the path resolves to. On macOS, fsnotify's 
 backend opens the link's old target and never reports a name it has already seen, so a
 replaced `config.toml` link gave no event; and on every OS a moved folder link or middle
 link lies outside the watched directories. When the file's identity or modification time
-differs from the last one handled, Watch opens a fresh fsnotify watcher (so names and
-directories match the new layout and edits of the old file are ignored) and reloads once.
-Matching events record the `Stat` before they reload, so an ordinary edit is not normally
-reloaded again by the check. An event after which the target path differs clears the record
-instead, so the next check reopens the watcher; events never do it themselves, because
-fsnotify's kqueue `Close` can close a file descriptor twice when it runs while a delete
-event is being handled. An
+differs from the last one handled, or the path resolves to another target, the check opens a
+fresh fsnotify watcher, so names and directories match the new layout and edits of the old
+file are ignored. It reloads once, and only if the file differs. Matching events record the
+`Stat` before they reload, so an ordinary edit is not normally reloaded again by the check.
+Only the check reopens the watcher, and the event path does nothing slow before its reload:
+fsnotify v1.10.1's kqueue `Close` can close a file descriptor twice when it overlaps the
+handling of a delete event, which showed up as a flaky "bad file descriptor" in test
+cleanup when the event path also resolved the link. An
 edit is still seen by event within milliseconds, a repoint within about one second. A path
 that does not `Stat` (missing, dangling, a link loop) is skipped by the check, so a vanished
 config keeps its old, event-driven behavior: where an event arrives, the reload yields the
