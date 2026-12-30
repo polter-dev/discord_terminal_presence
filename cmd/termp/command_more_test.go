@@ -1271,6 +1271,12 @@ func TestDocumentedBashSessionCommandLoadsCompletion(t *testing.T) {
 			if match == nil {
 				t.Fatalf("no command matches %q", tt.pattern)
 			}
+			// Never run other text a reworded document might put here.
+			switch match[1] {
+			case `eval "$(termp completion bash)"`, "source <(termp completion bash)":
+			default:
+				t.Fatalf("%s: refusing to run %q, which is not a known completion command", tt.name, match[1])
+			}
 			command := exec.Command("/bin/bash", "--noprofile", "--norc", "-c", match[1]+"\ncomplete -p termp")
 			command.Env = env
 			out, err := command.CombinedOutput()
