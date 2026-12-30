@@ -93,6 +93,12 @@ func TestMatchProcessRuntimeFlagForms(t *testing.T) {
 		{[]string{"/home/me/.hermes/hermes-agent/venv/bin/python", "-mpytest", "tests"}, ""},
 		{[]string{"php", "-f/opt/homebrew/bin/gemini"}, "gemini-cli"},
 
+		// PHP takes the script attached to --file too (#741), but not an empty one.
+		{[]string{"php", "--file=/opt/homebrew/bin/gemini"}, "gemini-cli"},
+		{[]string{"php", "-n", "--file=/usr/local/bin/claude", "chat"}, "claude-code"},
+		{[]string{"php", "--file=/usr/local/bin/claude", "daemon"}, ""},
+		{[]string{"php", "--file=", "/opt/homebrew/bin/gemini"}, ""},
+
 		// Free-threaded Python has a t after its version.
 		{[]string{"python3.14t", "-m", "aider"}, "aider"},
 		{[]string{"python3t", "/usr/local/bin/pgcli"}, "pgcli"},

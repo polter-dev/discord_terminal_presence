@@ -138,13 +138,15 @@ func (f runtimeFlags) entrypoint(argv []string) (string, int) {
 			return arg, i
 		}
 		if strings.HasPrefix(arg, "--") {
-			name, _, attached := strings.Cut(arg, "=")
+			name, value, attached := strings.Cut(arg, "=")
 			name = strings.ReplaceAll(name, "_", "-") // Node accepts either
 			switch {
 			case slices.Contains(f.longNoScript, name),
-				attached && name == f.longScript,
+				attached && name == f.longScript && value == "",
 				!attached && name == f.longOptional:
 				return "", 0
+			case attached && name == f.longScript:
+				return value, i
 			case attached:
 			case name == f.longScript:
 				return at(i + 1)
