@@ -604,7 +604,7 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 	shell := completioninstall.DetectShell(os.Getenv("SHELL"))
 	path, err := completioninstall.TargetPath(shell, os.UserHomeDir)
 	if err != nil {
-		return model
+		return model // also when the shell is not recognised (#788)
 	}
 	script, err := completionScript(shell)
 	if err != nil {

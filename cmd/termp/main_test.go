@@ -196,6 +196,47 @@ func TestNewSetupModelWiresCompletionInstallWithTempHome(t *testing.T) {
 	}
 }
 
+// An unset SHELL, or one termp has no completion for, must not be offered bash (#788).
+func TestNewSetupModelOmitsCompletionForUnknownShell(t *testing.T) {
+	for _, shell := range []string{"", "/opt/homebrew/bin/nu", "/bin/tcsh", "/usr/local/bin/pwsh"} {
+		t.Run(shell, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("XDG_DATA_HOME", "")
+			t.Setenv("SHELL", shell)
+			cfg := config.Default()
+			cfg.StartAtLogin = false
+			model := newSetupModel(cfg, nil, &fakeSetupServiceManager{}, nil)
+			if view := model.View(); strings.Contains(view, "completion") {
+				t.Errorf("setup offers completion:\n%s", view)
+			}
+
+			// The row after the three settings is Apply when no completion is offered.
+			var cmd tea.Cmd
+			for _, key := range []tea.KeyType{tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeySpace, tea.KeyEnter, tea.KeyEnter} {
+				var updated tea.Model
+				updated, cmd = model.Update(tea.KeyMsg{Type: key})
+				model = updated.(tui.SetupModel)
+				if cmd != nil {
+					break
+				}
+			}
+			if cmd == nil {
+				t.Fatal("setup did not return an apply command")
+			}
+			updated, _ := model.Update(cmd())
+			model = updated.(tui.SetupModel)
+			if view := model.View(); !model.Applied() || strings.Contains(view, "Completion") {
+				t.Errorf("applied = %t, summary mentions completion:\n%s", model.Applied(), view)
+			}
+			if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+				t.Errorf("setup wrote to home: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
 func TestSetupReconcilesDefinitionWithoutLaunchingWhenDaemonRunning(t *testing.T) {
 	manager := &fakeSetupServiceManager{}
 	if err := installSetupAutostart(manager, `C:\bin\termp.exe`, true); err != nil {

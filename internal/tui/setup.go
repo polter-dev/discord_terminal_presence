@@ -414,6 +414,9 @@ func (m SetupModel) startApply() (tea.Model, tea.Cmd) {
 	completionNote := m.completionNote
 	return m, func() tea.Msg {
 		result := applySetup(original, cfg, m.save, m.install, m.uninstall, m.exe, m.installed)
+		if installCompletion == nil {
+			return result // no choice was offered, so the summary has no completion line
+		}
 		if result.err != nil || !completionSelected {
 			result.completion = "not installed"
 			return result

@@ -3,7 +3,7 @@
 **Purpose:** Installs and removes generated termp shell-completion files without editing
 shell startup files.
 
-**Public surface:** `DetectShell` chooses bash, zsh, or fish with bash as the fallback.
+**Public surface:** `DetectShell` names bash, zsh, or fish from `SHELL`, or returns `""`.
 `TargetPath` names the file `Install` writes. `UninstallPaths` names every file `Uninstall`
 tries to remove: that one and, when it differs, the fixed path earlier versions used.
 `UninstallAll` removes all supported-shell paths. `Note` returns optional activation
@@ -16,6 +16,11 @@ path resolution, atomic install, uninstall, and activation notes.
 a temporary file plus rename. Missing files are successful no-ops on uninstall.
 `UninstallAll` always attempts bash, zsh, and fish; it returns every successfully removed
 path and an `errors.Join` aggregate labeled by shell for all failures.
+
+`DetectShell` must not fall back to a shell: `termp setup`, its only caller, leaves the
+completion choice out when it returns `""`, and offered bash to nushell, tcsh and PowerShell
+users before that (#788). It accepts `-bash`, `rbash`, `bash-5.2` and `bash.exe` (Git Bash
+sets `SHELL` on Windows, PowerShell and cmd do not) because the old fallback covered them.
 
 bash follows `XDG_DATA_HOME` and fish `XDG_CONFIG_HOME`, because the shells look there; an
 empty or relative value counts as unset, per the XDG specification (#787). Other packages
