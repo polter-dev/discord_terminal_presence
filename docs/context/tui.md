@@ -59,8 +59,12 @@ and confirm branches of `Model.Update` each capture keys before the normal bindi
 each must handle Ctrl+C itself; from an open text field it drops the half-typed value and
 any unsaved changes without saving or asking (#694). The settings footer distinguishes that
 forced Ctrl+C exit from the guarded `q` and top-level Esc paths, including in compact
-layouts. The feedback action revalidates its target as a bounded absolute HTTP(S) URL
-immediately before calling the platform opener.
+layouts. Its hints go through `fitHint`, which picks the first wording whose measured
+width fits the terminal, because a cut hint loses its end, and that is where the way back is
+(#775). At 60 columns or less the navigation hints always use their shortest wording. Below 39
+columns even the shortest is cut in some modes; it never wraps. The feedback action
+revalidates its target as a bounded absolute HTTP(S) URL immediately before calling the
+platform opener.
 
 A text row may carry a `validate` hook; the duration fields (Scan interval, Spotlight
 idle timeout) wire it to `config.ValidateDurationField` so parsing is never
