@@ -185,3 +185,111 @@ func TestWatchModelTickAndQuit(t *testing.T) {
 		t.Fatal("quit should return tea.Quit")
 	}
 }
+
+// Bubble Tea cuts a view at the right edge and drops its top lines, so whatever does not
+// fit the terminal is lost without a sign (#777).
+func TestWatchViewFitsTerminal(t *testing.T) {
+	now := time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
+	flat := strings.NewReplacer(" ", "", "\n", "", "│", "").Replace
+	activity := func(name, details, state string) *presence.Activity {
+		return &presence.Activity{
+			LargeImage:     presence.Image{Text: name, Key: "logo"},
+			SmallImage:     presence.Image{Text: "lazygit", Key: "lazygit"},
+			Details:        details,
+			State:          state,
+			StartTimestamp: &now,
+			Buttons:        []presence.Button{{Label: "What is this?", URL: "https://example.test"}},
+		}
+	}
+	activities := map[string]*presence.Activity{
+		"idle":  nil,
+		"short": activity("Neovim", "Using nvim", "With lazygit"),
+		"long": activity("Internal Deployment Console (staging)", "📁 projects/customer-billing-reconciliation-service",
+			"With lazygit · Neovim · Customer Data Explorer (read only)"),
+		"wide": activity("社内デプロイ管理コンソール検証環境向けの長い名前のツール", "📁 projects/🚀🚀-請求書照合サービス-👩‍💻👩‍💻-本番環境のディレクトリ", "With 開発ツール"),
+	}
+	warnings := []string{
+		"",
+		`config reload failed; keeping last-good behavior: scan_interval: invalid duration "5": time: missing unit in duration "5"`,
+		`config load failed; presence is off until the config is valid; run "termp status" for details: toml: line 2 (last key "pin"): expected value but found "vim" instead`,
+	}
+	const bannerCut, cardCut = "… run termp status", "… terminal too short"
+
+	for name, activity := range activities {
+		for _, warning := range warnings {
+			t.Run(name+"/"+strings.Split(warning, ";")[0], func(t *testing.T) {
+				model := NewWatchModelWithClock(func() time.Time { return now })
+				for _, tool := range []string{"Vim", "aider", "Ollama", "Neovim", "Codex CLI"} {
+					model.pushRecent(tool)
+				}
+				model.activity = activity
+				model.SetWarning(warning)
+				card := strings.Split(RenderCard(CardState{Activity: activity, Now: now}, model.styles), "\n")
+				cardText := flat(strings.Join(card[1:len(card)-1], "\n"))
+
+				// One model for the whole sweep, so every step is also a resize. Wide and tall
+				// terminals, where everything fits, are sampled to keep the test fast.
+				for width := 40; width <= 200; width += 1 + width/80*9 {
+					fit := false
+					for height := 8; height <= 50; height += 1 + height/30*4 {
+						updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: height})
+						model = updated.(WatchModel)
+						view := model.View()
+						bad := func(problem string) {
+							t.Helper()
+							t.Fatalf("%dx%d: %s:\n%s", width, height, problem, view)
+						}
+						if got := lipgloss.Width(view); got > width {
+							bad("wider than the terminal")
+						}
+						if got := lipgloss.Height(view); got > height {
+							bad("taller than the terminal")
+						}
+						if !strings.HasSuffix(view, "press q to quit") || !strings.Contains(view, "○ discord: not running") {
+							bad("Discord status or quit hint lost")
+						}
+						text := flat(view)
+						cut := strings.Contains(view, cardCut)
+						if !cut && (!strings.Contains(text, cardText) || !strings.Contains(view, "╯")) {
+							bad("card text or border lost without a marker")
+						}
+						whole := strings.Contains(text, flat(warning))
+						if !whole && (!strings.Contains(view, bannerCut) || !strings.Contains(view, warning[:20])) {
+							bad("warning cut without a pointer")
+						}
+						if fit && (cut || !whole) {
+							bad("cut although a shorter terminal showed it all")
+						}
+						fit = whole && !cut
+					}
+					if !fit {
+						t.Fatalf("still cut at %dx50", width)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestWatchBannerShowsItsReason(t *testing.T) {
+	const warning = `config reload failed; keeping last-good behavior: scan_interval: invalid duration "5": time: missing unit in duration "5"`
+	for _, width := range []int{80, 60, 40} {
+		model := NewWatchModelWithClock(func() time.Time { return time.Unix(0, 0) })
+		model.SetWarning(warning)
+		updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		screen := truncateBlock(updated.(WatchModel).View(), width) // the terminal edge
+		if got := strings.Join(strings.Fields(screen), " "); !strings.Contains(got, warning) {
+			t.Errorf("%d columns: banner lost its reason:\n%s", width, screen)
+		}
+	}
+}
+
+func TestWatchViewWithoutSizeIsUnwrapped(t *testing.T) {
+	model := NewWatchModelWithClock(func() time.Time { return time.Unix(0, 0) })
+	model.SetWarning(strings.Repeat("long warning ", 20) + "end")
+	before := model.View()
+	updated, _ := model.Update(tea.WindowSizeMsg{})
+	if after := updated.(WatchModel).View(); after != before || !strings.Contains(before, model.warningText+"\n\n╭") {
+		t.Fatalf("view without a size:\n%s\nafter a zero size:\n%s", before, after)
+	}
+}

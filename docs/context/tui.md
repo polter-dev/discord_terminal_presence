@@ -129,7 +129,16 @@ off.
 Watch stores already-resolved
 activities, caps recent featured-tool changes at five, and renders a persistent warning
 banner when its caller supplies one, sanitized through `terminaltext.SanitizeSingleLine`
-so an embedded line break renders as a visible separator instead of a raw newline. Setup
+so an embedded line break renders as a visible separator instead of a raw newline.
+Watch wraps the banner, and the text inside the card, only when they are wider than the
+terminal; anything that fits is unchanged, and so is every view before the first size message
+(#777). The card wraps instead of shortening because the preview must show all that is
+published. `RenderCard` itself stays width-free: watch sets the width on the card style, so
+`watch --once` always prints the natural width. When the view is taller than the terminal,
+`tightView` gives up the title and blank rows, the oldest recent detections, the end of the
+banner (marked `… run termp status`) and last the end of the card (also marked), because Bubble
+Tea would drop the top lines, banner first. `termp status` does not repeat a
+`config watcher error`; a taller terminal shows it whole. Setup
 confirmation/navigation semantics and Ctrl+C's immediate exit must remain stable.
 
 **Depends on / used by:** Depends on Bubble Tea, Lip Gloss, `internal/config`,
