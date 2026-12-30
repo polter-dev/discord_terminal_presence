@@ -600,7 +600,8 @@ func TestStopDaemonWaitsForExitThenRemovesPIDFile(t *testing.T) {
 func TestStopDaemonRechecksIdentityImmediatelyBeforeSignal(t *testing.T) {
 	useFixtureProcessStartTime(t)
 	path := filepath.Join(t.TempDir(), "termp.pid")
-	if err := writePID(path, 1234); err != nil {
+	// Above the macOS and Linux PID limits: there a refused identity is checked in the real process table (#838).
+	if err := writePID(path, 99999998); err != nil {
 		t.Fatal(err)
 	}
 	identityChecks := 0
@@ -711,26 +712,38 @@ func TestStopDaemonAndPublisherSharesTimeoutAcrossTargets(t *testing.T) {
 	}
 }
 
+// removeThenWritePID stands in for a daemon that removes its PID file on exit
+// and a successor that writes a new one. writePID over an existing file asks the
+// real process table about the PID in it, so a fake PID there can collide with a
+// live test process (#838). The callers stop their own PID to keep that covered.
+func removeThenWritePID(path string, pid int) error {
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	return writePID(path, pid)
+}
+
 func TestStopDaemonAndPublisherAcceptsAutostartRelaunch(t *testing.T) {
 	useFixtureProcessStartTime(t)
+	stopped, relaunched := os.Getpid(), os.Getpid()+1 // see removeThenWritePID
 	path := filepath.Join(t.TempDir(), "termp.pid")
-	if err := writePID(path, 1234); err != nil {
+	if err := writePID(path, stopped); err != nil {
 		t.Fatal(err)
 	}
-	live := map[int]bool{1234: true, 5678: false}
+	live := map[int]bool{stopped: true, relaunched: false}
 	pid, err := stopDaemonAndPublisher(path, daemonPIDRecord{}, time.Second, time.Millisecond,
 		func(pid int) bool { return live[pid] },
-		func(pid int, _ string) bool { return pid == 1234 || pid == 5678 },
+		func(pid int, _ string) bool { return pid == stopped || pid == relaunched },
 		func(pid int, _ string, _ uint64, _ bool) error {
 			live[pid] = false
-			live[5678] = true
-			return writePID(path, 5678)
+			live[relaunched] = true
+			return removeThenWritePID(path, relaunched)
 		},
 		func(time.Duration) {},
 		true,
 	)
-	if err != nil || pid != 1234 {
-		t.Fatalf("stopDaemonAndPublisher() = %d, %v; want 1234, nil", pid, err)
+	if err != nil || pid != stopped {
+		t.Fatalf("stopDaemonAndPublisher() = %d, %v; want %d, nil", pid, err, stopped)
 	}
 
 	out, err := captureStdout(t, func() error {
@@ -740,37 +753,38 @@ func TestStopDaemonAndPublisherAcceptsAutostartRelaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "stopped (pid 1234)") || !strings.Contains(out, "termp autostart disable") {
+	if !strings.Contains(out, fmt.Sprintf("stopped (pid %d)", stopped)) || !strings.Contains(out, "termp autostart disable") {
 		t.Fatalf("stop output missing relaunch guidance: %q", out)
 	}
-	if relaunchedPID, readErr := readPID(path); readErr != nil || relaunchedPID != 5678 {
-		t.Fatalf("relaunched PID file = %d, %v; want 5678, nil", relaunchedPID, readErr)
+	if relaunchedPID, readErr := readPID(path); readErr != nil || relaunchedPID != relaunched {
+		t.Fatalf("relaunched PID file = %d, %v; want %d, nil", relaunchedPID, readErr, relaunched)
 	}
 }
 
 func TestStopDaemonAndPublisherAcceptsRelaunchWhenAutostartStateUnknown(t *testing.T) {
 	useFixtureProcessStartTime(t)
+	stopped, relaunched := os.Getpid(), os.Getpid()+1 // see removeThenWritePID
 	path := filepath.Join(t.TempDir(), "termp.pid")
-	if err := writePID(path, 1234); err != nil {
+	if err := writePID(path, stopped); err != nil {
 		t.Fatal(err)
 	}
 	// The bounded autostart probe timed out, so every platform reports the
 	// "unknown" sentinel for an installed service.
 	state := service.State{Installed: true, Loaded: "unknown", Enabled: "unknown"}
-	live := map[int]bool{1234: true, 5678: false}
+	live := map[int]bool{stopped: true, relaunched: false}
 	pid, err := stopDaemonAndPublisher(path, daemonPIDRecord{}, time.Second, time.Millisecond,
 		func(pid int) bool { return live[pid] },
-		func(pid int, _ string) bool { return pid == 1234 || pid == 5678 },
+		func(pid int, _ string) bool { return pid == stopped || pid == relaunched },
 		func(pid int, _ string, _ uint64, _ bool) error {
 			live[pid] = false
-			live[5678] = true
-			return writePID(path, 5678)
+			live[relaunched] = true
+			return removeThenWritePID(path, relaunched)
 		},
 		func(time.Duration) {},
 		serviceMayRelaunch(state),
 	)
-	if err != nil || pid != 1234 {
-		t.Fatalf("stopDaemonAndPublisher() = %d, %v; want 1234, nil", pid, err)
+	if err != nil || pid != stopped {
+		t.Fatalf("stopDaemonAndPublisher() = %d, %v; want %d, nil", pid, err, stopped)
 	}
 
 	out, err := captureStdout(t, func() error {
@@ -780,7 +794,7 @@ func TestStopDaemonAndPublisherAcceptsRelaunchWhenAutostartStateUnknown(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "stopped (pid 1234)") {
+	if !strings.Contains(out, fmt.Sprintf("stopped (pid %d)", stopped)) {
 		t.Fatalf("stop output missing PID: %q", out)
 	}
 	if !strings.Contains(out, "state could not be read") || !strings.Contains(out, "termp autostart disable") {
@@ -832,18 +846,19 @@ func TestServiceRelaunchUnknown(t *testing.T) {
 
 func TestStopDaemonAndPublisherRejectsUnexpectedPIDFileTakeover(t *testing.T) {
 	useFixtureProcessStartTime(t)
+	stopped, relaunched := os.Getpid(), os.Getpid()+1 // see removeThenWritePID
 	path := filepath.Join(t.TempDir(), "termp.pid")
-	if err := writePID(path, 1234); err != nil {
+	if err := writePID(path, stopped); err != nil {
 		t.Fatal(err)
 	}
-	live := map[int]bool{1234: true, 5678: false}
+	live := map[int]bool{stopped: true, relaunched: false}
 	_, err := stopDaemonAndPublisher(path, daemonPIDRecord{}, time.Second, time.Millisecond,
 		func(pid int) bool { return live[pid] },
-		func(pid int, _ string) bool { return pid == 1234 },
+		func(pid int, _ string) bool { return pid == stopped },
 		func(pid int, _ string, _ uint64, _ bool) error {
 			live[pid] = false
-			live[5678] = true
-			return writePID(path, 5678)
+			live[relaunched] = true
+			return removeThenWritePID(path, relaunched)
 		},
 		func(time.Duration) {},
 		false,

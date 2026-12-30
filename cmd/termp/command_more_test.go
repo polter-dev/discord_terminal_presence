@@ -1393,7 +1393,8 @@ func TestProcessIdentityFallsBackWhenStartTimeLookupFails(t *testing.T) {
 	if !processIdentityMatches(42, 100, "", func(int) bool { return true }, func(int, string) bool { return true }) {
 		t.Fatal("live termp process was rejected when its start time could not be verified")
 	}
-	if processIdentityMatches(42, 100, "", func(int) bool { return true }, func(int, string) bool { return false }) {
+	// Above the macOS and Linux PID limits: there a refused identity is checked in the real process table (#838).
+	if processIdentityMatches(99999998, 100, "", func(int) bool { return true }, func(int, string) bool { return false }) {
 		t.Fatal("non-termp process was accepted when its start time could not be verified")
 	}
 }
