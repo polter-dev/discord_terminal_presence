@@ -40,6 +40,14 @@ itself (`loadedState` on macOS, `activationState` on Linux, the same helpers `St
 uses) before replacing the definition, as Windows already did, so rollback restores a foreign
 service that was running or enabled, leaves one that was off alone, and warns when the state
 is unknown (#700).
+Linux writes the unit through `replaceUnit`: a temporary directory beside the unit, then a
+rename. An in-place write truncated the unit first, so a full disk left it empty, and the
+ownership check then refused a plain retry (#712). `replaceUnit` keeps what the in-place write
+did: a new unit's mode follows the umask, an existing unit keeps its mode, a symlinked unit is
+written through the link, and a read-only unit is refused. `restoreDefinition`, which rolls
+back a later `daemon-reload` or `enable` failure, still writes in place, and so does the macOS
+plist write. `linux_write_test.go` stands in for the full disk with a zero `RLIMIT_FSIZE`, so
+it runs on macOS and Linux.
 Linux enablement and activation are two independent dimensions, so an unknown reading of
 one of them is reported and left alone without discarding the other one: a unit known to
 have been active is still restarted, and a unit known to have been enabled is still

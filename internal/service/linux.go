@@ -42,7 +42,7 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
-	if err := os.WriteFile(path, unit, 0o644); err != nil {
+	if err := replaceUnit(path, unit, previous); err != nil {
 		return State{Supported: true, Path: path}, err
 	}
 	if out, err := s.runner.Run("systemctl", "--user", "daemon-reload"); err != nil {
@@ -61,6 +61,41 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 		return State{Supported: true, Installed: previous.exists, Path: path}, errors.Join(activationErr, rollbackErr)
 	}
 	return s.Status(), nil
+}
+
+// replaceUnit writes the unit beside its final path and renames it into place,
+// so a write that fails part-way leaves the previous unit, or none, untouched.
+func replaceUnit(path string, unit []byte, previous definitionSnapshot) error {
+	if previous.exists {
+		// Rename would replace a symlinked unit with a regular file.
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		path = target
+		// Rename would also overwrite a unit the user made read-only.
+		file, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_ = file.Close()
+	}
+	// A temporary directory, not os.CreateTemp, so a new unit's mode follows the umask.
+	dir, err := os.MkdirTemp(filepath.Dir(path), ServiceName+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmpPath := filepath.Join(dir, ServiceName)
+	if err := os.WriteFile(tmpPath, unit, 0o644); err != nil {
+		return err
+	}
+	if previous.exists {
+		if err := os.Chmod(tmpPath, previous.mode.Perm()); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmpPath, path)
 }
 
 func (s linuxService) rollbackInstall(path string, previous definitionSnapshot, prior State, activationAttempted bool) error {
