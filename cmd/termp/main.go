@@ -101,6 +101,7 @@ var commandHelp = []struct {
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.SetPrefix("termp: ")
+	log.SetOutput(terminalLog{os.Stderr})
 	stamped := version
 	version = releaseVersion(stamped, debug.ReadBuildInfo)
 	builtFromSource = version != stamped
@@ -116,7 +117,8 @@ func main() {
 				// about a new version (issue #457).
 				maybePrintCommandUpdateAlert("watch", nil, isTerminal(os.Stderr), os.Stderr)
 				if err := watch(nil); err != nil {
-					log.Fatal(err)
+					logExitError(err)
+					os.Exit(1)
 				}
 				return
 			}
@@ -141,7 +143,8 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		log.Fatal(err)
+		logExitError(err)
+		os.Exit(1)
 	}
 }
 
@@ -152,13 +155,13 @@ func printDispatchUsageError(err error, w io.Writer) bool {
 		return true
 	}
 	if errors.Is(err, errCommandUsage) {
-		fmt.Fprintln(w, err)
+		fmt.Fprintln(w, terminalError(err))
 		return true
 	}
 	if !errors.Is(err, errUnknownCommand) {
 		return false
 	}
-	fmt.Fprintln(w, err)
+	fmt.Fprintln(w, terminalError(err))
 	if suggestion := closestCommand(unknownCommandName(err), commandNames(), 2); suggestion != "" {
 		fmt.Fprintf(w, "Did you mean %q?\n", suggestion)
 		return true
@@ -292,7 +295,21 @@ func rejectUnexpectedArgs(fs *flag.FlagSet, usageLine string) error {
 }
 
 func parseCommandFlags(fs *flag.FlagSet, args []string) error {
-	if err := fs.Parse(args); err != nil {
+	// fs.Parse prints its own error, which quotes args, just before calling Usage.
+	output, usage := fs.Output(), fs.Usage
+	var message strings.Builder
+	fs.SetOutput(&message)
+	fs.Usage = func() {
+		fs.SetOutput(output)
+		if message.Len() > 0 {
+			fmt.Fprintln(output, terminaltext.SanitizeSingleLine(strings.TrimSuffix(message.String(), "\n")))
+		}
+		usage()
+	}
+	err := fs.Parse(args)
+	fs.SetOutput(output)
+	fs.Usage = usage
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
 		}
@@ -512,11 +529,11 @@ func configInit(args []string) error {
 		return err
 	}
 	if *force {
-		fmt.Printf("Reset config to defaults: %s\n", path)
+		fmt.Printf("Reset config to defaults: %s\n", terminaltext.SanitizeSingleLine(path))
 		fmt.Println("Run \"termp setup\" to configure interactively.")
 		return nil
 	}
-	fmt.Printf("Wrote default config: %s\n", path)
+	fmt.Printf("Wrote default config: %s\n", terminaltext.SanitizeSingleLine(path))
 	return nil
 }
 
@@ -548,7 +565,7 @@ func setupWithConfigLoader(args []string, load func() (config.Config, error)) er
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Wrote default config: %s\n", path)
+		fmt.Printf("Wrote default config: %s\n", terminaltext.SanitizeSingleLine(path))
 		fmt.Println("Non-interactive setup skipped autostart and shell completion. Run `termp setup` in a terminal to opt in, or `termp autostart install` to enable autostart.")
 		return nil
 	}
@@ -565,7 +582,7 @@ func setupWithConfigLoader(args []string, load func() (config.Config, error)) er
 		fmt.Println(setupModel.WideCompletionNote())
 	}
 	if ok && setupModel.AutostartWarning() != "" {
-		fmt.Fprintf(os.Stderr, "Warning: setup saved your config but skipped autostart: %s\n", setupModel.AutostartWarning())
+		fmt.Fprintf(os.Stderr, "Warning: setup saved your config but skipped autostart: %s\n", terminaltext.SanitizeSingleLine(setupModel.AutostartWarning()))
 	}
 	return nil
 }
@@ -686,7 +703,7 @@ func completionUninstall(args []string) error {
 		paths, err = completioninstall.Uninstall(fs.Arg(0), os.UserHomeDir)
 	}
 	for _, path := range paths {
-		fmt.Printf("Removed shell completion: %s\n", path)
+		fmt.Printf("Removed shell completion: %s\n", terminaltext.SanitizeSingleLine(path))
 	}
 	if err != nil {
 		return err
@@ -972,7 +989,7 @@ func start(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("termp started in the background (pid %d); stop with 'termp stop'; logs: %s\n", pid, logPath)
+		fmt.Printf("termp started in the background (pid %d); stop with 'termp stop'; logs: %s\n", pid, terminaltext.SanitizeSingleLine(logPath))
 		return nil
 	}
 

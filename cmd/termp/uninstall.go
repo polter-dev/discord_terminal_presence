@@ -14,6 +14,7 @@ import (
 	"github.com/polter-dev/discord_terminal_presence/internal/completioninstall"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 	"github.com/polter-dev/discord_terminal_presence/internal/detector"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 	"github.com/polter-dev/discord_terminal_presence/internal/tui"
 	updatepkg "github.com/polter-dev/discord_terminal_presence/internal/update"
 	usagepkg "github.com/polter-dev/discord_terminal_presence/internal/usage"
@@ -112,7 +113,7 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 	}
 	removedCompletions, completionErr := deps.removeCompletion(deps.homeDir)
 	for _, path := range removedCompletions {
-		fmt.Fprintf(deps.stdout, "Removed shell completion: %s\n", path)
+		fmt.Fprintf(deps.stdout, "Removed shell completion: %s\n", terminaltext.SanitizeSingleLine(path))
 	}
 
 	// A completion file that stays does not keep the rest of the data (#794).
@@ -124,17 +125,17 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 			continue
 		}
 		if kept {
-			fmt.Fprintf(deps.stdout, "Kept %s: %s (it holds files termp did not create)\n", target.label, target.path)
+			fmt.Fprintf(deps.stdout, "Kept %s: %s (it holds files termp did not create)\n", target.label, terminaltext.SanitizeSingleLine(target.path))
 			continue
 		}
-		fmt.Fprintf(deps.stdout, "Removed %s: %s\n", target.label, target.path)
+		fmt.Fprintf(deps.stdout, "Removed %s: %s\n", target.label, terminaltext.SanitizeSingleLine(target.path))
 	}
 	if err := errors.Join(removalErrors...); err != nil {
 		return err
 	}
 
 	fmt.Fprintln(deps.stdout, "All termp-created data was removed. The binary is still installed.")
-	fmt.Fprintf(deps.stdout, "To remove the binary, run: %s\n", binaryCommand)
+	fmt.Fprintf(deps.stdout, "To remove the binary, run: %s\n", terminaltext.SanitizeSingleLine(binaryCommand))
 	return nil
 }
 
@@ -200,13 +201,13 @@ func formatUninstallPlan(completionPaths []string, targets []uninstallRemovalTar
 	b.WriteString("This will stop the termp daemon and remove:\n")
 	b.WriteString("  start-at-login\n")
 	for _, path := range completionPaths {
-		fmt.Fprintf(&b, "  shell completion: %s\n", path)
+		fmt.Fprintf(&b, "  shell completion: %s\n", terminaltext.SanitizeSingleLine(path))
 	}
 	for _, target := range targets {
-		fmt.Fprintf(&b, "  %s: %s\n", target.label, target.path)
+		fmt.Fprintf(&b, "  %s: %s\n", target.label, terminaltext.SanitizeSingleLine(target.path))
 	}
 	b.WriteString("The binary will not be deleted by this command.\n")
-	fmt.Fprintf(&b, "Afterward, remove it with: %s\n", binaryCommand)
+	fmt.Fprintf(&b, "Afterward, remove it with: %s\n", terminaltext.SanitizeSingleLine(binaryCommand))
 	return b.String()
 }
 
