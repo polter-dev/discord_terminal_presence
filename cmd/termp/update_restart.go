@@ -76,6 +76,22 @@ func (r *updateRestart) arm(target string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.target = target
+	r.signalIfIdleLocked()
+}
+
+// configReloaded is called by the run loop for every config it accepts. The
+// config may have refused the last moment, and an idle daemon gets no other
+// (issue #824).
+func (r *updateRestart) configReloaded() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.signalIfIdleLocked()
+}
+
+func (r *updateRestart) signalIfIdleLocked() {
 	if r.seen && r.featured == "" {
 		r.signalLocked()
 	}
@@ -106,6 +122,7 @@ func (r *updateRestart) pending() string {
 
 // approve runs at a restart moment. It stops the run loop, and reports true,
 // only if auto_update is still on and the binary is still the installed release.
+// A restart the config refuses stays armed for the next moment.
 func (r *updateRestart) approve(ctx context.Context, currentConfig func() (config.Config, error)) bool {
 	target := r.pending()
 	if target == "" {

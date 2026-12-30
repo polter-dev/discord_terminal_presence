@@ -368,7 +368,7 @@ Two surfaces carry the fix, one per path:
   | restart tried and refused (`Unapplied`), or restarts off in this process after a refusal | run `termp stop` then `termp start` |
   | Windows (nil `updateRestart`) | run `termp stop` then `termp start` |
   | installed, not confirmed yet (seconds) | run `termp stop` then `termp start` |
-  | `auto_update` off, no daemon, or a daemon started after the install | no row |
+  | `auto_update` off, config unreadable, no daemon, or a daemon started after the install | no row |
 
 **Start-generation evidence for the pending-restart notice (#606).** As shipped for #584
 the notice was inferred from two on-disk facts only -- a retained success record and a
@@ -437,6 +437,12 @@ detected or the featured tool's ID changes, whichever comes first.
   `arm` covers "already idle", because detections arrive only on change. The first
   detection is a baseline, not a change. Moments are handled on the
   `runPeriodicAutomaticUpdate` goroutine, so a restart cannot interrupt an install.
+- *Refused moments:* `approve` skips the restart while `auto_update` is off or the config is
+  unreadable, but keeps it armed. `run` calls `configReloaded` after every reload it accepts,
+  which is a new moment if the daemon is idle, so the restart follows the config fix with no
+  tool opening or closing (#824). With a tool open, a reload is no moment. Each reload causes
+  at most one attempt, and the first approval ends the loop that could make another. While
+  the file refuses, `termp status` prints no `Automatic` row.
 - *Confirmation:* `checkNextDaemon` runs `<path> --version` after the install and again at
   the moment. It accepts the target or newer, because Homebrew can install a release
   published after the cached check. **Every future release must keep `termp --version`

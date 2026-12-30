@@ -211,6 +211,47 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
+// inProcessDaemonState isolates a 1.0.0 daemon that start runs in this process,
+// with 1.1.0 released, and returns its log. The caller stubs execDaemon.
+func inProcessDaemonState(t *testing.T) *lockedBuffer {
+	t.Helper()
+	root := t.TempDir()
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "HOME"} {
+		t.Setenv(name, filepath.Join(root, name))
+	}
+	t.Setenv("DISCORD_IPC_PATH", filepath.Join(root, "no-discord"))
+	t.Setenv("NO_UPDATE_CHECK", "")
+	_ = os.Unsetenv("NO_UPDATE_CHECK")
+	// An installer that does nothing, so no code path can download.
+	t.Setenv("PATH", filepath.Join(root, "stubs")+":/usr/bin:/bin")
+	for path, file := range map[string]struct {
+		content string
+		mode    os.FileMode
+	}{
+		"stubs/curl":                             {"#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\necho exit 0 >\"$2\"\n", 0o755},
+		"XDG_CONFIG_HOME/termp/config.toml":      {idleAutoUpdateConfig(t), 0o600},
+		"XDG_CACHE_HOME/termp/update-check.json": {fmt.Sprintf(`{"checked_at":%q,"latest_version":"v1.1.0"}`, time.Now().Format(time.RFC3339)), 0o600},
+	} {
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(file.content), file.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	oldExec, oldVersion, oldVerbose, oldChecker, oldNext := execDaemon, version, verbose, releaseChecker, nextDaemonVersion
+	logs := &lockedBuffer{}
+	log.SetOutput(logs)
+	t.Cleanup(func() {
+		execDaemon, version, verbose, releaseChecker, nextDaemonVersion = oldExec, oldVersion, oldVerbose, oldChecker, oldNext
+		log.SetOutput(os.Stderr)
+	})
+	version, releaseChecker = "1.0.0", updatepkg.NewChecker(nil, updatepkg.DefaultCachePath())
+	return logs
+}
+
 // TestDaemonSurvivesARestartThatCannotGoAhead runs the real start command in
 // this process, so the race detector sees the second run loop too.
 func TestDaemonSurvivesARestartThatCannotGoAhead(t *testing.T) {
@@ -220,40 +261,7 @@ func TestDaemonSurvivesARestartThatCannotGoAhead(t *testing.T) {
 			name, reason = "PID file belongs to another daemon", "the PID file belongs to another daemon"
 		}
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "HOME"} {
-				t.Setenv(name, filepath.Join(root, name))
-			}
-			t.Setenv("DISCORD_IPC_PATH", filepath.Join(root, "no-discord"))
-			t.Setenv("NO_UPDATE_CHECK", "")
-			_ = os.Unsetenv("NO_UPDATE_CHECK")
-			// An installer that does nothing, so no code path can download.
-			t.Setenv("PATH", filepath.Join(root, "stubs")+":/usr/bin:/bin")
-			for path, file := range map[string]struct {
-				content string
-				mode    os.FileMode
-			}{
-				"stubs/curl":                             {"#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\necho exit 0 >\"$2\"\n", 0o755},
-				"XDG_CONFIG_HOME/termp/config.toml":      {idleAutoUpdateConfig(t), 0o600},
-				"XDG_CACHE_HOME/termp/update-check.json": {fmt.Sprintf(`{"checked_at":%q,"latest_version":"v1.1.0"}`, time.Now().Format(time.RFC3339)), 0o600},
-			} {
-				path = filepath.Join(root, path)
-				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(file.content), file.mode); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			oldExec, oldVersion, oldVerbose, oldChecker, oldNext := execDaemon, version, verbose, releaseChecker, nextDaemonVersion
-			logs := &lockedBuffer{}
-			log.SetOutput(logs)
-			t.Cleanup(func() {
-				execDaemon, version, verbose, releaseChecker, nextDaemonVersion = oldExec, oldVersion, oldVerbose, oldChecker, oldNext
-				log.SetOutput(os.Stderr)
-			})
-			version, releaseChecker = "1.0.0", updatepkg.NewChecker(nil, updatepkg.DefaultCachePath())
+			logs := inProcessDaemonState(t)
 			var execs atomic.Int32
 			execDaemon = func(string, []string, []string) error { execs.Add(1); return errors.New("exec refused") }
 			nextDaemonVersion = func(context.Context) (string, error) {
@@ -293,6 +301,85 @@ func TestDaemonSurvivesARestartThatCannotGoAhead(t *testing.T) {
 			}
 			if got := execs.Load(); got != wantExecs {
 				t.Errorf("exec attempted %d times, want %d", got, wantExecs)
+			}
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("start() = %v after SIGTERM", err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("daemon did not stop on SIGTERM")
+			}
+		})
+	}
+}
+
+// A restart moment that arrives while auto_update is off, or while the config
+// is broken, is not used up: the reload that fixes it brings the restart, with
+// no detection in between (issue #824).
+func TestSkippedRestartHappensOnceTheConfigAllowsIt(t *testing.T) {
+	for name, tt := range map[string]struct {
+		edit   func(good string) string
+		reload string
+	}{
+		"auto_update off then on":   {func(good string) string { return strings.Replace(good, "auto_update = true", "auto_update = false", 1) }, "config reloaded"},
+		"invalid config then fixed": {func(good string) string { return good + "[broken\n" }, "config reload failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := inProcessDaemonState(t)
+			// Not Fatal: the daemon has to be stopped below either way.
+			waitForLog := func(text string) {
+				t.Helper()
+				for deadline := time.Now().Add(20 * time.Second); !strings.Contains(logs.String(), text); time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Errorf("no %q in the daemon log:\n%s", text, logs)
+						return
+					}
+				}
+			}
+			configPath := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "termp/config.toml")
+			// An explicit enabled is applied at once at startup. Without it the first
+			// reload changes the detector, which detects again and hides the bug.
+			good := "enabled = true\n" + idleAutoUpdateConfig(t)
+			save := func(content string) {
+				if err := os.WriteFile(configPath+".new", []byte(content), 0o600); err != nil {
+					t.Error(err)
+				}
+				if err := os.Rename(configPath+".new", configPath); err != nil {
+					t.Error(err)
+				}
+			}
+			save(good)
+			var execs atomic.Int32
+			execDaemon = func(string, []string, []string) error { execs.Add(1); return errors.New("exec refused") }
+			// The user edits the config while the daemon confirms the install.
+			var edit sync.Once
+			nextDaemonVersion = func(context.Context) (string, error) {
+				edit.Do(func() {
+					waitForLog("scan result: none")
+					save(tt.edit(good))
+					waitForLog(tt.reload)
+				})
+				return "1.1.0", nil
+			}
+
+			done := make(chan error, 1)
+			go func() { done <- start([]string{"--foreground", "--verbose"}) }()
+			const skipped = "restart for v1.1.0 skipped"
+			waitForLog(skipped)
+			time.Sleep(2500 * time.Millisecond) // two more scans: a skipped restart must not spin
+			// One attempt when the install finished, and one per reload at most.
+			skips, reloads := strings.Count(logs.String(), skipped), strings.Count(logs.String(), "config reloaded")
+			if skips > 1+reloads || execs.Load() != 0 {
+				t.Errorf("%d skips after %d reloads, and %d execs while the config refuses", skips, reloads, execs.Load())
+			}
+			save(good)
+			waitForLog("exec refused")
+			if got := execs.Load(); got != 1 {
+				t.Errorf("exec attempted %d times, want 1", got)
 			}
 			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 				t.Fatal(err)
