@@ -1021,14 +1021,64 @@ func fishOptions(script string, before []string) []string {
 	return options
 }
 
+// findShell returns the path of shell, or skips the test without it. CI names the shell it
+// installs in TERMP_REQUIRE_SHELL, so losing that shell fails instead of skipping.
+func findShell(t *testing.T, shell string) string {
+	t.Helper()
+	path, err := exec.LookPath(shell)
+	if err != nil && os.Getenv("TERMP_REQUIRE_SHELL") == shell {
+		t.Fatalf("TERMP_REQUIRE_SHELL=%s, but it is not available: %v", shell, err)
+	}
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skipf("%s is not available", shell)
+	}
+	return path
+}
+
+// realFishOptions builds termp and returns a function that loads its script into a real fish
+// and returns what fish offers after the words before the cursor.
+func realFishOptions(t *testing.T) func(before string) []string {
+	t.Helper()
+	fish := findShell(t, "fish")
+	bin := t.TempDir()
+	build := exec.Command("go", "build", "-o", filepath.Join(bin, "termp"), ".")
+	build.Env = append(hostEnviron, "GOFLAGS=-buildvcs=false")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build termp: %v\n%s", err, out)
+	}
+	return func(before string) []string {
+		t.Helper()
+		line := strings.TrimSpace("termp "+before) + " "
+		// fish offers options only once the word starts with a dash, so ask for both.
+		command := exec.Command(fish, "-c", fmt.Sprintf(
+			"termp completion fish | source; or exit 1; complete -C '%s'; complete -C '%s-'", line, line))
+		command.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+		var stderr bytes.Buffer
+		command.Stderr = &stderr
+		out, err := command.Output()
+		if err != nil || stderr.Len() > 0 {
+			t.Fatalf("fish: %v\n%s%s", err, out, stderr.String())
+		}
+		var options []string
+		for _, candidate := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			word, _, _ := strings.Cut(candidate, "\t") // a tab separates the description
+			options = append(options, word)
+		}
+		return options
+	}
+}
+
+// fishKnownFailures lists words the fish script offers although the command rejects them.
+// The test fails when one is no longer offered, so a fix has to remove its line.
+var fishKnownFailures = []struct{ issue, command, action, words string }{
+	{issue: "#711", command: "completion", action: "uninstall", words: "--all --yes --force"},
+}
+
 // shellOptions runs the generated bash or zsh function with the cursor on an empty word
 // between before and after, and returns what it offers.
 func shellOptions(t *testing.T, shell, script, before, after string) []string {
 	t.Helper()
-	path, err := exec.LookPath(shell)
-	if err != nil || runtime.GOOS == "windows" {
-		t.Skipf("%s is not available", shell)
-	}
+	path := findShell(t, shell)
 	words := "termp " + before + " '' " + after
 	cursor := len(strings.Fields(before)) + 1
 	args := []string{"--noprofile", "--norc", "-c", script + fmt.Sprintf(
@@ -1052,13 +1102,26 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 		afterUninstall = "bash zsh fish -v --verbose -h --help"
 		afterShell     = "-h --help"
 	)
-	for _, shell := range []string{"bash", "zsh", "fish"} {
-		t.Run(shell, func(t *testing.T) {
+	topLevel := strings.Join(commandNames(), " ") + " -v --verbose --version -h --help"
+	// "fish conditions" evaluates the fish script in Go, so it also runs without fish.
+	for _, name := range []string{"bash", "zsh", "fish", "fish conditions"} {
+		t.Run(name, func(t *testing.T) {
+			shell, evaluated := strings.CutSuffix(name, " conditions")
 			script, err := completionScript(shell)
 			if err != nil {
 				t.Fatal(err)
 			}
+			var fishOffers func(string) []string
+			switch {
+			case evaluated:
+				fishOffers = func(before string) []string { return fishOptions(script, strings.Fields(before)) }
+			case shell == "fish":
+				fishOffers = realFishOptions(t)
+			}
 			for _, tt := range []struct{ before, after, want string }{
+				{before: "", want: topLevel},
+				{before: "uninstall", want: "--all --yes --force -h --help"},
+				{before: "start", want: "-f --foreground -d --detach -v --verbose -h --help"},
 				{before: "completion", want: first},
 				{before: "completion", after: "bash", want: first},
 				{before: "completion -v", want: first},
@@ -1075,18 +1138,25 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 				{before: "completion uninstall fish", want: afterShell},
 				{before: "completion uninstall -v bash", want: afterShell},
 			} {
+				if shell == "zsh" && tt.before == "" {
+					continue // _arguments works only inside a live zsh completion
+				}
+				want := strings.Fields(tt.want)
 				var offered []string
 				if shell == "fish" {
-					offered = fishOptions(script, strings.Fields(tt.before)) // fish conditions only see words before the cursor
-					offered = slices.DeleteFunc(offered, func(word string) bool {
-						return word == "--all" || word == "--yes" || word == "--force" // still offered after uninstall, #711
-					})
+					offered = fishOffers(tt.before) // fish conditions only see words before the cursor
+					for _, known := range fishKnownFailures {
+						if strings.HasPrefix(tt.before, known.command) && strings.Contains(tt.before, known.action) {
+							t.Logf("expected failure %s: termp %s [TAB] offers %s", known.issue, tt.before, known.words)
+							want = append(want, strings.Fields(known.words)...)
+						}
+					}
 				} else {
 					offered = shellOptions(t, shell, script, tt.before, tt.after)
 				}
-				want := strings.Fields(tt.want)
 				slices.Sort(offered)
 				slices.Sort(want)
+				t.Logf("termp %s [TAB] %s: offers %q", tt.before, tt.after, offered)
 				if !slices.Equal(offered, want) {
 					t.Errorf("termp %s [TAB] %s: offers %q, want %q", tt.before, tt.after, offered, want)
 				}
