@@ -591,12 +591,13 @@ cwd which can no longer be resolved while its allowlist entry still can is now h
 where it previously matched — Windows has always behaved that way, and
 `TestDirectoryAllowlistUnresolvableCwdFailsClosed` pins it deliberately. Resolution was
 *not* extended to Linux/BSD: nothing reported a miss there, and it would add filesystem
-access to a comparison that does none today.
+access to a comparison that does none today. The resolution step is the exported
+`ResolveLinks`, which `cmd/termp`'s home display shares so the two agree about links (#734).
 
-Cost of the added filesystem access, by call site: `DirectoryAllowed` runs once per scan
-interval per detection in the daemon loop (`cmd/termp/main.go` `buildActivity` /
+Cost of the added filesystem access, by call site: `DirectoryAllowed` runs once per emitted
+detection change or config reload in the daemon loop (`cmd/termp/main.go` `buildActivity` /
 `debugDetectionDirectory`), holding no lock, so it pays `1 + len(allowlist)` `EvalSymlinks`
-walks per scan on darwin/windows. `allowlistCoverageLoosened` runs inside
+walks per change on darwin/windows. `allowlistCoverageLoosened` runs inside
 `acceptReloadLocked` **while the manager's write lock is held**, but its `slices.Equal`
 fast path returns before canonicalizing anything when the allowlist is unchanged, which is
 the steady state on every reload poll — the syscalls are only paid on an edit that

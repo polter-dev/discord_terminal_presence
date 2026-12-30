@@ -1580,22 +1580,41 @@ func otherToolIDs(tools []registry.Tool) string {
 
 func debugDetectionDirectory(cfg config.Config, detection detector.Detection) string {
 	resolved := cfg.Resolve(detection.Tool)
-	if resolved.DirectoryAllowed(detection.Cwd) {
-		return presence.DirectoryDisplay(detection.Cwd, resolveHomeDir(), resolved.DirectoryBasenameOnly)
+	if cwd, home := displayPaths(resolved, detection.Cwd); cwd != "" {
+		return presence.DirectoryDisplay(cwd, home, resolved.DirectoryBasenameOnly)
 	}
 	return "hidden"
 }
 
-// resolveHomeDir resolves the current user's home directory for
-// presence.DirectoryDisplay's home-directory redaction, falling back to ""
-// (which disables that redaction, preserving prior basename behavior) rather
-// than panicking or propagating an error when it cannot be determined.
-func resolveHomeDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+// displayPaths returns the working directory and the home directory to hand to
+// presence.DirectoryDisplay, or an empty cwd when the directory must stay
+// hidden. Both are spelled by config.ResolveLinks, the allowlist's own link
+// resolution, so a directory the allowlist places in "~" cannot be displayed
+// under the account name because $HOME traverses a link (#734).
+func displayPaths(resolved config.ResolvedTool, cwd string) (string, string) {
+	if !resolved.DirectoryAllowed(cwd) {
+		return "", ""
 	}
-	return home
+	home, err := os.UserHomeDir()
+	if runtime.GOOS == "windows" {
+		// Windows reports cwd as the process spelled it, links included, so
+		// both sides are compared as given.
+		return cwd, home
+	}
+	if err == nil {
+		home, err = config.ResolveLinks(home)
+	}
+	if err != nil {
+		// Home unknown: any component could be the account name.
+		return "", ""
+	}
+	if physical, err := config.ResolveLinks(cwd); err == nil {
+		cwd = physical
+	} else if parent, err := config.ResolveLinks(filepath.Dir(cwd)); err == nil {
+		// A deleted project directly in home must still render as "~/name".
+		cwd = filepath.Join(parent, filepath.Base(cwd))
+	}
+	return cwd, home
 }
 
 func registryToolIDs(tools []registry.Tool) []string {
@@ -1620,11 +1639,9 @@ func buildActivity(cfg config.Config, detection detector.Detection, fallbackMess
 		return nil
 	}
 
-	showDir := resolved.DirectoryAllowed(detection.Cwd)
+	cwd, home := displayPaths(resolved, detection.Cwd)
+	detection.Cwd = cwd
 	detection.Others = publishableOthers(cfg, detection.Others)
-	if !showDir {
-		detection.Cwd = ""
-	}
 	opts := presence.DisplayOptions{
 		ToolName:              resolved.ToolName,
 		DetailsFormat:         cfg.DetailsFormat,
@@ -1632,9 +1649,9 @@ func buildActivity(cfg config.Config, detection detector.Detection, fallbackMess
 		ElapsedTimer:          resolved.ElapsedTimer,
 		SmallImage:            resolved.SmallImage,
 		Collection:            cfg.Display.Collection,
-		ShowDirectory:         showDir,
+		ShowDirectory:         cwd != "",
 		DirectoryBasenameOnly: resolved.DirectoryBasenameOnly,
-		Home:                  resolveHomeDir(),
+		Home:                  home,
 	}
 	activity, ok, omissions := presence.ActivityFromDetectionWithOmissions(detection, opts)
 	if !ok {

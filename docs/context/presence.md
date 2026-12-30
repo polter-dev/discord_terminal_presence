@@ -185,11 +185,11 @@ sibling like `/Users/alice2`), so a cwd equal to home renders as `~`, and in two
 mode a parent equal to home renders as `~/name`; a grandchild of home (`~/a/b`) is
 unaffected because its parent is not home. An empty, unresolvable, or non-matching `home`
 value falls back to the pre-existing basename behavior rather than panicking or emitting an
-empty string. `DisplayOptions.Home` carries this value into
+empty string, so callers must not ask for a directory when home is unknown.
+`DisplayOptions.Home` carries this value into
 `ActivityFromDetectionWithOmissions`/`directoryState`; `cmd/termp/main.go`'s
-`resolveHomeDir()` (used by both `buildActivity` and `debugDetectionDirectory`) is the one
-production boundary that calls `os.UserHomeDir()`, returning `""` on error so an
-unresolvable home degrades gracefully instead of failing. No test asserted the leaking
+`displayPaths()` (used by both `buildActivity` and `debugDetectionDirectory`) is the one
+production boundary that resolves home, see [`cli.md`](cli.md) (#734). No test asserted the leaking
 behavior before this change: `DirectoryDisplay` had no direct unit test, and the existing
 indirect coverage via `ActivityFromDetection` never used a cwd equal to a home directory.
 

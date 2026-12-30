@@ -21,7 +21,7 @@ import (
 // os.UserHomeDir() consults a *different* variable per platform (see
 // UserHomeDir in $GOROOT/src/os/file.go): %USERPROFILE% on windows, $home on
 // plan9, and $HOME everywhere else. Redirecting only HOME is therefore a no-op
-// on Windows: resolveHomeDir() kept returning the CI runner's real home, which
+// on Windows: os.UserHomeDir() kept returning the CI runner's real home, which
 // never equals this test's fake cwd, so the home comparison missed and
 // DirectoryDisplay fell back to filepath.Base — publishing accountName and
 // failing all three subtests on windows-latest alone. Both variables are set
@@ -35,9 +35,9 @@ import (
 // TestDebugDetectionDirectoryHonorsPrivacy, and presence's own
 // TestDirectoryDisplayHomeRedaction) passes `home` as a plain argument or
 // bakes a fake "home-looking" name into a cwd string; none of them ever call
-// resolveHomeDir() or os.UserHomeDir(). A refactor that dropped `Home:
-// resolveHomeDir()` from the DisplayOptions literal in buildActivity, or that
-// stopped calling resolveHomeDir() in debugDetectionDirectory, would pass
+// displayPaths() or os.UserHomeDir(). A refactor that dropped `Home: home`
+// from the DisplayOptions literal in buildActivity, or that stopped calling
+// displayPaths() in debugDetectionDirectory, would pass
 // every one of those tests while silently reintroducing the account-name leak
 // #620 fixed. This test would not: it fails without the wiring (verified by
 // hand while preparing this change; see the commit message and hand-back for

@@ -357,7 +357,7 @@ show_directory = %t         # Show the working directory on Discord. Off by defa
 #                              have at least one non-blank entry: an empty or blank-only list is rejected.
 directory_basename_only = %t # Show only the final directory name; false shows at most the last two segments.
 #                              Either way, your home folder itself normally shows as "~" rather than
-#                              your account name (may fall back on an unusual volume or a redirected home).
+#                              your account name (may fall back on an unusual volume, or a redirected home on Windows).
 
 [cta]
 enabled = %t                # Show the "What is this?" button when fewer than two tool buttons exist.
@@ -2041,10 +2041,16 @@ func canonicalPrivacyPathOn(goos, path string) string {
 	if !pathCaseFoldsOn(goos) {
 		return path
 	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = filepath.Clean(resolved)
+	if resolved, err := ResolveLinks(path); err == nil {
+		path = resolved
 	}
 	return strings.ToLower(path)
+}
+
+// ResolveLinks returns the physical spelling of path. The allowlist and the
+// "~" shown for home both use it, so they cannot disagree about links (#734).
+func ResolveLinks(path string) (string, error) {
+	return filepath.EvalSymlinks(filepath.Clean(path))
 }
 
 func cloneConfig(cfg Config) Config {
