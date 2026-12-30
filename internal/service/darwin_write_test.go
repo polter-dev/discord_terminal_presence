@@ -259,6 +259,37 @@ func TestDarwinInstallReplacesPlistInPlace(t *testing.T) {
 	})
 }
 
+// Rename would hand another user's definition to the user running termp. Without
+// root the owner cannot be kept, so the write has to happen in place.
+func TestReplaceDefinitionKeepsAnotherUsersFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns the stand-in")
+	}
+	rootOwned, err := os.Stat("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "definition")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceDefinition(path, []byte("new"), definitionSnapshot{mode: 0o644, info: rootOwned, exists: true}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "new" || !os.SameFile(before, after) {
+		t.Errorf("definition = %q, %v, same file %v; want the same file rewritten", got, err, os.SameFile(before, after))
+	}
+	assertOnlyFile(t, path)
+}
+
 // `systemctl disable` removes the link of a linked unit, so rollback has to put
 // a unit back where there is no file any more.
 func TestLinuxRollbackRestoresUnitWhoseLinkWasRemoved(t *testing.T) {

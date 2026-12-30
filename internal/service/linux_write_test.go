@@ -178,7 +178,7 @@ func TestLinuxInstallReplacesUnitInPlace(t *testing.T) {
 }
 
 // A masked unit is a link to /dev/null, and root may rename over a device. A
-// FIFO stands in for it; replaceUnit is called directly because reading the
+// FIFO stands in for it; replaceDefinition is called directly because reading the
 // FIFO for the snapshot would block.
 func TestReplaceUnitKeepsNonRegularTarget(t *testing.T) {
 	dir := t.TempDir()
@@ -200,7 +200,7 @@ func TestReplaceUnitKeepsNonRegularTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := replaceUnit(path, []byte("unit"), definitionSnapshot{mode: before.Mode(), exists: true}); err != nil {
+	if err := replaceDefinition(path, []byte("unit"), definitionSnapshot{mode: before.Mode(), exists: true}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.Lstat(target)

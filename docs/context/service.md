@@ -40,20 +40,26 @@ itself (`loadedState` on macOS, `activationState` on Linux, the same helpers `St
 uses) before replacing the definition, as Windows already did, so rollback restores a foreign
 service that was running or enabled, leaves one that was off alone, and warns when the state
 is unknown (#700).
-Linux writes the unit through `replaceUnit`: a temporary directory beside the unit, then a
-rename. An in-place write truncated the unit first, so a full disk left it empty, and the
-ownership check then refused a plain retry (#712). `replaceUnit` keeps what the in-place write
-did: a new unit's mode follows the umask, an existing unit keeps its mode, a link to an existing
-regular file is written through, and a read-only unit is refused. It still writes in place,
-without the full-disk guarantee, when the unit resolves to a non-regular file (a masked unit
-links to `/dev/null`, and root's rename would replace the device), when the folder refuses the
-temporary directory with a permission error, and when the rename reports `EBUSY` (a bind-mounted
-unit). A full disk never takes that fallback. Known limits of the rename: a dangling link is
-replaced by a regular file, a hard link is broken, and the unit becomes owned by the installing
-user. `restoreDefinition`, which rolls
-back a later `daemon-reload` or `enable` failure, still writes in place, and so does the macOS
-plist write. `linux_write_test.go` stands in for the full disk with a zero `RLIMIT_FSIZE`, so
-it runs on macOS and Linux.
+macOS and Linux write a definition through `replaceDefinition` (`rollback.go`): a temporary
+directory beside it, then a rename. An in-place write truncated the file first, so a full disk
+left it empty, and the ownership check then refused a plain retry (#712 for the unit, #724 for
+the plist and for `restoreDefinition`, which shares the helper). It keeps what the in-place
+write did: a new definition's mode follows the umask, an existing one keeps its mode and its
+owner (launchd refuses an agent its user does not own, so `sudo` must not take it over), a link
+to an existing regular file is written through, and a read-only definition is refused. It still
+writes in place, without the full-disk guarantee, when the path resolves to a non-regular file
+(a masked unit links to `/dev/null`, and root's rename would replace the device), when the
+folder refuses the temporary directory with a permission error, when the owner cannot be kept,
+and when the rename reports `EBUSY` (a bind-mounted unit) or a permission error (an ACL that
+denies deletion). A full disk never takes that fallback. Rollback may find no file, because
+`systemctl disable` removes a linked unit; it then creates one. Known limits of the rename: a
+dangling link is replaced by a regular file, a hard link is broken, and a group, ACL or extended
+attributes set on the old file are not carried over. If the disk fills between the new
+definition and its rollback, the complete new definition stays in place, inactive, and the error
+says the rollback did not finish; the previous one is lost, but a plain retry works.
+`linux_write_test.go` and `darwin_write_test.go` stand in for the full disk with a zero
+`RLIMIT_FSIZE`, so they run on macOS and Linux. They do it in a child process (`inSubprocess`),
+because the limit also breaks the log `go test` writes for its result cache.
 Linux enablement and activation are two independent dimensions, so an unknown reading of
 one of them is reported and left alone without discarding the other one: a unit known to
 have been active is still restarted, and a unit known to have been enabled is still
@@ -70,7 +76,7 @@ job alone, and a write failure after it goes through `installFailure`, the same 
 failure takes: `rollbackInstall` restores the previous plist and reloads it if it was loaded,
 and the error states whether autostart was left in its previous working state (#619). A write
 failure passes `alreadyUnloaded`, so rollback skips a second unload that would re-read a plist
-the failed write may have truncated. `restoreDefinition` (shared with Linux) skips the rewrite
+a failed in-place write may have truncated. `restoreDefinition` (shared with Linux) skips the rewrite
 when the file already matches the snapshot, because a read-only or `uchg` file refuses the
 install write before truncating and would refuse the restore the same way, which used to leave
 the agent unloaded. Whether writing the plist before unloading would be safe on macOS is an
