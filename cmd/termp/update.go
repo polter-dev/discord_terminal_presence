@@ -115,7 +115,8 @@ func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (confi
 			return
 		}
 		gate.mayInstall = cfg.AutoUpdate
-		if target := runAutomaticUpdate(ctx, cfg, current, gate, runner); target != "" && confirmAutomaticUpdate(ctx, current, target) {
+		target, installed := runAutomaticUpdate(ctx, cfg, current, gate, runner)
+		if target != "" && (!installed || confirmAutomaticUpdate(ctx, current, target)) {
 			restart.arm(target)
 		}
 	}
@@ -195,16 +196,17 @@ func (c *installOncePerTarget) Refresh(ctx context.Context, current string, conf
 //
 // It is fail-open: startup callers never receive an update error. They run it
 // asynchronously so even a slow package manager cannot delay the daemon. It
-// returns the release whose installer just succeeded, or "".
-func runAutomaticUpdate(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner) string {
+// returns the release now meant to be on disk, or "", and whether this call
+// installed it.
+func runAutomaticUpdate(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner) (target string, installed bool) {
 	return runAutomaticUpdateWithStatePath(ctx, cfg, current, checker, runner, updatepkg.DefaultCachePath())
 }
 
-func runAutomaticUpdateWithStatePath(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, statePath string) string {
+func runAutomaticUpdateWithStatePath(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, statePath string) (target string, installed bool) {
 	return runAutomaticUpdateWithStatePathForPlatform(ctx, cfg, current, checker, runner, statePath, runtime.GOOS)
 }
 
-func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, statePath, goos string) string {
+func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.Config, current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, statePath, goos string) (target string, installed bool) {
 	// Either opt-out — update_check = false or NO_UPDATE_CHECK — makes the
 	// whole automatic-update path inert: no network call for either purpose,
 	// and no write to the state file below.
@@ -222,7 +224,7 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 	// is in force. That is already true of update_check = false and is
 	// recoverable: unset the opt-out and the next daemon start clears it.
 	if !cfg.UpdateCheck || updatepkg.DisabledByEnv() || checker == nil {
-		return ""
+		return "", false
 	}
 	// Refresh writes the result to the shared cache even when the running
 	// version is already current, which is what keeps the command alert
@@ -239,14 +241,14 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 
 	if !ok {
 		debugf("automatic update check skipped or found no newer release")
-		return ""
+		return "", false
 	}
 
 	if !cfg.AutoUpdate {
 		// The cache is refreshed; installing without being asked is not on
 		// the table. The command alert takes it from here.
 		debugf("update check cached %s; automatic install is disabled", result.Latest)
-		return ""
+		return "", false
 	}
 
 	if err := automaticUpdatePlatformPreflight(goos, result.Method, result.Latest); err != nil {
@@ -254,7 +256,7 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 			debugf("automatic update skip could not be recorded: %v", recordErr)
 		}
 		debugf("automatic update skipped: %v", err)
-		return ""
+		return "", false
 	}
 
 	if result.Method == updatepkg.InstallGeneric {
@@ -263,20 +265,27 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 				debugf("automatic update skip could not be recorded: %v", recordErr)
 			}
 			debugf("automatic update skipped: %v", err)
-			return ""
+			return "", false
 		}
 	}
 
 	updateCtx, cancelUpdate := context.WithTimeout(ctx, automaticUpdateTimeout)
 	defer cancelUpdate()
+	// `termp update` or the package manager may have installed it already.
+	_, notOnDisk := checkNextDaemon(updateCtx, result.Latest)
+	onDisk := notOnDisk == nil
 	// Homebrew owns Homebrew-installed binaries, so PerformUpdate delegates to
 	// `brew upgrade polter-dev/tap/termp` instead of replacing the executable directly.
-	if err := updatepkg.PerformUpdate(updateCtx, result.Method, result.Latest, runner, nil, io.Discard, io.Discard); err != nil {
+	var err error
+	if !onDisk {
+		err = updatepkg.PerformUpdate(updateCtx, result.Method, result.Latest, runner, nil, io.Discard, io.Discard)
+	}
+	if err != nil {
 		if recordErr := updatepkg.RecordAutomaticUpdateAttempt(statePath, result.Latest, time.Now(), err); recordErr != nil {
 			debugf("automatic update failure could not be recorded: %v", recordErr)
 		}
 		debugf("automatic update skipped: %v", err)
-		return ""
+		return "", false
 	}
 	if err := updatepkg.RecordAutomaticUpdateAttempt(statePath, result.Latest, time.Now(), nil); err != nil {
 		debugf("automatic update success could not be recorded: %v", err)
@@ -287,7 +296,7 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 	// inside the daemon, whose stdout is a log file or /dev/null, so status is
 	// the only place the notice can honestly reach a person.
 	debugf("automatic update installed %s", result.Latest)
-	return result.Latest
+	return result.Latest, !onDisk
 }
 
 // retireStaleAutomaticUpdateAttempt clears a recorded automatic-update failure

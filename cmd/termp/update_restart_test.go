@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,18 @@ func stubNextDaemonVersion(t *testing.T, installed string) {
 	nextDaemonVersion = func(context.Context) (string, error) { return installed, nil }
 }
 
+// landingRunner is an installer that puts version on disk.
+type landingRunner struct {
+	recordingUpdateRunner
+	t       *testing.T
+	version string
+}
+
+func (r *landingRunner) Run(ctx context.Context, command updatepkg.Command, in io.Reader, out, errOut io.Writer) error {
+	stubNextDaemonVersion(r.t, r.version)
+	return r.recordingUpdateRunner.Run(ctx, command, in, out, errOut)
+}
+
 func autoUpdateConfig(on bool) func() (config.Config, error) {
 	cfg := config.Default()
 	cfg.UpdateCheck, cfg.AutoUpdate = true, on
@@ -76,7 +89,7 @@ func TestRestartMoments(t *testing.T) {
 		{name: "folder, start time and secondary tools change", before: []detector.Detection{tool}, after: []detector.Detection{moved, restarted, joined}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			r := newUpdateRestart()
+			r := newUpdateRestart("linux")
 			for _, d := range tt.before {
 				r.observe(d)
 			}
@@ -97,7 +110,7 @@ func TestRestartMoments(t *testing.T) {
 // The run loop calls observe, so it must return even when nobody is listening,
 // as during a five-minute install.
 func TestRestartObserveNeverBlocks(t *testing.T) {
-	r := newUpdateRestart()
+	r := newUpdateRestart("linux")
 	r.arm("v1.1.0")
 	done := make(chan struct{})
 	go func() {
@@ -113,16 +126,16 @@ func TestRestartObserveNeverBlocks(t *testing.T) {
 // An idle daemon installs, confirms, records the update and stops its run loop
 // for the restart, all without a further detection.
 func TestIdleDaemonRestartsAfterAutomaticInstall(t *testing.T) {
-	statePath := isolateUpdateState(t, "1.1.0")
+	statePath := isolateUpdateState(t, "1.0.0")
 	timeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	runCtx, stopRun := context.WithCancelCause(timeout)
 	defer stopRun(nil)
-	r := newUpdateRestart()
+	r := newUpdateRestart("linux")
 	r.stopRun = stopRun
 	r.observe(detector.Detection{None: true})
 
-	runner := &recordingUpdateRunner{}
+	runner := &landingRunner{t: t, version: "1.1.0"}
 	runPeriodicAutomaticUpdate(runCtx, autoUpdateConfig(true), "1.0.0", &flagIgnoringChecker{latest: "v1.1.0"}, runner, time.Hour, r)
 
 	if !errors.Is(context.Cause(runCtx), errRestartForUpdate) {
@@ -136,7 +149,7 @@ func TestIdleDaemonRestartsAfterAutomaticInstall(t *testing.T) {
 
 func TestRestartNeedsAutoUpdateAtTheMoment(t *testing.T) {
 	isolateUpdateState(t, "1.1.0")
-	r := newUpdateRestart()
+	r := newUpdateRestart("linux")
 	r.stopRun = func(error) { t.Fatal("restarted with auto_update off") }
 	r.arm("v1.1.0")
 	if r.approve(context.Background(), autoUpdateConfig(false)) {
@@ -153,7 +166,7 @@ func TestRestartNeedsAutoUpdateAtTheMoment(t *testing.T) {
 
 func TestRestartConfirmsTheBinaryFirst(t *testing.T) {
 	statePath := isolateUpdateState(t, "1.0.0")
-	r := newUpdateRestart()
+	r := newUpdateRestart("linux")
 	r.stopRun = func(error) { t.Fatal("restarted onto the wrong binary") }
 	r.observe(detector.Detection{None: true})
 	r.arm("v1.1.0")
@@ -187,11 +200,11 @@ func TestCheckNextDaemonVersions(t *testing.T) {
 func TestRestartedDaemonDoesNotInstallAgain(t *testing.T) {
 	for _, onDisk := range []string{"1.0.0", "1.1.0"} {
 		t.Run(onDisk+" on disk", func(t *testing.T) {
-			statePath := isolateUpdateState(t, onDisk)
-			runner := &recordingUpdateRunner{}
+			statePath := isolateUpdateState(t, "1.0.0")
+			runner := &landingRunner{t: t, version: onDisk}
 			for i := 0; i < 3; i++ {
 				ctx, cancel := context.WithCancel(context.Background())
-				r := newUpdateRestart()
+				r := newUpdateRestart("linux")
 				restarts := 0
 				r.stopRun = func(error) { restarts++; cancel() }
 				r.observe(detector.Detection{None: true})
@@ -221,44 +234,115 @@ func TestRestartedDaemonDoesNotInstallAgain(t *testing.T) {
 	}
 }
 
-func TestReplaceDaemon(t *testing.T) {
+func TestReplaceDaemonHandsOverThePIDFile(t *testing.T) {
 	oldExec := execDaemon
 	t.Cleanup(func() { execDaemon = oldExec })
 	pidPath := filepath.Join(t.TempDir(), "termp.pid")
-	pidInfo, err := writePIDOwned(pidPath, os.Getpid())
-	if err != nil {
+	if err := writePID(pidPath, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
+	// Without the marker, a file naming a live process still blocks a start.
+	dropReplacedPIDFile(pidPath)
+	if owner, err := readPID(pidPath); err != nil || owner != os.Getpid() {
+		t.Fatalf("PID file dropped without a restart: %d, %v", owner, err)
+	}
 
-	calls := 0
-	execDaemon = func(path string, argv, _ []string) error {
-		calls++
+	execDaemon = func(path string, argv, env []string) error {
 		if !filepath.IsAbs(path) || argv[0] != path || strings.Join(argv[1:], " ") != strings.Join(os.Args[1:], " ") {
 			t.Errorf("exec %q %q, want the same arguments at an absolute path", path, argv)
 		}
-		if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("PID file still present at exec: %v", err)
+		if owner, err := readPID(pidPath); err != nil || owner != os.Getpid() {
+			t.Errorf("PID file at exec = %d, %v; want it still held", owner, err)
 		}
+		name, value, _ := strings.Cut(env[len(env)-1], "=")
+		t.Setenv(name, value)
 		return errors.New("exec refused")
 	}
-	pidInfo, err = replaceDaemon(pidPath, pidInfo)
-	if err == nil || !strings.Contains(err.Error(), "exec refused") || calls != 1 {
-		t.Fatalf("replaceDaemon() error = %v after %d execs", err, calls)
+	if err := replaceDaemon(pidPath); err == nil || !strings.Contains(err.Error(), "exec refused") {
+		t.Fatalf("replaceDaemon() = %v", err)
 	}
-	// A failed exec leaves this daemon in charge, not zero daemons.
-	if pid, err := readPID(pidPath); err != nil || pid != os.Getpid() || pidInfo == nil {
-		t.Fatalf("PID file after a failed exec = %d, %v", pid, err)
+	dropReplacedPIDFile(pidPath)
+	if _, err := os.Stat(pidPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the new process kept its old PID file: %v", err)
 	}
-
-	// Another daemon owns the PID file: never start on top of it.
-	if err := os.Remove(pidPath); err != nil {
-		t.Fatal(err)
-	}
+	// Another daemon's file is never dropped.
 	if err := writePID(pidPath, os.Getppid()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := replaceDaemon(pidPath, pidInfo); err == nil || calls != 1 {
-		t.Fatalf("replaceDaemon() over another owner = %v after %d execs", err, calls)
+	dropReplacedPIDFile(pidPath)
+	if owner, err := readPID(pidPath); err != nil || owner != os.Getppid() {
+		t.Fatalf("PID file of another daemon = %d, %v", owner, err)
+	}
+}
+
+// Windows gets no updateRestart: the update is installed and the loop goes on.
+func TestWindowsNeverRestarts(t *testing.T) {
+	r := newUpdateRestart("windows")
+	if r != nil {
+		t.Fatal("Windows got an updateRestart")
+	}
+	isolateUpdateState(t, "1.0.0")
+	runner := &landingRunner{t: t, version: "1.1.0"}
+	checker := newSignallingChecker("v1.1.0")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runPeriodicAutomaticUpdate(ctx, autoUpdateConfig(true), "1.0.0", checker, runner, time.Millisecond, r)
+	}()
+	r.observe(detector.Detection{None: true})
+	checker.waitForRefreshes(t, 4)
+	cancel()
+	waitForStop(t, done)
+	if runner.calls != 1 {
+		t.Fatalf("installer ran %d times, want 1", runner.calls)
+	}
+}
+
+// `termp update` put the release on disk while an older daemon runs: the daemon
+// moves onto it without installing it again or moving the recorded time.
+func TestDaemonDoesNotReinstallAManualUpdate(t *testing.T) {
+	statePath := isolateUpdateState(t, "1.1.0")
+	want := updatepkg.LastUpdate{Previous: "1.0.0", Version: "1.1.0", UpdatedAt: time.Now().Add(-time.Hour).UTC().Truncate(time.Second)}
+	if err := updatepkg.RecordLastUpdate(statePath, want); err != nil {
+		t.Fatal(err)
+	}
+	timeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	runCtx, stopRun := context.WithCancelCause(timeout)
+	defer stopRun(nil)
+	r := newUpdateRestart("linux")
+	r.stopRun = stopRun
+	r.observe(detector.Detection{None: true})
+	runner := &recordingUpdateRunner{}
+	runPeriodicAutomaticUpdate(runCtx, autoUpdateConfig(true), "1.0.0", &flagIgnoringChecker{latest: "v1.1.0"}, runner, time.Hour, r)
+	if !errors.Is(context.Cause(runCtx), errRestartForUpdate) || runner.calls != 0 {
+		t.Fatalf("cause = %v after %d installs, want a restart and no install", context.Cause(runCtx), runner.calls)
+	}
+	if last, _ := updatepkg.ReadLastUpdate(statePath); !last.UpdatedAt.Equal(want.UpdatedAt) {
+		t.Fatalf("last update moved from %s to %s", want.UpdatedAt, last.UpdatedAt)
+	}
+}
+
+type stubReconnector bool
+
+func (s stubReconnector) Reconnect(context.Context, bool) (bool, error) { return bool(s), nil }
+
+// A second run loop registers its writer while the control server may be
+// reading the first one. The race detector checks the hand-over.
+func TestDaemonControlAcceptsASecondRunLoop(t *testing.T) {
+	control := newDaemonControl()
+	control.setReconnector(stubReconnector(false))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		control.handle(context.Background(), controlRequest{Command: "connect"})
+	}()
+	control.setReconnector(stubReconnector(true))
+	waitForStop(t, done)
+	if got := control.handle(context.Background(), controlRequest{Command: "connect"}); got.Status != "already_connected" {
+		t.Fatalf("control answered %+v, want the second run loop's writer", got)
 	}
 }
 

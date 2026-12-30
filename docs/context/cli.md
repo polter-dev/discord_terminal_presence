@@ -368,10 +368,19 @@ detected or the featured tool's ID changes, whichever comes first.
   even if the binary did not change (`Unapplied`). An installer that *failed* is still
   retried on the next daemon start. A failed confirmation or exec is not retried in that
   process, and the reason shows in `termp status`.
-- *PID handling:* exec skips defers, so `replaceDaemon` removes the PID file first, refuses
-  if another daemon owns it, and claims it again if exec fails, after which `start` runs the
-  loop again on the old code. `discord.json` survives the exec and names the same PID and
-  start time, so `knownDaemonRecord` ignores a state that names the current process.
+- *PID handling:* the PID file stays in place through the exec, so there is no gap for a
+  concurrent `termp start` or `stop`. `TERMP_REPLACED_PID` tells the new process that a file
+  naming its own PID is its own; it drops the file and writes a new one with a new
+  `started_at`. No executable path is compared. `discord.json` also survives and names the
+  same PID, so `knownDaemonRecord` ignores a state that names the current process.
+- *When it cannot go ahead* (exec fails, or another daemon owns the PID file): `start` calls
+  `run` a second time on the old code, with restarts off for that process. Everything `run`
+  creates is per call; what outlives it is the config manager and its watch, the control
+  server, signal handling, the log and the PID file, which `start` sets up once. The control
+  server's writer is swapped under a lock (`daemonControl.setReconnector`).
+  `TestDaemonSurvivesARestartThatCannotGoAhead` covers both cases under `-race`.
+- *Manual update under a running daemon:* if the release is already on disk, the daemon's
+  next check skips the installer, keeps the recorded update time, and arms the restart.
 - *Limit:* a daemon started by hand on Linux from a Homebrew install has the versioned
   Caskroom path as argv[0] (`/proc/self/exe` is resolved), so confirmation fails and it
   keeps the manual-restart reminder.

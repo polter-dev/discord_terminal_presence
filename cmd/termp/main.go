@@ -897,6 +897,7 @@ func start(args []string) error {
 	}
 
 	pidPath := pidFilePath()
+	dropReplacedPIDFile(pidPath)
 	if record := knownDaemonRecord(pidPath, daemonDiscordStatePath(), processAlive, processLooksLikeTermpAtPath); record.PID > 0 {
 		currentPath, pathErr := currentProcessExecutablePath()
 		if pathErr != nil {
@@ -971,10 +972,7 @@ func start(args []string) error {
 	}
 	log.Print(daemonStartMessage(version, daemonPath, daemonStartTrigger(options)))
 
-	restart := newUpdateRestart()
-	if runtime.GOOS == "windows" {
-		restart = nil // Windows cannot replace a process in place.
-	}
+	restart := newUpdateRestart(runtime.GOOS)
 	for {
 		runCtx, stopRun := context.WithCancelCause(ctx)
 		if restart != nil {
@@ -1000,11 +998,8 @@ func start(args []string) error {
 		// do not try again in this process.
 		target := restart.pending()
 		log.Printf("restarting to finish the update to %s", target)
-		pidInfo, err = replaceDaemon(pidPath, pidInfo)
+		err := replaceDaemon(pidPath)
 		recordUnappliedUpdate(target, fmt.Errorf("installed, but the daemon could not restart onto it: %w", err))
-		if pidInfo == nil {
-			return err
-		}
 		restart = nil
 	}
 }

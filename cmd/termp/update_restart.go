@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,7 +39,12 @@ type updateRestart struct {
 	featured string // featured tool ID, or "" when no tool is detected
 }
 
-func newUpdateRestart() *updateRestart {
+// newUpdateRestart returns nil on Windows, which cannot replace a process in
+// place.
+func newUpdateRestart(goos string) *updateRestart {
+	if goos == "windows" {
+		return nil
+	}
 	return &updateRestart{moment: make(chan struct{}, 1)}
 }
 
@@ -206,27 +212,38 @@ func installedReleases(statePath string) map[string]bool {
 
 var execDaemon = syscall.Exec
 
+// replacedPIDEnv tells the new process that the PID file naming its own PID is
+// its own, from before the exec.
+const replacedPIDEnv = "TERMP_REPLACED_PID"
+
 // replaceDaemon runs the installed binary in place of this process with the
 // same arguments. The PID does not change, so launchd, systemd and a terminal
 // all see one daemon that never exited, and no second one ever exists.
 //
-// It returns only on failure: with the PID file held again if this process is
-// still the daemon, or nil if it no longer is.
-func replaceDaemon(pidPath string, pidInfo os.FileInfo) (os.FileInfo, error) {
+// It returns only on failure. This process keeps the PID file until the new one
+// has started, so a failure needs no recovery.
+func replaceDaemon(pidPath string) error {
 	path, err := service.ResolveExecutable()
 	if err != nil {
-		return pidInfo, err
+		return err
 	}
-	// Exec skips deferred calls, and a leftover PID file naming this PID would
-	// make the new process refuse to start.
-	result, err := removePIDIfOwnedResult(pidPath, os.Getpid(), pidInfo)
-	if err != nil {
-		return pidInfo, fmt.Errorf("release PID file: %w", err)
+	if owner, err := readPID(pidPath); err == nil && owner != os.Getpid() {
+		return errors.New("the PID file belongs to another daemon")
 	}
-	if result == pidRemovalChanged {
-		return pidInfo, errors.New("the PID file belongs to another daemon")
+	env := append(os.Environ(), fmt.Sprintf("%s=%d", replacedPIDEnv, os.Getpid()))
+	return execDaemon(path, append([]string{path}, os.Args[1:]...), env)
+}
+
+// dropReplacedPIDFile removes the PID file this process held before it replaced
+// itself. Any other start leaves the file for the live-daemon check.
+func dropReplacedPIDFile(pidPath string) {
+	pid := os.Getpid()
+	if os.Getenv(replacedPIDEnv) != strconv.Itoa(pid) {
+		return
 	}
-	execErr := execDaemon(path, append([]string{path}, os.Args[1:]...), os.Environ())
-	pidInfo, err = writePIDOwned(pidPath, os.Getpid())
-	return pidInfo, errors.Join(execErr, err)
+	if owner, info, err := readPIDRecord(pidPath); err == nil && owner == pid {
+		if _, err := removePIDIfOwned(pidPath, pid, info); err != nil {
+			log.Printf("could not release the PID file held before the restart: %v", err)
+		}
+	}
 }

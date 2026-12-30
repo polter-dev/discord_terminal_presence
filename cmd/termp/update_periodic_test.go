@@ -316,7 +316,7 @@ func TestPeriodicUpdateRefreshNeverInstallsWithAutoUpdateOff(t *testing.T) {
 // restart. (This is the test that distinguishes `gate.mayInstall =
 // cfg.AutoUpdate` from an unconditional `= true`.)
 func TestPeriodicUpdateMidRunOptInStillInstalls(t *testing.T) {
-	isolateUpdateState(t, "1.1.0") // the dedupe is seeded from disk
+	isolateUpdateState(t, "1.0.0") // the dedupe is seeded from disk
 	_ = os.Unsetenv("NO_UPDATE_CHECK")
 	t.Cleanup(func() { _ = os.Unsetenv("NO_UPDATE_CHECK") })
 
@@ -366,7 +366,7 @@ func TestPeriodicUpdateMidRunOptInStillInstalls(t *testing.T) {
 // its own old version, so every tick would otherwise re-run the installer for a
 // release it has already installed (or already failed to install).
 func TestPeriodicUpdateInstallsATargetOnlyOnce(t *testing.T) {
-	isolateUpdateState(t, "1.1.0") // the dedupe is seeded from disk
+	isolateUpdateState(t, "1.0.0") // the dedupe is seeded from disk
 	_ = os.Unsetenv("NO_UPDATE_CHECK")
 	t.Cleanup(func() { _ = os.Unsetenv("NO_UPDATE_CHECK") })
 

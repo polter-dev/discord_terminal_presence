@@ -3,17 +3,23 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/registry"
+	updatepkg "github.com/polter-dev/discord_terminal_presence/internal/update"
 )
 
 // TestInstalledUpdateRestartsTheRealDaemon runs real termp binaries: a 1.0.0
@@ -68,18 +74,7 @@ cp '%s' "$BINDIR/termp.new" && mv -f "$BINDIR/termp.new" "$BINDIR/termp"
 INSTALLER
 `, installs, filepath.Join(builds, "1.1.0")), 0o755)
 
-			// Every known tool is off, so the daemon is idle whatever the
-			// machine running this test has open.
-			reg, err := registry.New()
-			if err != nil {
-				t.Fatal(err)
-			}
-			var cfg strings.Builder
-			cfg.WriteString("auto_update = true\nscan_interval = \"1s\"\n")
-			for _, tool := range reg.Tools() {
-				fmt.Fprintf(&cfg, "[tools.%q]\nenabled = false\n", tool.ID)
-			}
-			write(filepath.Join(root, "config/termp/config.toml"), cfg.String(), 0o600)
+			write(filepath.Join(root, "config/termp/config.toml"), idleAutoUpdateConfig(t), 0o600)
 			// A fresh cached check: the daemon makes no network request.
 			cache := filepath.Join(root, "cache/termp/update-check.json")
 			write(cache, fmt.Sprintf(`{"checked_at":%q,"latest_version":"v1.1.0"}`, time.Now().Format(time.RFC3339)), 0o600)
@@ -166,6 +161,137 @@ INSTALLER
 			}
 			if t.Failed() {
 				t.Logf("%s\n%s", runtime.GOOS, logs())
+			}
+		})
+	}
+}
+
+// idleAutoUpdateConfig turns every known tool off, so the daemon is idle
+// whatever the machine running the test has open.
+func idleAutoUpdateConfig(t *testing.T) string {
+	t.Helper()
+	reg, err := registry.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg strings.Builder
+	cfg.WriteString("auto_update = true\nscan_interval = \"1s\"\n")
+	for _, tool := range reg.Tools() {
+		fmt.Fprintf(&cfg, "[tools.%q]\nenabled = false\n", tool.ID)
+	}
+	return cfg.String()
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestDaemonSurvivesARestartThatCannotGoAhead runs the real start command in
+// this process, so the race detector sees the second run loop too.
+func TestDaemonSurvivesARestartThatCannotGoAhead(t *testing.T) {
+	for _, foreignOwner := range []bool{false, true} {
+		name, reason := "exec fails", "exec refused"
+		if foreignOwner {
+			name, reason = "PID file belongs to another daemon", "the PID file belongs to another daemon"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "HOME"} {
+				t.Setenv(name, filepath.Join(root, name))
+			}
+			t.Setenv("DISCORD_IPC_PATH", filepath.Join(root, "no-discord"))
+			t.Setenv("NO_UPDATE_CHECK", "")
+			_ = os.Unsetenv("NO_UPDATE_CHECK")
+			// An installer that does nothing, so no code path can download.
+			t.Setenv("PATH", filepath.Join(root, "stubs")+":/usr/bin:/bin")
+			for path, file := range map[string]struct {
+				content string
+				mode    os.FileMode
+			}{
+				"stubs/curl":                             {"#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\necho exit 0 >\"$2\"\n", 0o755},
+				"XDG_CONFIG_HOME/termp/config.toml":      {idleAutoUpdateConfig(t), 0o600},
+				"XDG_CACHE_HOME/termp/update-check.json": {fmt.Sprintf(`{"checked_at":%q,"latest_version":"v1.1.0"}`, time.Now().Format(time.RFC3339)), 0o600},
+			} {
+				path = filepath.Join(root, path)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(file.content), file.mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			oldExec, oldVersion, oldVerbose, oldChecker, oldNext := execDaemon, version, verbose, releaseChecker, nextDaemonVersion
+			logs := &lockedBuffer{}
+			log.SetOutput(logs)
+			t.Cleanup(func() {
+				execDaemon, version, verbose, releaseChecker, nextDaemonVersion = oldExec, oldVersion, oldVerbose, oldChecker, oldNext
+				log.SetOutput(os.Stderr)
+			})
+			version, releaseChecker = "1.0.0", updatepkg.NewChecker(nil, updatepkg.DefaultCachePath())
+			var execs atomic.Int32
+			execDaemon = func(string, []string, []string) error { execs.Add(1); return errors.New("exec refused") }
+			nextDaemonVersion = func(context.Context) (string, error) {
+				if foreignOwner {
+					_ = os.Remove(pidFilePath())
+					if err := writePID(pidFilePath(), os.Getppid()); err != nil {
+						t.Error(err)
+					}
+				}
+				return "1.1.0", nil
+			}
+
+			done := make(chan error, 1)
+			go func() { done <- start([]string{"--foreground", "--verbose"}) }()
+			// Two full scans after the refusal: the second run loop detects.
+			deadline := time.Now().Add(30 * time.Second)
+			for {
+				_, after, refused := strings.Cut(logs.String(), reason)
+				if refused && strings.Count(after, "process scan: ") >= 2 && strings.Contains(after, "scan result: none") {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("daemon stopped: %v\n%s", err, logs)
+				case <-time.After(50 * time.Millisecond):
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("daemon is not detecting after the refusal:\n%s", logs)
+				}
+			}
+			wantOwner, wantExecs := os.Getpid(), int32(1)
+			if foreignOwner {
+				wantOwner, wantExecs = os.Getppid(), 0
+			}
+			if owner, err := readPID(pidFilePath()); err != nil || owner != wantOwner {
+				t.Errorf("PID file = %d, %v; want %d", owner, err, wantOwner)
+			}
+			if got := execs.Load(); got != wantExecs {
+				t.Errorf("exec attempted %d times, want %d", got, wantExecs)
+			}
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("start() = %v after SIGTERM", err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("daemon did not stop on SIGTERM")
 			}
 		})
 	}

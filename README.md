@@ -237,7 +237,9 @@ or use `go install`.
 Automatic updates are opt-in with `auto_update = true`; they run silently in the
 background and never delay the daemon. On macOS and Linux the daemon then moves onto
 the new version by itself as soon as no tool is detected or the featured tool changes,
-whichever comes first. If it cannot, `termp status` says why.
+whichever comes first. If it cannot, `termp status` says why. One setup still needs a
+manual `termp stop` and `termp start` after each update: a daemon started by hand on Linux
+from a Homebrew install.
 
 ## About the packaged installer
 
