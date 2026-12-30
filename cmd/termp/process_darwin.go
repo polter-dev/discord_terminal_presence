@@ -109,21 +109,9 @@ func validatedDarwinIdentity(pid int, expectedPath string) (darwinProcessIdentit
 	} else {
 		expectedPath = filepath.Clean(expectedPath)
 	}
-	rawImagePath, err := darwinProcessImage(pid)
+	imagePath, err := darwinProcessImage(pid, expectedPath)
 	if err != nil {
 		return darwinProcessIdentity{}, err
-	}
-	imagePath, err := normalizeDarwinExecutablePath(rawImagePath)
-	if err != nil {
-		// A package upgrade can unlink the old image while the daemon is still
-		// running. The PID record already contains the canonical path captured
-		// at startup, and proc_pidpath returns the kernel's image path, so retain
-		// that absolute identity when there is no longer a file to resolve.
-		imagePath, err = filepath.Abs(rawImagePath)
-		if err != nil {
-			return darwinProcessIdentity{}, fmt.Errorf("cannot resolve process executable: %w", err)
-		}
-		imagePath = filepath.Clean(imagePath)
 	}
 	identity := darwinProcessIdentity{
 		uid:       kinfo.Eproc.Ucred.Uid,
@@ -137,19 +125,41 @@ func validatedDarwinIdentity(pid int, expectedPath string) (darwinProcessIdentit
 	return identity, nil
 }
 
-func darwinProcessImage(pid int) (string, error) {
-	if path, err := darwinKernelProcessImage(pid); err == nil && path != "" {
+// darwinProcessImage returns the path to compare with expectedPath. The kernel's
+// image path is direct evidence, but it has none once the image is deleted and
+// it follows renames, so any other answer falls back to the path the process
+// was started by.
+func darwinProcessImage(pid int, expectedPath string) (string, error) {
+	if path, err := darwinKernelProcessImage(pid); err == nil && path == expectedPath {
 		return path, nil
 	}
 	procArgs, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		return "", fmt.Errorf("cannot determine process image: %w", err)
 	}
-	path, ok := darwinExecutableFromProcArgs(procArgs)
+	startedBy, ok := darwinExecutableFromProcArgs(procArgs)
 	if !ok {
 		return "", errors.New("cannot parse process image")
 	}
-	return path, nil
+	resolved, err := normalizeDarwinExecutablePath(startedBy)
+	if err != nil {
+		// A package upgrade can unlink the old image while the daemon is still
+		// running; the path it was started by then no longer resolves.
+		absolute, err := filepath.Abs(startedBy)
+		if err != nil {
+			return "", fmt.Errorf("cannot resolve process executable: %w", err)
+		}
+		return absolute, nil
+	}
+	// Homebrew deletes the recorded binary and points the symlink the daemon was
+	// started by at the new version. Accept that only when the recorded binary is
+	// gone and the symlink now leads to this very executable (#717).
+	if _, err := os.Lstat(expectedPath); errors.Is(err, os.ErrNotExist) {
+		if current, err := currentProcessExecutablePath(); err == nil && resolved == current {
+			return expectedPath, nil
+		}
+	}
+	return resolved, nil
 }
 
 func normalizeDarwinExecutablePath(path string) (string, error) {
@@ -167,7 +177,7 @@ func darwinKernelProcessImage(pid int) (string, error) {
 		procPIDPathMaxSize  = 4 * 1024
 	)
 	buffer := make([]byte, procPIDPathMaxSize)
-	length, _, errno := syscall.Syscall6(
+	_, _, errno := syscall.Syscall6(
 		//lint:ignore SA1019 x/sys has no libSystem wrapper for proc_pidpath.
 		unix.SYS_PROC_INFO,
 		procInfoCallPIDInfo,
@@ -180,14 +190,10 @@ func darwinKernelProcessImage(pid int) (string, error) {
 	if errno != 0 {
 		return "", errno
 	}
-	if length == 0 || length > uintptr(len(buffer)) {
+	// The raw syscall returns 0, not a length, for this flavor.
+	length := bytes.IndexByte(buffer, 0)
+	if length <= 0 {
 		return "", errors.New("kernel returned an invalid process image")
-	}
-	if end := bytes.IndexByte(buffer[:length], 0); end >= 0 {
-		length = uintptr(end)
-	}
-	if length == 0 {
-		return "", errors.New("kernel returned an empty process image")
 	}
 	return string(buffer[:length]), nil
 }

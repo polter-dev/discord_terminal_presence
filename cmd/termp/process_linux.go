@@ -221,6 +221,12 @@ func normalizeLinuxExecutablePath(path string) (string, error) {
 }
 
 func linuxIdentityMatches(actualUID, currentUID uint32, actualPath, currentPath string) bool {
-	return actualUID == currentUID && actualPath != "" && currentPath != "" &&
-		filepath.Clean(actualPath) == filepath.Clean(currentPath)
+	if actualUID != currentUID || actualPath == "" || currentPath == "" {
+		return false
+	}
+	actualPath, currentPath = filepath.Clean(actualPath), filepath.Clean(currentPath)
+	// Homebrew renames the old version folder to "<version>.upgrading" before
+	// deleting it, and /proc/<pid>/exe follows the rename (#717).
+	beforeUpgrade := filepath.Join(strings.TrimSuffix(filepath.Dir(actualPath), ".upgrading"), filepath.Base(actualPath))
+	return actualPath == currentPath || beforeUpgrade == currentPath
 }

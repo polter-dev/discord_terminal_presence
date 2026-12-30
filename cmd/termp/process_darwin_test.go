@@ -126,3 +126,91 @@ func TestDarwinLiveAndStaleProcessLookup(t *testing.T) {
 		t.Fatal("stale PID was accepted")
 	}
 }
+
+func TestDarwinKernelProcessImage(t *testing.T) {
+	want, err := currentProcessExecutablePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := darwinKernelProcessImage(os.Getpid()); err != nil || got != want {
+		t.Fatalf("darwinKernelProcessImage() = %q, %v; want %q", got, err, want)
+	}
+}
+
+// TestDarwinMovedSymlinkIdentity checks what a process started through a
+// symlink may be recognized as once that symlink points elsewhere (#717).
+func TestDarwinMovedSymlinkIdentity(t *testing.T) {
+	current, err := currentProcessExecutablePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name          string
+		linkTo        string
+		deleteOld     bool
+		otherRecorded bool
+		want          bool
+	}{
+		{name: "old image kept", linkTo: "/bin/ls", want: true},
+		{name: "old image deleted, symlink leads to this executable", linkTo: current, deleteOld: true, want: true},
+		{name: "old image deleted, symlink leads to another program", linkTo: "/bin/ls", deleteOld: true},
+		{name: "recorded image still installed elsewhere", linkTo: current, deleteOld: true, otherRecorded: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, other, link := filepath.Join(root, "old"), filepath.Join(root, "other"), filepath.Join(root, "termp")
+			for _, path := range []string{old, other} {
+				if err := os.WriteFile(path, data, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(old, link); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(link, "-test.run=^TestDarwinProcessStartedWithRelativePath$")
+			cmd.Env = append(os.Environ(), "TERMP_RELATIVE_PROCESS_HELPER=1", "TMPDIR="+root)
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			})
+			if !processLooksLikeTermpAtPath(cmd.Process.Pid, old) {
+				t.Fatal("not recognized before the symlink moved")
+			}
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tt.linkTo, link); err != nil {
+				t.Fatal(err)
+			}
+			if tt.deleteOld {
+				if err := os.Remove(old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			recorded := old
+			if tt.otherRecorded {
+				recorded = other
+			}
+			if got := processLooksLikeTermpAtPath(cmd.Process.Pid, recorded); got != tt.want {
+				t.Fatalf("processLooksLikeTermpAtPath() = %v, want %v", got, tt.want)
+			}
+			startTime, err := processStartTime(cmd.Process.Pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := signalTermpProcessAtPath(cmd.Process.Pid, recorded, startTime+1, true); err == nil {
+				t.Fatal("signaled a process whose start time does not match the record")
+			}
+		})
+	}
+}
