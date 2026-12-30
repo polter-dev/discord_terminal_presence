@@ -338,29 +338,60 @@ func containsAnyFold(text string, needles ...string) bool {
 	return false
 }
 
+// launchAgentExecutable returns what launchd runs: the job's own Program key, or
+// the first ProgramArguments entry without one (launchd.plist(5)). Nested values
+// are skipped, because an environment variable may also be called Program.
 func launchAgentExecutable(plist []byte) (string, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(plist))
+	var key, program, argument string
+	inJob := false
 	for {
 		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
 		if err != nil {
-			if err == io.EOF {
-				return "", fmt.Errorf("launchd plist has no ProgramArguments executable")
-			}
 			return "", fmt.Errorf("parse launchd plist: %w", err)
 		}
 		start, ok := token.(xml.StartElement)
-		if !ok || start.Name.Local != "key" {
+		if !ok {
 			continue
 		}
-		var key string
-		if err := decoder.DecodeElement(&key, &start); err != nil {
-			return "", fmt.Errorf("parse launchd plist key: %w", err)
+		switch {
+		case start.Name.Local == "plist":
+		case start.Name.Local == "dict" && !inJob:
+			inJob = true
+		case start.Name.Local == "key":
+			if err := decoder.DecodeElement(&key, &start); err != nil {
+				return "", fmt.Errorf("parse launchd plist key: %w", err)
+			}
+			key = strings.TrimSpace(key)
+			if key == "ProgramArguments" {
+				if argument, err = launchAgentFirstProgramArgument(decoder); err != nil {
+					return "", err
+				}
+			}
+		case key == "Program":
+			if err := decoder.DecodeElement(&program, &start); err != nil {
+				return "", fmt.Errorf("parse launchd Program: %w", err)
+			}
+			program = strings.TrimSpace(program)
+			if program == "" {
+				return "", fmt.Errorf("launchd Program is empty")
+			}
+		default:
+			if err := decoder.Skip(); err != nil {
+				return "", fmt.Errorf("parse launchd plist: %w", err)
+			}
 		}
-		if strings.TrimSpace(key) != "ProgramArguments" {
-			continue
-		}
-		return launchAgentFirstProgramArgument(decoder)
 	}
+	if program != "" {
+		return program, nil
+	}
+	if argument == "" {
+		return "", fmt.Errorf("launchd plist has no Program or ProgramArguments executable")
+	}
+	return argument, nil
 }
 
 func launchAgentFirstProgramArgument(decoder *xml.Decoder) (string, error) {

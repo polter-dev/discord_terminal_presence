@@ -472,9 +472,9 @@ func sameUnixExecutable(definitionExecutable, currentExecutable string) bool {
 }
 
 func isForeignUnixExecutable(definitionExecutable, currentExecutable string) bool {
-	if definitionExecutable == "" || currentExecutable == "" ||
-		!filepath.IsAbs(definitionExecutable) || !filepath.IsAbs(currentExecutable) {
-		return false
+	// A relative path names whatever the service manager's search path finds, so it cannot prove ownership.
+	if !filepath.IsAbs(definitionExecutable) || !filepath.IsAbs(currentExecutable) {
+		return definitionExecutable != currentExecutable
 	}
 	return !sameUnixExecutable(definitionExecutable, currentExecutable)
 }
