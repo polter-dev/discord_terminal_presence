@@ -1539,3 +1539,55 @@ func visibleColumn(line, needle string) int {
 	}
 	return lipgloss.Width(line[:index])
 }
+
+func TestModelRecoveryNoticeAndErrorsWrapWithinTerminal(t *testing.T) {
+	const notice = "Could not load your config, so safe defaults are shown (presence is off until it is valid): " +
+		"scan_interval: invalid \x1b[31mduration\x1b[0m\r\u202e \"5\": missing unit in duration \"5\". " +
+		"Fix the value and save to write a valid config; this overwrites the current file."
+	const wantNotice = "Could not load your config, so safe defaults are shown (presence is off until it is valid): " +
+		"scan_interval: invalid duration \"5\": missing unit in duration \"5\". " +
+		"Fix the value and save to write a valid config; this overwrites the current file."
+	const failure = "open /home/someone/.config/termp/config.toml: permission denied while replacing the file"
+
+	// The short heights leave room for only a few rows once the notice wraps.
+	for _, size := range []struct{ width, height int }{{40, 24}, {80, 24}, {80, 17}, {120, 24}, {120, 15}} {
+		for _, state := range []struct {
+			name  string
+			apply func(*Model)
+			want  []string
+		}{
+			{"notice", func(*Model) {}, []string{wantNotice}},
+			{"save error", func(m *Model) { m.notice, m.err = "", errors.New(failure) }, []string{"save failed: " + failure}},
+			{"edit error", func(m *Model) { m.notice, m.editErr = "", errors.New(failure) }, []string{failure}},
+		} {
+			t.Run(fmt.Sprintf("%s %dx%d", state.name, size.width, size.height), func(t *testing.T) {
+				model := NewSettingsModel(config.Default(), nil, nil, nil, nil).WithNotice(notice)
+				state.apply(&model)
+				updated, _ := model.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
+				model = updated.(Model)
+
+				// Walk every row, so scrolling is checked with the notice on screen.
+				for i, row := range model.columns[0].rows {
+					view := model.View()
+					if got := lipgloss.Height(view); got > size.height {
+						t.Fatalf("row %d: view height = %d, terminal height = %d:\n%s", i, got, size.height, view)
+					}
+					if got := lipgloss.Width(view); got > size.width {
+						t.Fatalf("row %d: view width = %d, terminal width = %d:\n%s", i, got, size.width, view)
+					}
+					if strings.ContainsAny(view, "\x1b\r\u202e") {
+						t.Fatalf("view contains unsafe terminal text: %q", view)
+					}
+					joined := strings.Join(strings.Fields(view), " ")
+					for _, want := range append([]string{"termp settings", "› " + row.label, "ctrl+c force quit"}, state.want...) {
+						if !strings.Contains(joined, want) {
+							t.Fatalf("row %d: view missing %q:\n%s", i, want, view)
+						}
+					}
+					updated, _ = model.Update(key("down"))
+					model = updated.(Model)
+				}
+			})
+		}
+	}
+}
