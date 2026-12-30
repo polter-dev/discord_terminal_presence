@@ -199,6 +199,15 @@ The host check uses `Hostname()`, because `Host` includes the port and is not em
 purpose: WHATWG parsers and macOS's `NSURL` percent-encode them, while rejecting one makes the
 whole config invalid, which turns presence off. How a live Discord client treats them is unknown.
 
+The host may not contain whitespace or an invisible character, and a port must be 1 to 65535 (#833).
+These rules cover the host and port only: a joiner in a path can be part of an emoji. The class is
+`unicode.IsSpace`, category `Cf` and `terminaltext.IsControlOrBidi`, tested on `Hostname()`, which is
+percent-decoded, so `%C2%A0` is caught too. An ASCII space gets that far only inside an IPv6 zone and
+stays valid. An empty port and leading zeros (`:080`) stay valid. This is not a hostname validator:
+Unicode names, underscores and hosts made only of dots pass. A Persian domain written with a raw
+ZWNJ is rejected; its punycode form works. The error text follows the field name, so callers wrap it
+as `"<field> %w"`.
+
 `resolveIcon`'s `IconSourceSimpleIcons` branch `url.QueryEscape`s the (already-validated)
 icon slug before templating it into `simpleIconsURLTemplate`'s `url=` query value. Before
 this (#489) the raw slug was concatenated unescaped, so a slug such as

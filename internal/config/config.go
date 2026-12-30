@@ -1670,7 +1670,7 @@ func ValidateFeedbackURL(value string) error {
 		return fmt.Errorf("feedback_url must be at most %d characters", registry.MaxButtonURLLength)
 	}
 	if err := registry.ValidateHTTPURL(value); err != nil {
-		return fmt.Errorf("feedback_url must be a valid absolute http/https URL")
+		return fmt.Errorf("feedback_url %w", err)
 	}
 	return nil
 }

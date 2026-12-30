@@ -11,7 +11,9 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
@@ -302,7 +304,7 @@ func ValidateButtons(buttons []Button) error {
 			return fmt.Errorf("buttons[%d].url must be at most %d characters", i, MaxButtonURLLength)
 		}
 		if err := ValidateHTTPURL(button.URL); err != nil {
-			return fmt.Errorf("buttons[%d].url must be a valid absolute http/https URL", i)
+			return fmt.Errorf("buttons[%d].url %w", i, err)
 		}
 	}
 	return nil
@@ -370,7 +372,7 @@ func ValidateCustomTool(tool CustomTool) error {
 	}
 	if resolved.ImageURL != "" {
 		if err := ValidateHTTPURL(resolved.ImageURL); err != nil {
-			return fmt.Errorf("%s must be a valid absolute http/https URL", imageURLField)
+			return fmt.Errorf("%s %w", imageURLField, err)
 		}
 	}
 	if err := ValidateButtons(tool.Buttons); err != nil {
@@ -388,13 +390,28 @@ func ValidateCustomTool(tool CustomTool) error {
 // sanitize URLs — sanitizing one would corrupt it — so this config-load
 // check is the only defence, and it rejects rather than strips: silently
 // rewriting a URL is worse than refusing it.
+//
+// The error is worded to follow the name of the field that holds the URL.
 func ValidateHTTPURL(value string) error {
+	errInvalid := errors.New("must be a valid absolute http/https URL")
 	parsed, err := url.ParseRequestURI(value)
 	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return errors.New("invalid URL")
+		return errInvalid
 	}
 	if _, _, found := firstDisallowedRune(value); found {
-		return errors.New("invalid URL")
+		return errInvalid
+	}
+	// Hostname is percent-decoded, so an escaped character is caught here too.
+	for _, r := range parsed.Hostname() {
+		// net/url lets an ASCII space through only in an IPv6 zone, where Windows uses it.
+		if r != ' ' && (unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || terminaltext.IsControlOrBidi(r)) {
+			return fmt.Errorf("host must not contain whitespace or invisible characters (found U+%04X)", r)
+		}
+	}
+	if port := parsed.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return errors.New("port must be from 1 to 65535")
+		}
 	}
 	return nil
 }

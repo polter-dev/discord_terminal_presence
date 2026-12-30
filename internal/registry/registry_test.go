@@ -426,6 +426,53 @@ func TestValidateHTTPURLHostname(t *testing.T) {
 	}
 }
 
+// TestValidateHTTPURLHostRunesAndPort guards #833. Only the host and the port
+// are restricted: the same characters stay valid in a path, where a joiner is
+// part of an emoji. An empty want means the URL is accepted.
+func TestValidateHTTPURLHostRunesAndPort(t *testing.T) {
+	const badPort = "port must be from 1 to 65535"
+	badHost := func(codepoint string) string {
+		return "host must not contain whitespace or invisible characters (found " + codepoint + ")"
+	}
+	for _, tt := range []struct{ url, want string }{
+		{"https://\u00a0/logo.png", badHost("U+00A0")},
+		{"https://\u3000/logo.png", badHost("U+3000")},
+		{"https://\u200d/logo.png", badHost("U+200D")},
+		{"https://\u200c/logo.png", badHost("U+200C")},
+		{"https://exa\u00a0mple.com/logo.png", badHost("U+00A0")},
+		{"https://example.com:0/logo.png", badPort},
+		{"https://example.com:99999/logo.png", badPort},
+
+		{"https://user@example.com\u2003:443/logo.png", badHost("U+2003")},
+		// url.Parse decodes non-ASCII escapes in a host.
+		{"https://exa%C2%A0mple.com/logo.png", badHost("U+00A0")},
+		{"https://exa%E2%80%AEmple.com/logo.png", badHost("U+202E")},
+		{"https://exa%C2%80mple.com/logo.png", badHost("U+0080")},
+		{"https://exa%E3%85%A4mple.com/logo.png", badHost("U+3164")},
+		{"https://[fe80::1%25en\u00a00]/logo.png", badHost("U+00A0")},
+		{"https://example.com:65536/logo.png", badPort},
+		{"https://example.com:000/logo.png", badPort},
+		{"https://example.com:99999999999999999999999/logo.png", badPort},
+		{"https://[2001:db8::1]:0/logo.png", badPort},
+
+		{"https://example.com:/logo.png", ""},
+		{"https://example.com:1/logo.png", ""},
+		{"https://example.com:65535/logo.png", ""},
+		{"https://example.com:080/logo.png", ""},
+		{"https://example.com/a\u00a0b\u3000c\u200cd.png?q=\u00a0#\u200d", ""},
+		{"https://example.com/\U0001f468\u200d\U0001f469\u200d\U0001f467.png", ""},
+		{"https://my_host/logo.png", ""},
+		{"https://.../logo.png", ""},
+		{"https://[fe80::1%25en0]:8080/logo.png", ""},
+		{"https://[fe80::1%25Local%20Area]/logo.png", ""},
+	} {
+		err := ValidateHTTPURL(tt.url)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("ValidateHTTPURL(%+q) = %v, want %q", tt.url, err, tt.want)
+		}
+	}
+}
+
 // TestValidateButtonsRejectsDisallowedRunesInURL and
 // TestNewWithCustomRejectsDisallowedRunesInImageURL exercise the same #444
 // hole at the two call sites that reach ValidateHTTPURL for Discord-facing
@@ -434,6 +481,17 @@ func TestValidateButtonsRejectsDisallowedRunesInURL(t *testing.T) {
 	err := ValidateButtons([]Button{{Label: "Hi", URL: "https://example.test/a\u202ebcd"}})
 	if err == nil || !strings.Contains(err.Error(), "buttons[0].url must be a valid absolute http/https URL") {
 		t.Fatalf("ValidateButtons() error = %v, want URL rejection", err)
+	}
+}
+
+func TestURLFieldErrorsNameHostAndPortProblems(t *testing.T) {
+	err := ValidateButtons([]Button{{Label: "Hi", URL: "https://example.test:0/"}})
+	if err == nil || err.Error() != "buttons[0].url port must be from 1 to 65535" {
+		t.Errorf("ValidateButtons() error = %v", err)
+	}
+	err = ValidateCustomTool(CustomTool{ID: "x", DisplayName: "Tool", ImageURL: "https://\u200d/logo.png"})
+	if err == nil || err.Error() != "image_url host must not contain whitespace or invisible characters (found U+200D)" {
+		t.Errorf("ValidateCustomTool() error = %v", err)
 	}
 }
 

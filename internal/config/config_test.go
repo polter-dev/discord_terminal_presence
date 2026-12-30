@@ -2092,6 +2092,11 @@ func TestFeedbackURLValidationRejectedAtLoad(t *testing.T) {
 			want:  "feedback_url must be a valid absolute http/https URL",
 		},
 		{
+			name:  "invisible character in host",
+			value: "https://exa\u00a0mple.com/",
+			want:  "feedback_url host must not contain whitespace or invisible characters (found U+00A0)",
+		},
+		{
 			name:  "over length",
 			value: "https://example.test/" + strings.Repeat("x", registry.MaxButtonURLLength),
 			want:  "feedback_url must be at most 512 characters",
