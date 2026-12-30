@@ -1756,3 +1756,40 @@ func TestModelRecoveryNoticeAndErrorsWrapWithinTerminal(t *testing.T) {
 		}
 	}
 }
+
+// The fallback URL is there to be copied, so a wrapped one must have no padding or
+// missing characters inside it (#738).
+func TestModelFeedbackURLWrapsWithinTerminal(t *testing.T) {
+	const long = "https://github.com/polter-dev/discord_terminal_presence/issues/new?template=bug_report.yml&labels=from-settings"
+	for _, tt := range []struct {
+		url   string
+		width int
+		want  string
+	}{
+		{config.DefaultFeedbackURL, 40, "Feedback:\nhttps://termp.polter.sh/#feedback-turnst\nile"},
+		{config.DefaultFeedbackURL, 45, "Feedback:\n" + config.DefaultFeedbackURL},
+		{config.DefaultFeedbackURL, 80, "Feedback: " + config.DefaultFeedbackURL},
+		{long, 80, "Feedback:\n" + long[:80] + "\n" + long[80:]},
+		{long, 125, "Feedback: " + long},
+	} {
+		t.Run(fmt.Sprintf("%d of %d", len(tt.url), tt.width), func(t *testing.T) {
+			model := NewSettingsModel(config.Default(), nil, nil, nil, nil)
+			updated, _ := model.Update(tea.WindowSizeMsg{Width: tt.width, Height: 24})
+			updated, _ = updated.Update(settingsOpenURLResultMsg{url: tt.url, err: errors.New("no opener")})
+			view := updated.View()
+			if got := lipgloss.Width(view); got > tt.width {
+				t.Fatalf("view width = %d, terminal width = %d:\n%s", got, tt.width, view)
+			}
+			if got := lipgloss.Height(view); got > 24 {
+				t.Fatalf("view height = %d, want <= 24:\n%s", got, view)
+			}
+			lines := strings.Split(view, "\n")
+			for i := range lines {
+				lines[i] = strings.TrimRight(lines[i], " ")
+			}
+			if !strings.Contains(strings.Join(lines, "\n"), "\n"+tt.want+"\n") {
+				t.Fatalf("view missing:\n%s\ngot:\n%s", tt.want, view)
+			}
+		})
+	}
+}

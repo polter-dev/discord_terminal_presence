@@ -11,8 +11,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 	"github.com/polter-dev/discord_terminal_presence/internal/registry"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 )
 
 // SaveFunc persists a settings config.
@@ -392,7 +394,13 @@ func (m Model) belowColumnsView() string {
 		b.WriteByte('\n')
 	} else if m.status != "" {
 		b.WriteString("\n")
-		b.WriteString(renderTerminalText(m.styles.muted, m.status))
+		status := terminaltext.Sanitize(m.status)
+		if m.width > 0 && lipgloss.Width(status) > m.width {
+			// Style.Width would break the URL at hyphens and pad the gap with
+			// spaces, so give it its own line and break only at the edge.
+			status = ansi.Hardwrap(strings.Replace(status, "Feedback: ", "Feedback:\n", 1), m.width, true)
+		}
+		b.WriteString(m.styles.muted.Render(status))
 		b.WriteByte('\n')
 	}
 	b.WriteString("\n")
