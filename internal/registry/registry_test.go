@@ -371,6 +371,61 @@ func TestValidateHTTPURLRejectsControlC1AndBidiRunes(t *testing.T) {
 	}
 }
 
+// TestValidateHTTPURLHostname guards #740: url.URL.Host includes the port, so
+// ":443" is not empty although the URL names no host. The accepted list is the
+// other half: a rejected URL turns presence off, so shapes that browsers and
+// macOS repair themselves (raw spaces, quotes, backticks) stay valid.
+func TestValidateHTTPURLHostname(t *testing.T) {
+	for _, value := range []string{
+		"https://:443",
+		"http://:8080/logo.png",
+		"https://:/logo.png",
+		"https://user@:443/logo.png",
+	} {
+		if err := ValidateHTTPURL(value); err == nil {
+			t.Errorf("ValidateHTTPURL(%q) = nil, want rejection", value)
+		}
+	}
+
+	accepted := []string{
+		"https://termp.polter.sh/",
+		"https://termp.polter.sh/#feedback-turnstile",
+		"https://example.com/lazygit.png",
+		"https://cdn.discordapp.com/attachments/1/2/logo.png?ex=66a&is=66b&hm=abc&",
+		"https://wsrv.nl/?url=cdn.simpleicons.org/git&output=png&w=256&h=256",
+		"https://example.com/my%20logo%22%60.png",
+		"https://example.com:8443/logo.png",
+		"http://localhost:8080",
+		"http://192.0.2.1/logo.png",
+		"https://[2001:db8::1]/logo.png",
+		"https://[2001:db8::1]:8443/logo.png",
+		"https://user:pass@example.com/logo.png",
+		"https://bücher.example/logo.png",
+		"https://xn--bcher-kva.example/logo.png",
+		"https://example.com/ロゴ.png",
+		"HTTPS://EXAMPLE.COM/LOGO.PNG",
+		"https://example.com/" + strings.Repeat("a", MaxButtonURLLength-len("https://example.com/")),
+		"https://example.com/my logo.png",
+		"https://example.com/a.png?title=my logo",
+		"https://example.com/\"logo\".png",
+		"https://example.com/`logo`.png",
+	}
+	builtins, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range builtins.Tools() {
+		if tool.ImageURL != "" {
+			accepted = append(accepted, tool.ImageURL)
+		}
+	}
+	for _, value := range accepted {
+		if err := ValidateHTTPURL(value); err != nil {
+			t.Errorf("ValidateHTTPURL(%q) = %v, want nil", value, err)
+		}
+	}
+}
+
 // TestValidateButtonsRejectsDisallowedRunesInURL and
 // TestNewWithCustomRejectsDisallowedRunesInImageURL exercise the same #444
 // hole at the two call sites that reach ValidateHTTPURL for Discord-facing

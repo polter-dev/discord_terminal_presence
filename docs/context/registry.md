@@ -194,6 +194,11 @@ address it actually resolves to. `ValidateHTTPURL` is the *only* defence for thi
 URL field, so it must reject the same rune classes the text fields reject, not merely
 validate the URL's shape and length.
 
+The host check uses `Hostname()`, because `Host` includes the port and is not empty for
+`https://:443` (#740). Raw spaces, double quotes and backticks after the host are accepted on
+purpose: WHATWG parsers and macOS's `NSURL` percent-encode them, while rejecting one makes the
+whole config invalid, which turns presence off. How a live Discord client treats them is unknown.
+
 `resolveIcon`'s `IconSourceSimpleIcons` branch `url.QueryEscape`s the (already-validated)
 icon slug before templating it into `simpleIconsURLTemplate`'s `url=` query value. Before
 this (#489) the raw slug was concatenated unescaped, so a slug such as
