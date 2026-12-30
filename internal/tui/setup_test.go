@@ -497,3 +497,61 @@ func TestSetupErrorAndSummaryWrapWithinTerminal(t *testing.T) {
 		}
 	}
 }
+
+// The completion row holds a full path, which must not push the State column off the
+// screen; the path is then shown before the user confirms the write (#774).
+func TestSetupKeepsStateColumnWithinTerminal(t *testing.T) {
+	for shell, suffix := range map[string]string{
+		"zsh":  "/.zsh/completions/_termp",
+		"bash": "/.local/share/bash-completion/completions/termp",
+		"fish": "/.config/fish/completions/termp.fish",
+	} {
+		for _, home := range []string{"/home/al", "/home/" + strings.Repeat("u", 40)} {
+			path := home + suffix
+			for width := 200; width >= 20; width-- {
+				model := NewSetupModel(config.Default(), nil, nil, nil, nil).WithCompletion(
+					shell, path, "", func() ([]string, error) { return nil, nil },
+				)
+				updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+				model = updated.(SetupModel)
+				shown := ""
+				for row := range model.choices {
+					model.cursor = row
+					for range 2 {
+						updated, _ = model.Update(tea.KeyMsg{Type: tea.KeySpace})
+						model = updated.(SetupModel)
+						view := model.View()
+						shown = view
+						if got := lipgloss.Width(view); got > width {
+							t.Fatalf("%s %s: view width = %d, terminal width = %d:\n%s", shell, home, got, width, view)
+						}
+						if width < 40 {
+							continue
+						}
+						state := "○ Off"
+						if model.choices[row].value {
+							state = "● On"
+						}
+						if line := lineContaining(t, view, "› "); !strings.Contains(line, state) {
+							t.Fatalf("%s %s at %d columns: selected row does not show %q:\n%s", shell, home, width, state, view)
+						}
+						if got := strings.Count(view, "○ Off") + strings.Count(view, "● On"); got != len(model.choices) {
+							t.Fatalf("%s %s at %d columns: %d of %d states visible:\n%s", shell, home, width, got, len(model.choices), view)
+						}
+					}
+				}
+
+				model.choices[model.completionChoice].value = true
+				updated, _ = model.Update(key("enter"))
+				confirm := updated.(SetupModel).View()
+				if got := lipgloss.Width(confirm); got > width {
+					t.Fatalf("%s %s: confirmation width = %d, terminal width = %d:\n%s", shell, home, got, width, confirm)
+				}
+				inTable := strings.Contains(shown, path)
+				if inConfirm := strings.Contains(strings.Join(strings.Fields(confirm), ""), path); inConfirm == inTable {
+					t.Fatalf("%s %s at %d columns: path in table = %t, in confirmation = %t, want exactly one:\n%s\n%s", shell, home, width, inTable, inConfirm, shown, confirm)
+				}
+			}
+		}
+	}
+}

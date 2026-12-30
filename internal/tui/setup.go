@@ -8,7 +8,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 )
 
 // SetupSaveFunc persists the setup config and returns the path written.
@@ -39,6 +41,7 @@ type SetupCompletionInstallFunc func() ([]string, error)
 
 type setupChoice struct {
 	label string
+	short string // shown when label does not fit the terminal
 	value bool
 	apply func(*config.Config, bool)
 }
@@ -55,6 +58,7 @@ type SetupModel struct {
 	exe               SetupExeFunc
 	installCompletion SetupCompletionInstallFunc
 	completionChoice  int
+	completionPath    string
 	completionNote    string
 	cfg               config.Config
 	path              string
@@ -91,6 +95,7 @@ func NewSetupModel(cfg config.Config, save SetupSaveFunc, install SetupInstallFu
 		choices: []setupChoice{
 			{
 				label: "Start termp automatically at login? (recommended)",
+				short: "Start at login?",
 				value: cfg.StartAtLogin,
 				apply: func(c *config.Config, v bool) {
 					c.StartAtLogin = v
@@ -98,6 +103,7 @@ func NewSetupModel(cfg config.Config, save SetupSaveFunc, install SetupInstallFu
 			},
 			{
 				label: "Automatically install updates?",
+				short: "Install updates?",
 				value: cfg.AutoUpdate,
 				apply: func(c *config.Config, v bool) {
 					c.AutoUpdate = v
@@ -105,6 +111,7 @@ func NewSetupModel(cfg config.Config, save SetupSaveFunc, install SetupInstallFu
 			},
 			{
 				label: "Show your working directory on Discord?",
+				short: "Show working directory?",
 				value: cfg.Privacy.ShowDirectory,
 				apply: func(c *config.Config, v bool) {
 					c.Privacy.ShowDirectory = v
@@ -122,16 +129,19 @@ func NewSetupModel(cfg config.Config, save SetupSaveFunc, install SetupInstallFu
 }
 
 // WithCompletion adds an explicit, default-off completion installation choice.
-// path is displayed before install is called.
+// path is displayed before install is called: in the choice, or in the confirmation
+// when the terminal is too narrow for it there.
 func (m SetupModel) WithCompletion(shell, path, note string, install SetupCompletionInstallFunc) SetupModel {
 	if shell == "" || path == "" || install == nil {
 		return m
 	}
 	m.completionChoice = len(m.choices)
 	m.installCompletion = install
+	m.completionPath = path
 	m.completionNote = note
 	m.choices = append(m.choices, setupChoice{
 		label: fmt.Sprintf("Install shell completion for %s? (writes %s)", shell, path),
+		short: fmt.Sprintf("Install %s completion?", shell),
 		value: false,
 	})
 	return m
@@ -292,6 +302,11 @@ func (m SetupModel) View() string {
 			m.height = 0 // keep the end of a tall error: Bubble Tea drops top lines instead
 		}
 	case 1:
+		if i := m.completionChoice; i >= 0 && m.choices[i].value && !m.labelFits(m.choices[i].label) {
+			// Break only at the edge: Style.Width would also break the path at hyphens.
+			b.WriteString(ansi.Hardwrap(terminaltext.Sanitize("Completion file: "+m.completionPath), m.width, true))
+			b.WriteString("\n\n")
+		}
 		b.WriteString(m.applyConfirm.View())
 	case 2:
 		b.WriteString(lipgloss.NewStyle().Width(m.width).Render(m.summary()))
@@ -319,8 +334,10 @@ func (m SetupModel) setupActionFocused() bool {
 	return m.cursor == len(m.choices)
 }
 
-func (m SetupModel) compact() bool {
-	return m.width > 0 && m.width <= 40
+// labelFits reports whether a choice label leaves room for the State column.
+func (m SetupModel) labelFits(label string) bool {
+	const rest = 14 // cursor (2), cell padding (4), borders (3) and the state (5)
+	return m.width <= 0 || lipgloss.Width(terminaltext.Sanitize(label))+rest <= m.width
 }
 
 func (m SetupModel) short() bool {
@@ -331,15 +348,8 @@ func (m SetupModel) choicesTable(interactive bool) string {
 	rows := make([][]string, 0, len(m.choices))
 	for i, choice := range m.choices {
 		label := choice.label
-		if m.compact() {
-			switch i {
-			case 0:
-				label = "Start at login?"
-			case 1:
-				label = "Install updates?"
-			case 2:
-				label = "Show working directory?"
-			}
+		if !m.labelFits(label) {
+			label = choice.short
 		}
 		if interactive && i == m.cursor {
 			label = "› " + label
