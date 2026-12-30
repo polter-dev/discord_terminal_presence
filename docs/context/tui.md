@@ -85,6 +85,12 @@ setup's `MaxHeight` clip, because their last lines say what to do next (`--force
 The summary renders the completion result line by line, because `renderTerminalText` strips
 newlines and would join the activation note to the installed path (#772).
 
+The setup table must fit the terminal, or its rightmost column, State, is clipped. Each
+choice has a `short` label, used for that row alone when `labelFits` says the full one
+leaves no room for State. The short completion label omits the target path, so the
+"Apply these settings?" screen then shows it above the question when that choice is On.
+Rows stay one line high, so a narrow terminal costs no table height (#774).
+
 `RenderCard` does no I/O and never renders a raw asset URL. The card title is the large
 image text, then `activity.Name`, then "unknown tool". The middle step matters with
 `display.tool_name = false`: presence clears the large image and publishes `AppName`
