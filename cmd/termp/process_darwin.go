@@ -34,7 +34,14 @@ func processLooksLikeTermp(pid int) bool {
 }
 
 func processLooksLikeTermpAtPath(pid int, expectedPath string) bool {
-	_, err := validatedDarwinIdentity(pid, expectedPath)
+	_, err := validatedDarwinIdentity(pid, expectedPath, 0)
+	return err == nil
+}
+
+// processIsUpgradedDaemon recognizes the recorded daemon after Homebrew deleted
+// its binary. The path evidence left then is weak, so the start time must match.
+func processIsUpgradedDaemon(pid int, expectedPath string, expectedStartTime uint64) bool {
+	_, err := validatedDarwinIdentity(pid, expectedPath, expectedStartTime)
 	return err == nil
 }
 
@@ -65,11 +72,14 @@ func processStartTime(pid int) (uint64, error) {
 }
 
 func signalTermpProcessAtPath(pid int, expectedPath string, expectedStartTime uint64, startTimeKnown bool) error {
-	first, err := validatedDarwinIdentity(pid, expectedPath)
+	if !startTimeKnown {
+		expectedStartTime = 0
+	}
+	first, err := validatedDarwinIdentity(pid, expectedPath, expectedStartTime)
 	if err != nil {
 		return err
 	}
-	second, err := validatedDarwinIdentity(pid, expectedPath)
+	second, err := validatedDarwinIdentity(pid, expectedPath, expectedStartTime)
 	if err != nil {
 		return err
 	}
@@ -93,7 +103,9 @@ func darwinIdentityStartTime(identity darwinProcessIdentity) uint64 {
 	return uint64(identity.startSec)*1_000_000 + uint64(identity.startUsec)
 }
 
-func validatedDarwinIdentity(pid int, expectedPath string) (darwinProcessIdentity, error) {
+// validatedDarwinIdentity takes 0 for an unknown expectedStartTime. A known one
+// is not enforced here; it only admits the weaker evidence left by an upgrade.
+func validatedDarwinIdentity(pid int, expectedPath string, expectedStartTime uint64) (darwinProcessIdentity, error) {
 	if pid <= 0 {
 		return darwinProcessIdentity{}, errors.New("invalid PID")
 	}
@@ -109,27 +121,15 @@ func validatedDarwinIdentity(pid int, expectedPath string) (darwinProcessIdentit
 	} else {
 		expectedPath = filepath.Clean(expectedPath)
 	}
-	rawImagePath, err := darwinProcessImage(pid)
-	if err != nil {
-		return darwinProcessIdentity{}, err
-	}
-	imagePath, err := normalizeDarwinExecutablePath(rawImagePath)
-	if err != nil {
-		// A package upgrade can unlink the old image while the daemon is still
-		// running. The PID record already contains the canonical path captured
-		// at startup, and proc_pidpath returns the kernel's image path, so retain
-		// that absolute identity when there is no longer a file to resolve.
-		imagePath, err = filepath.Abs(rawImagePath)
-		if err != nil {
-			return darwinProcessIdentity{}, fmt.Errorf("cannot resolve process executable: %w", err)
-		}
-		imagePath = filepath.Clean(imagePath)
-	}
 	identity := darwinProcessIdentity{
 		uid:       kinfo.Eproc.Ucred.Uid,
-		path:      imagePath,
 		startSec:  kinfo.Proc.P_starttime.Sec,
 		startUsec: kinfo.Proc.P_starttime.Usec,
+	}
+	startTimeMatches := expectedStartTime != 0 && darwinIdentityStartTime(identity) == expectedStartTime
+	identity.path, err = darwinProcessImage(pid, expectedPath, startTimeMatches)
+	if err != nil {
+		return darwinProcessIdentity{}, err
 	}
 	if !darwinIdentityMatches(identity.uid, uint32(os.Geteuid()), identity.path, expectedPath) {
 		return darwinProcessIdentity{}, errors.New("process executable or owner does not match recorded termp daemon")
@@ -137,19 +137,42 @@ func validatedDarwinIdentity(pid int, expectedPath string) (darwinProcessIdentit
 	return identity, nil
 }
 
-func darwinProcessImage(pid int) (string, error) {
-	if path, err := darwinKernelProcessImage(pid); err == nil && path != "" {
+// darwinProcessImage returns the path to compare with expectedPath. The kernel's
+// image path is direct evidence, but it has none once the image is deleted and
+// it follows renames, so any other answer falls back to the path the process
+// was started by.
+func darwinProcessImage(pid int, expectedPath string, startTimeMatches bool) (string, error) {
+	if path, err := darwinKernelProcessImage(pid); err == nil && path == expectedPath {
 		return path, nil
 	}
 	procArgs, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		return "", fmt.Errorf("cannot determine process image: %w", err)
 	}
-	path, ok := darwinExecutableFromProcArgs(procArgs)
+	startedBy, ok := darwinExecutableFromProcArgs(procArgs)
 	if !ok {
 		return "", errors.New("cannot parse process image")
 	}
-	return path, nil
+	resolved, err := normalizeDarwinExecutablePath(startedBy)
+	if err != nil {
+		// A package upgrade can unlink the old image while the daemon is still
+		// running; the path it was started by then no longer resolves.
+		absolute, err := filepath.Abs(startedBy)
+		if err != nil {
+			return "", fmt.Errorf("cannot resolve process executable: %w", err)
+		}
+		return absolute, nil
+	}
+	// Homebrew deletes the recorded binary and points the symlink the daemon was
+	// started by at the new version. Accept that only when the start time matches
+	// the record, the recorded binary is gone and the symlink now leads to this
+	// very executable (#717).
+	if _, err := os.Lstat(expectedPath); startTimeMatches && errors.Is(err, os.ErrNotExist) {
+		if current, err := currentProcessExecutablePath(); err == nil && resolved == current {
+			return expectedPath, nil
+		}
+	}
+	return resolved, nil
 }
 
 func normalizeDarwinExecutablePath(path string) (string, error) {
@@ -167,7 +190,7 @@ func darwinKernelProcessImage(pid int) (string, error) {
 		procPIDPathMaxSize  = 4 * 1024
 	)
 	buffer := make([]byte, procPIDPathMaxSize)
-	length, _, errno := syscall.Syscall6(
+	_, _, errno := syscall.Syscall6(
 		//lint:ignore SA1019 x/sys has no libSystem wrapper for proc_pidpath.
 		unix.SYS_PROC_INFO,
 		procInfoCallPIDInfo,
@@ -180,14 +203,10 @@ func darwinKernelProcessImage(pid int) (string, error) {
 	if errno != 0 {
 		return "", errno
 	}
-	if length == 0 || length > uintptr(len(buffer)) {
+	// The raw syscall returns 0, not a length, for this flavor.
+	length := bytes.IndexByte(buffer, 0)
+	if length <= 0 {
 		return "", errors.New("kernel returned an invalid process image")
-	}
-	if end := bytes.IndexByte(buffer[:length], 0); end >= 0 {
-		length = uintptr(end)
-	}
-	if length == 0 {
-		return "", errors.New("kernel returned an empty process image")
 	}
 	return string(buffer[:length]), nil
 }

@@ -34,6 +34,9 @@ func processLooksLikeTermpAtPath(pid int, expectedPath string) bool {
 	return validateOtherProcess(pid, expectedPath) == nil
 }
 
+// processIsUpgradedDaemon is always false: Homebrew does not run here.
+func processIsUpgradedDaemon(int, string, uint64) bool { return false }
+
 func currentProcessExecutablePath() (string, error) {
 	current, err := os.Executable()
 	if err != nil {

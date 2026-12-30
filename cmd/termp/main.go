@@ -2197,12 +2197,13 @@ var lookupProcessStartTime = processStartTime
 // which still requires same-user ownership and an executable image path
 // matching the record, so a wrongly authorized victim is bounded to another
 // termp process at the recorded path, not an arbitrary process (issue #560).
+// processIsUpgradedDaemon checks the start time itself and has no such fallback.
 func processIdentityMatches(pid int, expectedStartTime uint64, expectedPath string, alive func(int) bool, looksLikeTermp func(int, string) bool) bool {
-	if pid <= 0 || !alive(pid) || !looksLikeTermp(pid, expectedPath) {
+	if pid <= 0 || expectedStartTime == 0 || !alive(pid) {
 		return false
 	}
-	if expectedStartTime == 0 {
-		return false
+	if !looksLikeTermp(pid, expectedPath) {
+		return processIsUpgradedDaemon(pid, expectedPath, expectedStartTime)
 	}
 	actualStartTime, err := lookupProcessStartTime(pid)
 	if err != nil {
