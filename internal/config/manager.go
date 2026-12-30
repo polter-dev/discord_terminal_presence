@@ -337,8 +337,12 @@ func (m *Manager) reportWatchFailure(err error) {
 	}
 }
 
+// configCheckInterval bounds how long a repointed config link goes unnoticed.
+const configCheckInterval = time.Second
+
 // Watch reloads config changes until ctx is cancelled.
 func (m *Manager) Watch(ctx context.Context) error {
+	last := statConfig(m.path) // before the watcher, so a change in between is still seen
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return err
@@ -350,7 +354,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 	}
 	// A symlinked config is saved in its target's directory (#638), which inotify
 	// on the link's directory never sees, so watch the target too.
-	// shortcut: resolved once per Watch, so retargeting the link to another directory goes unseen until restart.
+	// shortcut: resolved once per Watch; after the link moves, the check below finds edits, about 1 s later than an event.
 	target := filepath.Clean(m.path)
 	resolved, err := filepath.EvalSymlinks(m.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -371,6 +375,10 @@ func (m *Manager) Watch(ctx context.Context) error {
 
 	go func() {
 		defer watcher.Close()
+		// No event reports a link moved outside the watched directories, and kqueue reports
+		// no replaced link at all, so also check the file itself (#770).
+		ticker := time.NewTicker(configCheckInterval)
+		defer ticker.Stop()
 		for {
 			select {
 			case event, ok := <-watcher.Events:
@@ -381,8 +389,17 @@ func (m *Manager) Watch(ctx context.Context) error {
 					continue
 				}
 				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
+					last = statConfig(m.path) // before the reload, so a change during it is still seen
 					_ = m.Reload()
 				}
+			case <-ticker.C:
+				now := statConfig(m.path)
+				// A missing file is left to the events, as before.
+				if now == nil || os.SameFile(now, last) && now.ModTime().Equal(last.ModTime()) && now.Size() == last.Size() {
+					continue
+				}
+				last = now
+				_ = m.Reload()
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
@@ -394,6 +411,17 @@ func (m *Manager) Watch(ctx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+// statConfig returns nil when path resolves to no file.
+func statConfig(path string) os.FileInfo {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	// Windows reads the file's identity on first use, by path, which could then be the new file's.
+	_ = os.SameFile(info, info)
+	return info
 }
 
 // EnsureConfigDir creates the config directory for callers that want to watch before the file exists.

@@ -18,7 +18,7 @@ by stopping the pending loosening retry without resolving it (#553). `ValidateFe
 
 **Key files:** `internal/config/config.go` contains the schema, validation, platform-aware
 paths, annotated sample, initialization, load, and atomic save. `internal/config/manager.go`
-contains polling-based reload and config-directory setup.
+contains event-driven reload with a one-second file check (#770) and config-directory setup.
 
 **Invariants / gotchas:** A missing config loads defaults; invalid values return errors
 or documented warnings rather than silently changing privacy behavior. An existing
@@ -800,9 +800,7 @@ and accepts events named after either the link or the resolved target. Without t
 write-through save stopped hot reload on Linux. (On main, the rename over the link had
 fired an event there.) It also fixes the older Linux gap where editing the dotfiles file
 directly never reloaded. If adding the target directory fails, that failure is reported on
-the watcher-error channel and the link's directory is still watched, as before. The target
-is resolved once per Watch, so pointing the link at a different directory goes unseen
-until the watch restarts. `TestWatchReloadsAfterSaveThroughSymlinkedConfig` fails on Linux
+the watcher-error channel and the link's directory is still watched, as before. `TestWatchReloadsAfterSaveThroughSymlinkedConfig` fails on Linux
 without this change. It passes either way on macOS, so only the ubuntu CI job proves it.
 
 Since #689, when the link **dangles** at the start of Watch (`EvalSymlinks` returns
@@ -810,8 +808,8 @@ not-exist), the target comes from `danglingTarget`, the same helper `Save` uses,
 Save or editor that first creates the target reloads, and so do later edits. Before, only
 the link's directory was watched and the daemon ignored the config until restart. A plain
 missing config is not a link, so `danglingTarget` errors and only its own directory is
-watched, as before. A target whose directory does not exist yet is still not watched
-(`Save` refuses that case too); creating it later needs a restart.
+watched, as before. A target whose directory does not exist yet cannot be watched
+(`Save` refuses that case too); the check below (#770) sees it once it is created.
 `TestWatchReloadsAfterSaveThroughDanglingSymlink` (Unix-only) fails without this on macOS.
 
 Since #732, Watch also accepts events named `<link's directory>/<target's base name>`. When
@@ -824,6 +822,32 @@ unrelated file in the link's directory with the target's base name causes a redu
 reload, which is harmless. `TestWatchReloadsForEveryConfigLayout` (Unix-only) runs save by
 rename, edit in place, and delete and recreate for each layout. Its root is canonical on
 purpose, since macOS's `/var` link hides the bug.
+
+Since #770, Watch also `Stat`s the config path every `configCheckInterval` (1 s), because
+events miss a change of *which file* the path resolves to. On macOS, fsnotify's kqueue
+backend opens the link's old target and never reports a name it has already seen, so a
+replaced `config.toml` link gave no event; and on every OS a moved folder link or middle
+link lies outside the watched directories. When the file's identity, modification time or
+size differs from the last one handled, the check reloads once. Events record the `Stat`
+before they reload, so an ordinary edit is not normally reloaded again by the check.
+
+The fsnotify watcher is never closed or reopened while the daemon runs, on purpose:
+fsnotify v1.10.1's kqueue `Close` can close a descriptor twice when it overlaps the handling
+of a delete, which in a daemon could hit an unrelated file. So after a repoint the check, not
+events, finds edits of the new file (within about 1 s). An edit of the old file may still
+cause a reload through the old watch; it loads the file the path leads to now, so nothing changes.
+
+A path that does not `Stat` (missing, dangling, a link loop) is not a change for the check.
+A vanished config is event-driven as before: where an event arrives, the reload yields the
+missing-file defaults through the loosening horizon; where none does, the last config stays
+until the path resolves again. That is so when the link itself is removed on macOS, and,
+accepted on purpose, when the new target of a repointed link (or its folder) is removed: it
+keeps what the user last chose instead of defaults that turn presence back on. Known gaps: a
+file replaced by one with the same inode, time and size is not noticed; and the removed new
+target behaves this way on Linux and Windows only when it lies outside the originally watched
+folders (inside them its removal gives an event). `TestWatchFollowsRepointedConfig`,
+`TestWatchKeepsConfigWhenRepointedTargetDisappears` and `TestWatchSurvivesSelfLinkedConfig`
+run on all OSes; `TestWatchSurvivesConfigRepointedToFifo` is Unix-only.
 
 Until #573, `privacyPosture` covered only `enabled`, `show_directory`,
 `directory_basename_only`, and the directory allowlist. `display.collection` and

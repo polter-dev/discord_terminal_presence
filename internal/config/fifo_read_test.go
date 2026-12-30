@@ -7,6 +7,7 @@
 package config
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -137,4 +138,46 @@ func TestSymlinkToFifoConfigPathDoesNotHang(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("UNBOUNDED: LoadPathReadOnly on a symlink-to-FIFO config path did not return within 5s")
 	}
+}
+
+// #770: a running watch survives the config link pointing at a named pipe. The
+// last config stays, and the next good link is loaded.
+func TestWatchSurvivesConfigRepointedToFifo(t *testing.T) {
+	t.Parallel()
+	dir, other := t.TempDir(), t.TempDir()
+	link, work, private, fifo := filepath.Join(dir, "config.toml"), filepath.Join(other, "work.toml"), filepath.Join(other, "private.toml"), filepath.Join(other, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("named pipes unavailable here: %v", err)
+	}
+	for file, body := range map[string]string{work: "enabled = true\n", private: "enabled = false\n"} {
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlinkOrSkip(t, work, link)
+	manager := NewManagerPath(link)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := manager.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	relink := func(target string) {
+		t.Helper()
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, target, link)
+	}
+	// Every wait below has a deadline, so a watch blocked on the pipe fails the test instead of hanging it.
+	relink(fifo)
+	for deadline := time.Now().Add(10 * time.Second); manager.LastError() == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the pipe was not reported as a config error within 10s")
+		}
+	}
+	if cfg, _ := manager.Current(); !cfg.Enabled {
+		t.Error("the pipe replaced the last config")
+	}
+	relink(private)
+	awaitEnabled(t, manager, false, "repointing from the pipe to a good file")
 }

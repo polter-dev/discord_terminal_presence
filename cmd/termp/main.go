@@ -1112,7 +1112,7 @@ func retryConfigWatch(ctx context.Context, manager *config.Manager, path string,
 			// failure was already logged by startConfigWatchWithRetry.
 			if tryStartConfigWatch(ctx, manager, path, nil) {
 				log.Print("config watch recovered")
-				// manager.Watch only reacts to fsnotify events from here
+				// manager.Watch only reacts to changes from here
 				// on; it never loads the file that is already sitting on
 				// disk. In the #416 repro the user fixes the directory and
 				// drops in a valid config in one burst, before the watch
