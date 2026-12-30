@@ -152,6 +152,7 @@ Generate and install tab completion for your shell:
 
 ```sh
 # bash
+mkdir -p ~/.local/share/bash-completion/completions
 termp completion bash > ~/.local/share/bash-completion/completions/termp
 
 # zsh
@@ -159,6 +160,14 @@ termp completion zsh > ${fpath[1]}/_termp
 
 # fish
 termp completion fish > ~/.config/fish/completions/termp.fish
+```
+
+Bash loads that file by itself only through the bash-completion 2 package, which
+macOS's built-in bash 3.2 cannot use. Without that package, also add this line to
+`~/.bash_profile` (macOS) or `~/.bashrc` (Linux), then open a new terminal:
+
+```sh
+source ~/.local/share/bash-completion/completions/termp 2>/dev/null
 ```
 
 To enable completion only for the current session, use
