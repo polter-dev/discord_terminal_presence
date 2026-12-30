@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 // HomeDirFunc resolves the home directory used for an installation.
@@ -26,35 +28,55 @@ func DetectShell(shellEnv string) string {
 	}
 }
 
-// TargetPath returns the completion file that Install and Uninstall manage.
+// TargetPath returns the completion file that Install writes: the one the shell looks for.
 func TargetPath(shell string, homeDir HomeDirFunc) (string, error) {
+	path, _, err := completionPaths(shell, homeDir)
+	return path, err
+}
+
+// completionPaths returns the shell's completion file and the fixed path that
+// versions before #787 used. They differ only when an XDG variable moves the first.
+func completionPaths(shell string, homeDir HomeDirFunc) (path, old string, err error) {
 	if homeDir == nil {
-		return "", errors.New("resolve home directory: resolver is nil")
+		return "", "", errors.New("resolve home directory: resolver is nil")
 	}
 	home, err := homeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve home directory: %w", err)
+		return "", "", fmt.Errorf("resolve home directory: %w", err)
 	}
 	if home == "" {
-		return "", errors.New("resolve home directory: empty path")
+		return "", "", errors.New("resolve home directory: empty path")
 	}
 
 	switch shell {
 	case "bash":
-		return filepath.Join(home, ".local", "share", "bash-completion", "completions", "termp"), nil
+		base, file := filepath.Join(home, ".local", "share"), filepath.Join("bash-completion", "completions", "termp")
+		return filepath.Join(xdgDir("XDG_DATA_HOME", base), file), filepath.Join(base, file), nil
 	case "zsh":
-		return filepath.Join(home, ".zsh", "completions", "_termp"), nil
+		path = filepath.Join(home, ".zsh", "completions", "_termp")
+		return path, path, nil
 	case "fish":
-		return filepath.Join(home, ".config", "fish", "completions", "termp.fish"), nil
+		base, file := filepath.Join(home, ".config"), filepath.Join("fish", "completions", "termp.fish")
+		return filepath.Join(xdgDir("XDG_CONFIG_HOME", base), file), filepath.Join(base, file), nil
 	default:
-		return "", fmt.Errorf("unsupported shell %q (expected bash, zsh, or fish)", shell)
+		return "", "", fmt.Errorf("unsupported shell %q (expected bash, zsh, or fish)", shell)
 	}
 }
 
+// xdgDir returns the folder an XDG variable names, or fallback when the value is
+// empty or relative: the XDG specification makes both invalid.
+func xdgDir(variable, fallback string) string {
+	if dir := os.Getenv(variable); filepath.IsAbs(dir) {
+		return dir
+	}
+	return fallback
+}
+
 // Install writes script to the shell's autoload location, replacing any
-// previous termp completion file. It returns the exact path modified.
+// previous termp completion file, including one at the path earlier versions
+// used. It returns the exact path written.
 func Install(shell, script string, homeDir HomeDirFunc) ([]string, error) {
-	path, err := TargetPath(shell, homeDir)
+	path, old, err := completionPaths(shell, homeDir)
 	if err != nil {
 		return nil, err
 	}
@@ -90,23 +112,48 @@ func Install(shell, script string, homeDir HomeDirFunc) ([]string, error) {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return nil, fmt.Errorf("replace completion file %s: %w", path, err)
 	}
+	if err := removeOldCopy(path, old); err != nil {
+		return nil, fmt.Errorf("installed %s, but could not remove the old copy: %w", path, err)
+	}
 	return []string{path}, nil
 }
 
-// Uninstall removes exactly the completion file managed by Install. If it is
-// already absent, Uninstall succeeds and reports no modified paths.
+// removeOldCopy removes a regular file at old unless it is the installed file
+// itself, reached through a linked folder.
+func removeOldCopy(path, old string) error {
+	oldInfo, err := os.Lstat(old)
+	if err != nil || !oldInfo.Mode().IsRegular() {
+		return nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil || os.SameFile(info, oldInfo) {
+		return err
+	}
+	return os.Remove(old)
+}
+
+// Uninstall removes the completion file managed by Install and one at the path
+// earlier versions used. Absent files are ignored. It returns every path removed,
+// also when it returns an error.
 func Uninstall(shell string, homeDir HomeDirFunc) ([]string, error) {
-	path, err := TargetPath(shell, homeDir)
+	path, old, err := completionPaths(shell, homeDir)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Remove(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("remove completion file %s: %w", path, err)
+	candidates := []string{path}
+	if old != path {
+		candidates = append(candidates, old)
 	}
-	return []string{path}, nil
+	var removed []string
+	var removeErrors []error
+	for _, candidate := range candidates {
+		if err := os.Remove(candidate); err == nil {
+			removed = append(removed, candidate)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			removeErrors = append(removeErrors, fmt.Errorf("remove completion file %s: %w", candidate, err))
+		}
+	}
+	return removed, errors.Join(removeErrors...)
 }
 
 // UninstallAll removes the completion files managed by Install for every
@@ -118,7 +165,6 @@ func UninstallAll(homeDir HomeDirFunc) ([]string, error) {
 		paths, err := Uninstall(shell, homeDir)
 		if err != nil {
 			uninstallErrors = append(uninstallErrors, fmt.Errorf("%s: %w", shell, err))
-			continue
 		}
 		removed = append(removed, paths...)
 	}
@@ -136,9 +182,29 @@ func Note(shell string) string {
 			"macOS's built-in bash cannot use that package. Without it, add this line to\n" +
 			"~/.bashrc on Linux, or on macOS to the first of ~/.bash_profile, ~/.bash_login\n" +
 			"and ~/.profile that exists (~/.bash_profile if none), then open a new terminal:\n" +
-			"source ~/.local/share/bash-completion/completions/termp 2>/dev/null"
+			"source " + bashSourcePath() + " 2>/dev/null"
 	case "zsh":
 		return "If needed, add `fpath=(~/.zsh/completions $fpath)` to ~/.zshrc before compinit."
 	}
 	return ""
+}
+
+var needsQuoting = regexp.MustCompile(`[^\pL\pN/._:-]`)
+
+// bashSourcePath returns the installed bash file as a shell word, shortened to ~/ under home.
+func bashSourcePath() string {
+	path, old, err := completionPaths("bash", os.UserHomeDir)
+	if err != nil || path == old {
+		return "~/.local/share/bash-completion/completions/termp"
+	}
+	prefix := ""
+	if home, err := os.UserHomeDir(); err == nil {
+		if rel, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(rel) {
+			prefix, path = "~/", rel
+		}
+	}
+	if needsQuoting.MatchString(path) {
+		path = "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+	}
+	return prefix + path
 }

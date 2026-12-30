@@ -162,6 +162,10 @@ termp completion zsh > ${fpath[1]}/_termp
 termp completion fish > ~/.config/fish/completions/termp.fish
 ```
 
+If `XDG_DATA_HOME` (bash) or `XDG_CONFIG_HOME` (fish) is set to an absolute path,
+the shell looks there instead: use it in place of `~/.local/share` or `~/.config`
+in the commands above and the line below. `termp setup` does this for you.
+
 Bash loads that file by itself only through the bash-completion 2 package, which
 macOS's built-in bash 3.2 cannot use. Without that package, also add this line to
 `~/.bashrc` on Linux, or on macOS to the first of `~/.bash_profile`,
