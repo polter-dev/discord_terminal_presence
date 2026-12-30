@@ -168,6 +168,13 @@ see above.
 
 Homebrew-owned installs delegate to `brew upgrade polter-dev/tap/termp` without `--cask`;
 Homebrew resolves that fully qualified token to the Cask published by GoReleaser.
+`ExecRunner` runs the `brew` on `PATH`; when there is none it runs `<prefix>/bin/brew`,
+with the prefix taken from the running executable's own Caskroom or Cellar path. launchd
+starts the daemon with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, and a systemd user unit
+usually has no Homebrew folder either, so the bare name made every automatic update fail
+(#708). Printed commands keep the bare name. *Limit:* install detection still learns a
+non-standard prefix only from `brew --prefix`, so with a service `PATH` such an install
+is detected as generic and never reaches this fallback.
 
 **Depends on / used by:** Standard library only. `cmd/termp` uses it for status, version,
 interactive updates, notices, and opt-in daemon-start automation.

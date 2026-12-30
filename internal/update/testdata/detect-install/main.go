@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
@@ -22,6 +23,12 @@ func main() {
 			// assert the manager termp would actually pick, rather than
 			// only asserting the broader install method (#406).
 			fmt.Println(updatepkg.DetectRPMManager())
+			return
+		case "homebrew-update":
+			// Runs the updater the way the daemon does for a Homebrew install (#708).
+			if err := updatepkg.PerformUpdate(context.Background(), updatepkg.InstallHomebrew, "v99.0.0", nil, nil, os.Stdout, os.Stderr); err != nil {
+				log.Fatal(err)
+			}
 			return
 		}
 	}

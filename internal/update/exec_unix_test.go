@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"testing"
@@ -79,4 +81,58 @@ func TestAutomaticExecRunnerCancellationKillsInstallerProcessGroup(t *testing.T)
 func processExists(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// TestHomebrewUpdateFindsBrewWithServicePath runs a real binary from a Homebrew
+// layout with the PATH launchd gives a service, which has no Homebrew folder (#708).
+func TestHomebrewUpdateFindsBrewWithServicePath(t *testing.T) {
+	const servicePath = "/usr/bin:/bin:/usr/sbin:/sbin"
+	built := filepath.Join(t.TempDir(), "termp")
+	if output, err := exec.Command("go", "build", "-o", built, "./testdata/detect-install").CombinedOutput(); err != nil {
+		t.Fatalf("build helper: %v\n%s", err, output)
+	}
+	binary, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, installed string
+		brewOnPath      bool
+		want            string
+	}{
+		{name: "cask", installed: "Caskroom/termp/1.2.3/termp", want: "owner upgrade polter-dev/tap/termp\n"},
+		{name: "formula", installed: "Cellar/termp/1.2.3/bin/termp", want: "owner upgrade polter-dev/tap/termp\n"},
+		{name: "brew on PATH", installed: "Caskroom/termp/1.2.3/termp", brewOnPath: true, want: "path upgrade polter-dev/tap/termp\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			write := func(name string, content []byte) string {
+				path := filepath.Join(root, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, content, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			installed := write(filepath.Join("prefix", tt.installed), binary)
+			write("prefix/bin/brew", []byte("#!/bin/sh\necho owner \"$@\"\n"))
+			path := servicePath
+			if tt.brewOnPath {
+				path = filepath.Dir(write("stubs/brew", []byte("#!/bin/sh\necho path \"$@\"\n"))) + ":" + path
+			}
+			// The service definition records the link, not the versioned file.
+			link := filepath.Join(root, "prefix/bin/termp")
+			if err := os.Symlink(installed, link); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(link, "homebrew-update")
+			cmd.Env = []string{"HOME=" + root, "TMPDIR=" + root, "PATH=" + path}
+			output, err := cmd.CombinedOutput()
+			if err != nil || string(output) != tt.want {
+				t.Fatalf("automatic Homebrew update error = %v, output:\n%swant:\n%s", err, output, tt.want)
+			}
+		})
+	}
 }
