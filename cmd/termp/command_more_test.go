@@ -1068,12 +1068,6 @@ func realFishOptions(t *testing.T) func(before string) []string {
 	}
 }
 
-// fishKnownFailures lists words the fish script offers although the command rejects them.
-// The test fails when one is no longer offered, so a fix has to remove its line.
-var fishKnownFailures = []struct{ issue, command, action, words string }{
-	{issue: "#711", command: "completion", action: "uninstall", words: "--all --yes --force"},
-}
-
 // shellOptions runs the generated bash or zsh function with the cursor on an empty word
 // between before and after, and returns what it offers.
 func shellOptions(t *testing.T, shell, script, before, after string) []string {
@@ -1126,6 +1120,7 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 			for _, tt := range []struct{ before, after, want string }{
 				{before: "", want: topLevel},
 				{before: "uninstall", want: "--all --yes --force -h --help"},
+				{before: "autostart uninstall", want: "--all --yes --force -h --help"},
 				{before: "start", want: "-f --foreground -d --detach -v --verbose -h --help"},
 				{before: "completion", want: first},
 				{before: "completion", after: "bash", want: first},
@@ -1146,16 +1141,13 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 				if shell == "zsh" && tt.before == "" {
 					continue // _arguments works only inside a live zsh completion
 				}
+				if shell != "fish" && tt.before == "autostart uninstall" {
+					continue // the bash and zsh scripts do not complete this action's flags
+				}
 				want := strings.Fields(tt.want)
 				var offered []string
 				if shell == "fish" {
 					offered = fishOffers(tt.before) // fish conditions only see words before the cursor
-					for _, known := range fishKnownFailures {
-						if strings.HasPrefix(tt.before, known.command) && strings.Contains(tt.before, known.action) {
-							t.Logf("expected failure %s: termp %s [TAB] offers %s", known.issue, tt.before, known.words)
-							want = append(want, strings.Fields(known.words)...)
-						}
-					}
 				} else {
 					offered = shellOptions(t, shell, script, tt.before, tt.after)
 				}
