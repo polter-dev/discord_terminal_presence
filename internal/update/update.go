@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -1387,6 +1388,17 @@ func isDirectChildOf(path, dir, goos string) bool {
 		return false
 	}
 	return os.SameFile(parentInfo, dirInfo)
+}
+
+// pseudoVersion matches the end of the versions Go makes up for untagged commits.
+var pseudoVersion = regexp.MustCompile(`[-.]\d{14}-[0-9A-Za-z]+$`)
+
+// IsReleaseModuleVersion reports whether a module version from the build info
+// names a release tag, pre-releases included. "(devel)", pseudo-versions and
+// anything with a "+" suffix (+dirty, +incompatible) are not releases.
+func IsReleaseModuleVersion(version string) bool {
+	return strings.HasPrefix(version, "v") && !strings.Contains(version, "+") &&
+		!pseudoVersion.MatchString(version) && validReleaseTag(version)
 }
 
 // IsNewer reports whether latest has greater semantic-version precedence than

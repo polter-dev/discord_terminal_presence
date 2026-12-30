@@ -247,6 +247,26 @@ update behavior that is not currently running. `runAutomaticUpdateWithStatePathF
 (cmd/termp/update.go) additionally erases the stale record outright rather than leaving
 the stale JSON sitting in the cache indefinitely.
 
+**Copies built by `go install` (#762).** `go install module@vX.Y.Z` stamps no version; the
+release is only in the build info. `main` sets `version` from it once (`releaseVersion`), so
+the checker, `termp update`, the daemon, its log line and `termp status` all see the release
+`termp version` shows, and sets `builtFromSource`. A stamped version always wins. Which module
+versions count is `updatepkg.IsReleaseModuleVersion`, see [`update.md`](update.md); any other
+build stays `dev` and is refused. A clean `go build` at a release tag counts as that release.
+On these copies `auto_update` runs `go install`, but only if the daemon finds `go`, which a
+login service usually does not:
+
+| Daemon with `auto_update` on | `Automatic` row |
+|---|---|
+| binary in a known Go bin directory, `go` found | as for any other method |
+| the same, no `go` on `PATH` | `failed`: `exec: "go": executable file not found`, run `termp update` manually |
+| Go bin directory set only in the shell (`GOBIN`, `GOPATH`), so detected as generic | `skipped` (`automaticSourceBuildError`), run `termp update` manually |
+
+termp does not look for a Go toolchain elsewhere: unlike `brew` (#708), its path does not
+follow from the executable's. The skip keeps `install.sh` from replacing a source build
+unattended; `termp update` typed on a copy outside the Go bin directories does use it.
+Pinned by `cmd/termp/go_install_version_test.go`.
+
 **Update-check opt-outs (#463).** There are two, and since #463 they are *exactly*
 equivalent in effect:
 

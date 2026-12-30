@@ -42,6 +42,10 @@ var (
 	commit  = "none"
 	date    = "unknown"
 	verbose bool
+
+	// builtFromSource marks a release that `go install` built: its version
+	// comes from the build info.
+	builtFromSource bool
 )
 
 const (
@@ -97,6 +101,9 @@ var commandHelp = []struct {
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.SetPrefix("termp: ")
+	stamped := version
+	version = releaseVersion(stamped, debug.ReadBuildInfo)
+	builtFromSource = version != stamped
 
 	command, args, showVersion, err := parseRoot(os.Args[1:])
 	if err != nil {
@@ -421,6 +428,18 @@ func resolveVersionInfo(stampedVersion, stampedCommit, stampedDate string, readB
 		}
 	}
 	return info
+}
+
+// releaseVersion returns the stamped version or, for a copy built by
+// `go install module@vX.Y.Z`, which stamps none, the release it was built from.
+func releaseVersion(stamped string, readBuildInfo buildInfoReader) string {
+	if stamped != "dev" {
+		return stamped
+	}
+	if info, ok := readBuildInfo(); ok && info != nil && updatepkg.IsReleaseModuleVersion(info.Main.Version) {
+		return info.Main.Version
+	}
+	return stamped
 }
 
 func shortRevision(revision string) string {
