@@ -38,6 +38,15 @@ const (
 	// path (#497). Dots in keys and table headers nest tables at the same
 	// cost, so they are held to the same limit, counted separately (#737).
 	maxTOMLNestingDepth = 100
+	// maxTOMLKeyBytes bounds the key text the decoder has to build. It stores
+	// the full path again for every key and bracket under a table, so one long
+	// name above many short keys costs their product (#751). The most expensive
+	// document found under this limit peaks near 320 MB. Configs made only of
+	// documented settings stay under it even at maxConfigFileSize.
+	maxTOMLKeyBytes = 32 << 20
+	// tomlKeySegmentBytes is the decoder's own overhead per path segment: a
+	// 16-byte string header and 25 bytes reserved by toml.Key.String.
+	tomlKeySegmentBytes = 40
 )
 
 const BuiltInFallbackMessage = "Working on something"
@@ -747,14 +756,14 @@ func provisionalConfigSnapshot(candidate, accepted fileSnapshot) bool {
 // wrong-typed values, and failed semantic validation are real config errors
 // that must still surface, not evidence of a write in flight.
 //
-// It rejects excessively deep nesting before ever calling
-// toml.Decode: BurntSushi/toml v1.6.0 decodes deeply-nested inline
+// It rejects excessively deep nesting and overlong key paths before ever
+// calling toml.Decode: BurntSushi/toml v1.6.0 decodes deeply-nested inline
 // tables/arrays in O(n^2), so a syntactically valid but pathologically
 // nested document can hang the decoder well within the 1 MiB file-size cap
-// (#497). tomlNestingTooDeep is an O(n) byte scan and runs first so this
+// (#497). checkTOMLCost is an O(n) byte scan and runs first so this
 // probe can never itself hang.
 func parsesAsTOML(data []byte) bool {
-	if tomlNestingTooDeep(data) {
+	if checkTOMLCost(data) != nil {
 		return false
 	}
 	var probe map[string]any
@@ -766,9 +775,14 @@ func parsesAsTOML(data []byte) bool {
 // nesting exceeds maxTOMLNestingDepth, before any decode is attempted.
 var errConfigNestingTooDeep = errors.New("config nesting too deep")
 
-// tomlNestingTooDeep reports whether data's maximum inline-table/array
-// bracket nesting depth (`{`/`[`), or the number of dots along any one path of
-// nested keys (`a.b.c`), exceeds maxTOMLNestingDepth. It is an O(n)
+// errConfigKeysTooLong is returned when a config's key paths add up to more
+// than maxTOMLKeyBytes, before any decode is attempted.
+var errConfigKeysTooLong = errors.New("config key names too long: a long table or key name counts again for every key under it")
+
+// checkTOMLCost returns errConfigNestingTooDeep when data's maximum
+// inline-table/array bracket nesting depth (`{`/`[`), or the number of dots
+// along any one path of nested keys (`a.b.c`), exceeds maxTOMLNestingDepth, and
+// errConfigKeysTooLong when its key paths exceed maxTOMLKeyBytes. It is an O(n)
 // byte scan, run before any TOML decode, so a pathologically nested but
 // syntactically valid document (#497) is rejected in linear time instead of
 // reaching BurntSushi/toml's O(n^2) decode path.
@@ -778,7 +792,7 @@ var errConfigNestingTooDeep = errors.New("config nesting too deep")
 // ("""...""") and multiline-literal (delimited by three apostrophes) string
 // states, and a '#'
 // comment running to end of line, all while outside any string.
-func tomlNestingTooDeep(data []byte) bool {
+func checkTOMLCost(data []byte) error {
 	const (
 		stateDefault = iota
 		stateComment
@@ -794,6 +808,18 @@ func tomlNestingTooDeep(data []byte) bool {
 	// dotsAt[d] is the dot count where the bracket at depth d opened. A comma or
 	// newline returns to it, so sibling keys and float values do not add up.
 	var dotsAt [maxTOMLNestingDepth + 1]int
+	// table is the cost of the open table header, path that of the keys under it
+	// (pathAt mirrors dotsAt), and total what the decoder has had to build so far.
+	table, path, total := 0, 0, 0
+	var pathAt [maxTOMLNestingDepth + 1]int
+	keyStart, header := 0, false
+	// endKey adds the key that ends at end. The decoder walks the whole path
+	// once per dotted segment.
+	endKey := func(end int) {
+		segments := dots - dotsAt[depth] + 1
+		path += end - keyStart + segments*tomlKeySegmentBytes
+		total += segments * (table + path)
+	}
 	n := len(data)
 	for i := 0; i < n; i++ {
 		c := data[i]
@@ -817,28 +843,44 @@ func tomlNestingTooDeep(data []byte) bool {
 					state = stateLiteralString
 				}
 			case '{', '[':
+				if depth == 0 {
+					// No key yet on this line, so this opens a table header.
+					header = path == 0
+				}
 				depth++
 				if depth > maxTOMLNestingDepth {
-					return true
+					return errConfigNestingTooDeep
 				}
-				dotsAt[depth] = dots
+				dotsAt[depth], pathAt[depth] = dots, path
+				keyStart = i + 1
+				total += table + path
+			case '=':
+				endKey(i)
 			case '}', ']':
+				if header {
+					header = false
+					table, path = 0, 0
+					endKey(i)
+					table = path
+				}
 				if depth > 0 {
-					dots = dotsAt[depth]
+					dots, path = dotsAt[depth], pathAt[depth]
 					depth--
 				}
 			case '.':
 				dots++
 				if dots > maxTOMLNestingDepth {
-					return true
+					return errConfigNestingTooDeep
 				}
 			case ',', '\n':
-				dots = dotsAt[depth]
+				dots, path = dotsAt[depth], pathAt[depth]
+				keyStart = i + 1
 			}
 		case stateComment:
 			if c == '\n' {
 				state = stateDefault
-				dots = dotsAt[depth]
+				dots, path = dotsAt[depth], pathAt[depth]
+				keyStart = i + 1
 			}
 		case stateBasicString:
 			switch c {
@@ -891,8 +933,11 @@ func tomlNestingTooDeep(data []byte) bool {
 				i = j - 1
 			}
 		}
+		if total > maxTOMLKeyBytes {
+			return errConfigKeysTooLong
+		}
 	}
-	return false
+	return nil
 }
 
 // settledConfigSnapshot waits for two consecutive reads of path to agree
@@ -1093,8 +1138,8 @@ func loadSnapshotWithMetadata(path string, snap fileSnapshot) (Config, bool, err
 		CTA:                  cfg.CTA,
 		Tools:                cfg.Tools,
 	}
-	if tomlNestingTooDeep(data) {
-		return invalidFallbackWithPath(path), false, errConfigNestingTooDeep
+	if err := checkTOMLCost(data); err != nil {
+		return invalidFallbackWithPath(path), false, err
 	}
 	meta, err := toml.Decode(string(data), &raw)
 	if err != nil {

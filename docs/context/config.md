@@ -69,12 +69,12 @@ an unbounded wait. `settledConfigSnapshotUntilWith` memoises the provisional ver
 distinct candidate so the probe runs once per candidate, not once per poll.
 
 Both `parsesAsTOML` and the real decode in `loadSnapshotWithMetadata` run
-`tomlNestingTooDeep` first and never call `toml.Decode` on bytes that fail it. This closes
+`checkTOMLCost` first and never call `toml.Decode` on bytes that fail it. This closes
 #497: BurntSushi/toml v1.6.0 decodes deeply-nested inline tables/arrays in O(n^2), so a
 syntactically valid `x = {a={a=...N...}}` document nested ~15000 levels deep (~58KB, well
 under the 1 MiB `maxConfigFileSize` cap) took ~18s to decode with no deadline — hanging the
 `parsesAsTOML` probe, `LoadPath`/`LoadPathReadOnly`, and the live daemon's `Manager.Reload`
-alike. `tomlNestingTooDeep` is an O(n) byte scan of the raw config bytes that tracks the
+alike. `checkTOMLCost` is an O(n) byte scan of the raw config bytes that tracks the
 current bracket-nesting depth of `{`/`[` while a small state machine skips brackets found
 inside basic (`"..."`, with backslash escapes), literal (`'...'`), multiline-basic
 (`"""..."""`), and multiline-literal (`'''...'''`) strings, and inside `#` comments. Any
@@ -91,7 +91,24 @@ and gigabytes to decode. The count carries into nested brackets, because
 `{a.a...={a.a...=` is deep even when each key is short, and a comma or newline returns it to
 its value at the enclosing bracket, so sibling keys and floats do not add up. Dots and
 brackets are counted separately so that a float inside arrays nested to the limit still
-loads. The guard bounds nesting only, not key length.
+loads.
+
+Since #751 the same scan also bounds the key text the decoder has to build, because
+BurntSushi/toml stores the full key path again for every key, `{` and `[` under a table, and
+walks it once per segment of a dotted key. A 20 KB table name above 4000 `1=1` lines (47 KB)
+allocated 316 MB, and 200 KB passed 1.5 GB. Each key or header adds (its segments) x (its
+full path: header, enclosing keys and itself, plus 40 bytes of decoder overhead per segment),
+and each bracket adds its path once. A total above `maxTOMLKeyBytes` (32 MiB) fails with
+`errConfigKeysTooLong`. This is a budget rather than a maximum key length on purpose: a length
+limit high enough for any real quoted id still costs hundreds of megabytes times 170,000
+keys, while a budget lets a single very long key load when little sits under it. String
+values never count. Whitespace around a key does. Configs of documented settings alone fit
+at the full 1 MiB (`TestRealisticConfigsStayWithinKeyLimit`). Cost is still a product below
+the limit, but capped: the worst document found (a name of backslashes, which the decoder
+escapes for every key) takes about 0.3 s, 800 MB of total allocation and a 320 MB peak on
+macOS arm64. Before it, 99 dots in one header with 1 MiB of short keys, allowed by the
+nesting limit, allocated 2.1 GB. To fuzz this part usefully, lower `maxTOMLKeyBytes` to
+about 900 locally, since random inputs never reach 32 MiB.
 
 Until #574, the two multiline-string exits assumed the closing delimiter was always the
 literal three bytes at the position of the first `"` or `'` found, advancing the scan by
@@ -105,7 +122,7 @@ full run of consecutive quote characters at the closing position; a run of three
 closes the string on its last three quotes (any leading quotes in the run are literal
 content, matching the spec), and a run of fewer than three cannot close and is skipped as
 content. `FuzzTomlNestingTooDeep` (`internal/config/toml_nesting_quote_test.go`) checks
-`tomlNestingTooDeep` against an independently written reference scanner; a 30s run found
+`checkTOMLCost` against an independently written reference scanner; a 30s run found
 no divergence beyond the known bypass the fix and its regression tests already cover.
 
 If a provisional candidate changes during that budget, `Manager.Reload` leaves last-good
