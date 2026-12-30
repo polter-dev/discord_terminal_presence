@@ -1928,7 +1928,7 @@ func TestUpdateNoticeUsesMethodSpecificGuidance(t *testing.T) {
 				Method:   updatepkg.InstallHomebrew,
 				Guidance: updatepkg.Guidance{Text: updatepkg.BrewCommand, Runnable: true},
 			},
-			want: "Update available: v0.1.0 -> v0.1.1\n\nRun:\n  " + updatepkg.BrewCommand + "\n",
+			want: "Update available: v0.1.0 -> v0.1.1\n\nRun:\n  brew update && brew upgrade polter-dev/tap/termp\n",
 		},
 		{
 			name: "go",
@@ -2029,7 +2029,7 @@ func TestDisplayValueRestoresNAPlaceholderAfterTrailingNewline(t *testing.T) {
 }
 
 func TestWrappedUpdateCommandsRemainCopyPasteable(t *testing.T) {
-	for _, command := range []string{updatepkg.BrewCommand, updatepkg.GoCommand("v1.1.0"), updatepkg.GenericCommand("v1.1.0")} {
+	for _, command := range []string{updatepkg.BrewRefreshCommand, updatepkg.GoCommand("v1.1.0"), updatepkg.GenericCommand("v1.1.0")} {
 		for _, width := range []int{20, 40, 80} {
 			wrapped := strings.Join(wrapShellCommand(command, width), "\n")
 			if got := strings.ReplaceAll(wrapped, "\\\n", ""); got != command {

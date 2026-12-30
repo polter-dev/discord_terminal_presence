@@ -2387,11 +2387,17 @@ func automaticUpdateFailure(path, current string) string {
 	if attempt.Skipped {
 		outcome = "skipped"
 	}
-	return fmt.Sprintf("%s for %s at %s: %s; run `termp update` manually",
+	advice := "`termp update` manually"
+	// The install method is checked second: detecting it can run other programs.
+	if installerChangedNothing(attempt.Error) && releaseChecker.DetectInstall() == updatepkg.InstallHomebrew {
+		advice = "`" + updatepkg.BrewRefreshCommand + "`"
+	}
+	return fmt.Sprintf("%s for %s at %s: %s; run %s",
 		outcome,
 		attempt.Target,
 		attempt.AttemptedAt.Local().Format(time.RFC3339),
 		attempt.Error,
+		advice,
 	)
 }
 
