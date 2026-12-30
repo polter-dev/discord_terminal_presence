@@ -1014,11 +1014,14 @@ func fishOptions(script string, before []string) []string {
 				options = append(options, "--"+fields[i+1])
 			}
 		}
+		if _, words, ok := strings.Cut(action, " -a "); ok && matches {
+			options = append(options, strings.Fields(strings.Trim(words, "'"))...)
+		}
 	}
 	return options
 }
 
-// shellOptions runs the generated bash or zsh function with the cursor on "-"
+// shellOptions runs the generated bash or zsh function with the cursor on an empty word
 // between before and after, and returns what it offers.
 func shellOptions(t *testing.T, shell, script, before, after string) []string {
 	t.Helper()
@@ -1026,12 +1029,12 @@ func shellOptions(t *testing.T, shell, script, before, after string) []string {
 	if err != nil || runtime.GOOS == "windows" {
 		t.Skipf("%s is not available", shell)
 	}
-	words := "termp " + before + " - " + after
+	words := "termp " + before + " '' " + after
 	cursor := len(strings.Fields(before)) + 1
 	args := []string{"--noprofile", "--norc", "-c", script + fmt.Sprintf(
 		"COMP_WORDS=(%s); COMP_CWORD=%d; _termp_complete; echo \"${COMPREPLY[*]}\"", words, cursor)}
 	if shell == "zsh" {
-		args = []string{"-f", "-c", "compdef() { :; }; compadd() { print -r -- $*; }\n" + script + fmt.Sprintf(
+		args = []string{"-f", "-c", "compdef() { :; }; compadd() { shift; print -r -- $*; }\n" + script + fmt.Sprintf(
 			"words=(%s); CURRENT=%d; _termp", words, cursor+1)}
 	}
 	command := exec.Command(path, args...)
@@ -1043,39 +1046,49 @@ func shellOptions(t *testing.T, shell, script, before, after string) []string {
 	return strings.Fields(string(out))
 }
 
-func TestCompletionStopsOfferingVerboseAfterShellName(t *testing.T) {
+func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
+	const (
+		first          = "bash zsh fish uninstall -v --verbose -h --help"
+		afterUninstall = "bash zsh fish -v --verbose -h --help"
+		afterShell     = "-h --help"
+	)
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		t.Run(shell, func(t *testing.T) {
 			script, err := completionScript(shell)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, tt := range []struct {
-				before, after string
-				verbose       bool
-			}{
-				{before: "completion", verbose: true},
-				{before: "completion", after: "bash", verbose: true},
-				{before: "completion bash"},
-				{before: "completion zsh"},
-				{before: "completion fish"},
-				{before: "completion -v bash"},
-				{before: "completion uninstall", verbose: true},
-				{before: "completion uninstall", after: "fish", verbose: true},
-				{before: "completion uninstall bash"},
-				{before: "completion uninstall zsh"},
-				{before: "completion uninstall fish"},
+			for _, tt := range []struct{ before, after, want string }{
+				{before: "completion", want: first},
+				{before: "completion", after: "bash", want: first},
+				{before: "completion -v", want: first},
+				{before: "completion bash", want: afterShell},
+				{before: "completion zsh", want: afterShell},
+				{before: "completion fish", want: afterShell},
+				{before: "completion -v bash", want: afterShell},
+				{before: "completion uninstall", want: afterUninstall},
+				{before: "completion uninstall", after: "fish", want: afterUninstall},
+				{before: "completion -v uninstall", want: afterUninstall},
+				{before: "completion uninstall --verbose", want: afterUninstall},
+				{before: "completion uninstall bash", want: afterShell},
+				{before: "completion uninstall zsh", want: afterShell},
+				{before: "completion uninstall fish", want: afterShell},
+				{before: "completion uninstall -v bash", want: afterShell},
 			} {
 				var offered []string
 				if shell == "fish" {
 					offered = fishOptions(script, strings.Fields(tt.before)) // fish conditions only see words before the cursor
+					offered = slices.DeleteFunc(offered, func(word string) bool {
+						return word == "--all" || word == "--yes" || word == "--force" // still offered after uninstall, #711
+					})
 				} else {
 					offered = shellOptions(t, shell, script, tt.before, tt.after)
 				}
-				for flag, want := range map[string]bool{"-v": tt.verbose, "--verbose": tt.verbose, "-h": true, "--help": true} {
-					if got := slices.Contains(offered, flag); got != want {
-						t.Errorf("termp %s [TAB] %s: offers %s = %t, want %t", tt.before, tt.after, flag, got, want)
-					}
+				want := strings.Fields(tt.want)
+				slices.Sort(offered)
+				slices.Sort(want)
+				if !slices.Equal(offered, want) {
+					t.Errorf("termp %s [TAB] %s: offers %q, want %q", tt.before, tt.after, offered, want)
 				}
 			}
 		})
