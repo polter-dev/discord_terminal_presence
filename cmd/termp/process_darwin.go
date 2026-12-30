@@ -34,7 +34,14 @@ func processLooksLikeTermp(pid int) bool {
 }
 
 func processLooksLikeTermpAtPath(pid int, expectedPath string) bool {
-	_, err := validatedDarwinIdentity(pid, expectedPath)
+	_, err := validatedDarwinIdentity(pid, expectedPath, 0)
+	return err == nil
+}
+
+// processIsUpgradedDaemon recognizes the recorded daemon after Homebrew deleted
+// its binary. The path evidence left then is weak, so the start time must match.
+func processIsUpgradedDaemon(pid int, expectedPath string, expectedStartTime uint64) bool {
+	_, err := validatedDarwinIdentity(pid, expectedPath, expectedStartTime)
 	return err == nil
 }
 
@@ -65,11 +72,14 @@ func processStartTime(pid int) (uint64, error) {
 }
 
 func signalTermpProcessAtPath(pid int, expectedPath string, expectedStartTime uint64, startTimeKnown bool) error {
-	first, err := validatedDarwinIdentity(pid, expectedPath)
+	if !startTimeKnown {
+		expectedStartTime = 0
+	}
+	first, err := validatedDarwinIdentity(pid, expectedPath, expectedStartTime)
 	if err != nil {
 		return err
 	}
-	second, err := validatedDarwinIdentity(pid, expectedPath)
+	second, err := validatedDarwinIdentity(pid, expectedPath, expectedStartTime)
 	if err != nil {
 		return err
 	}
@@ -93,7 +103,9 @@ func darwinIdentityStartTime(identity darwinProcessIdentity) uint64 {
 	return uint64(identity.startSec)*1_000_000 + uint64(identity.startUsec)
 }
 
-func validatedDarwinIdentity(pid int, expectedPath string) (darwinProcessIdentity, error) {
+// validatedDarwinIdentity takes 0 for an unknown expectedStartTime. A known one
+// is not enforced here; it only admits the weaker evidence left by an upgrade.
+func validatedDarwinIdentity(pid int, expectedPath string, expectedStartTime uint64) (darwinProcessIdentity, error) {
 	if pid <= 0 {
 		return darwinProcessIdentity{}, errors.New("invalid PID")
 	}
@@ -109,15 +121,15 @@ func validatedDarwinIdentity(pid int, expectedPath string) (darwinProcessIdentit
 	} else {
 		expectedPath = filepath.Clean(expectedPath)
 	}
-	imagePath, err := darwinProcessImage(pid, expectedPath)
-	if err != nil {
-		return darwinProcessIdentity{}, err
-	}
 	identity := darwinProcessIdentity{
 		uid:       kinfo.Eproc.Ucred.Uid,
-		path:      imagePath,
 		startSec:  kinfo.Proc.P_starttime.Sec,
 		startUsec: kinfo.Proc.P_starttime.Usec,
+	}
+	startTimeMatches := expectedStartTime != 0 && darwinIdentityStartTime(identity) == expectedStartTime
+	identity.path, err = darwinProcessImage(pid, expectedPath, startTimeMatches)
+	if err != nil {
+		return darwinProcessIdentity{}, err
 	}
 	if !darwinIdentityMatches(identity.uid, uint32(os.Geteuid()), identity.path, expectedPath) {
 		return darwinProcessIdentity{}, errors.New("process executable or owner does not match recorded termp daemon")
@@ -129,7 +141,7 @@ func validatedDarwinIdentity(pid int, expectedPath string) (darwinProcessIdentit
 // image path is direct evidence, but it has none once the image is deleted and
 // it follows renames, so any other answer falls back to the path the process
 // was started by.
-func darwinProcessImage(pid int, expectedPath string) (string, error) {
+func darwinProcessImage(pid int, expectedPath string, startTimeMatches bool) (string, error) {
 	if path, err := darwinKernelProcessImage(pid); err == nil && path == expectedPath {
 		return path, nil
 	}
@@ -152,9 +164,10 @@ func darwinProcessImage(pid int, expectedPath string) (string, error) {
 		return absolute, nil
 	}
 	// Homebrew deletes the recorded binary and points the symlink the daemon was
-	// started by at the new version. Accept that only when the recorded binary is
-	// gone and the symlink now leads to this very executable (#717).
-	if _, err := os.Lstat(expectedPath); errors.Is(err, os.ErrNotExist) {
+	// started by at the new version. Accept that only when the start time matches
+	// the record, the recorded binary is gone and the symlink now leads to this
+	// very executable (#717).
+	if _, err := os.Lstat(expectedPath); startTimeMatches && errors.Is(err, os.ErrNotExist) {
 		if current, err := currentProcessExecutablePath(); err == nil && resolved == current {
 			return expectedPath, nil
 		}

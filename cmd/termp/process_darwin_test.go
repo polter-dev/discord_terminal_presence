@@ -46,7 +46,7 @@ func TestDarwinProcessStartedWithRelativePath(t *testing.T) {
 	if scanner := bufio.NewScanner(stdout); !scanner.Scan() || scanner.Text() != "ready" {
 		t.Fatalf("relative helper did not become ready: %q, %v", scanner.Text(), scanner.Err())
 	}
-	if _, err := validatedDarwinIdentity(cmd.Process.Pid, ""); err != nil {
+	if _, err := validatedDarwinIdentity(cmd.Process.Pid, "", 0); err != nil {
 		t.Fatalf("relative process identity was not proven: %v", err)
 	}
 }
@@ -119,7 +119,7 @@ func TestDarwinLiveAndStaleProcessLookup(t *testing.T) {
 	if !processAlive(os.Getpid()) {
 		t.Fatal("current process was not alive")
 	}
-	if _, err := validatedDarwinIdentity(os.Getpid(), ""); err != nil {
+	if _, err := validatedDarwinIdentity(os.Getpid(), "", 0); err != nil {
 		t.Fatalf("live current process identity was not proven: %v", err)
 	}
 	if processAlive(99999999) || processLooksLikeTermp(99999999) {
@@ -176,13 +176,7 @@ func TestDarwinMovedSymlinkIdentity(t *testing.T) {
 			}
 			cmd := exec.Command(link, "-test.run=^TestDarwinProcessStartedWithRelativePath$")
 			cmd.Env = append(os.Environ(), "TERMP_RELATIVE_PROCESS_HELPER=1", "TMPDIR="+root)
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
-			})
+			startUpgradeHelper(t, cmd)
 			if !processLooksLikeTermpAtPath(cmd.Process.Pid, old) {
 				t.Fatal("not recognized before the symlink moved")
 			}
@@ -201,12 +195,12 @@ func TestDarwinMovedSymlinkIdentity(t *testing.T) {
 			if tt.otherRecorded {
 				recorded = other
 			}
-			if got := processLooksLikeTermpAtPath(cmd.Process.Pid, recorded); got != tt.want {
-				t.Fatalf("processLooksLikeTermpAtPath() = %v, want %v", got, tt.want)
-			}
 			startTime, err := processStartTime(cmd.Process.Pid)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if got := processIdentityMatches(cmd.Process.Pid, startTime, recorded, processAlive, processLooksLikeTermpAtPath); got != tt.want {
+				t.Fatalf("processIdentityMatches() = %v, want %v", got, tt.want)
 			}
 			if err := signalTermpProcessAtPath(cmd.Process.Pid, recorded, startTime+1, true); err == nil {
 				t.Fatal("signaled a process whose start time does not match the record")

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -145,5 +146,113 @@ func TestDaemonSurvivesHomebrewUpgrade(t *testing.T) {
 			}
 			wantRunning("after stop", "no")
 		})
+	}
+}
+
+// TestUpgradedRecordRejectsOtherProcesses covers PID records whose recorded
+// binary an upgrade deleted, naming a live process that is not that daemon.
+func TestUpgradedRecordRejectsOtherProcesses(t *testing.T) {
+	if os.Getenv("TERMP_UPGRADE_PROCESS_HELPER") == "1" {
+		_, _ = os.Stdout.WriteString("ready\n")
+		time.Sleep(time.Minute)
+		return
+	}
+	current, err := currentProcessExecutablePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name       string
+		linkBefore string // relative to the test folder, or absolute
+		linkMoves  bool   // before the process starts
+		direct     bool   // started through the new version's real path
+		daemon     bool
+	}{
+		{name: "the recorded daemon", linkBefore: "0.1.4/termp", daemon: true},
+		{name: "another program started through the symlink", linkBefore: "other/program"},
+		{name: "another termp started through the symlink", linkBefore: "0.1.4/termp", linkMoves: true},
+		{name: "another termp started through its real path", linkBefore: "0.1.4/termp", direct: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, path := range []string{"0.1.4/termp", "other/program"} {
+				must(os.Mkdir(filepath.Join(root, filepath.Dir(path)), 0o700))
+				must(os.WriteFile(filepath.Join(root, path), data, 0o700))
+			}
+			link, recorded := filepath.Join(root, "termp"), filepath.Join(root, "0.1.4", "termp")
+			must(os.Symlink(filepath.Join(root, tt.linkBefore), link))
+			upgrade := func() {
+				t.Helper()
+				must(os.Remove(link))
+				must(os.Rename(filepath.Dir(recorded), filepath.Dir(recorded)+".upgrading"))
+				must(os.Symlink(current, link))
+				must(os.RemoveAll(filepath.Dir(recorded) + ".upgrading"))
+			}
+			if tt.linkMoves {
+				upgrade()
+			}
+			started := link
+			if tt.direct {
+				started = current
+			}
+			cmd := exec.Command(started, "-test.run=^TestUpgradedRecordRejectsOtherProcesses$")
+			cmd.Env = append(os.Environ(), "TERMP_UPGRADE_PROCESS_HELPER=1", "TMPDIR="+root)
+			startUpgradeHelper(t, cmd)
+			if !tt.linkMoves {
+				upgrade()
+			}
+			pid := cmd.Process.Pid
+			startTime, err := processStartTime(pid)
+			must(err)
+
+			if tt.daemon && !pidRecordIdentityMatches(daemonPIDRecord{PID: pid, StartTime: startTime, ExecutablePath: recorded}, processAlive, processLooksLikeTermpAtPath) {
+				t.Error("the recorded daemon was not recognized")
+			}
+			for _, record := range []daemonPIDRecord{
+				{PID: pid, StartTimeUnavailable: true, ExecutablePath: recorded},
+				{PID: pid, StartTime: startTime + 1, ExecutablePath: recorded},
+				{PID: pid, ExecutablePath: recorded},
+			} {
+				if pidRecordIdentityMatches(record, processAlive, processLooksLikeTermpAtPath) {
+					t.Errorf("recognized through %+v", record)
+				}
+				if err := signalTermpProcessAtPath(pid, recorded, record.StartTime, !record.StartTimeUnavailable); err == nil {
+					t.Errorf("signaled through %+v", record)
+				}
+			}
+		})
+	}
+}
+
+// startUpgradeHelper waits for the helper to run, because macOS kills a process
+// whose binary is deleted while it is still launching.
+func startUpgradeHelper(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	if scanner := bufio.NewScanner(stdout); !scanner.Scan() || scanner.Text() != "ready" {
+		t.Fatalf("helper did not become ready: %q, %v", scanner.Text(), scanner.Err())
 	}
 }

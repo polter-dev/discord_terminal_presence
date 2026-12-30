@@ -78,13 +78,17 @@ A Homebrew upgrade renames the recorded folder to `<version>.upgrading`, links t
 version, then deletes the old folder, so the recorded path stops being directly observable
 (#717). On macOS `proc_pidpath` has no answer for a deleted image, and the only other
 evidence, the path the process was started by (`kern.procargs2`), is a symlink that now
-leads to the new version. `darwinProcessImage` accepts that process as the recorded one
-only when the recorded binary is gone and the symlink resolves to the executable doing the
-check. A copy of termp installed elsewhere therefore does not recognize such a daemon. On
-Linux `/proc/<pid>/exe` follows the rename, so `linuxIdentityMatches` also accepts the
-recorded path with `.upgrading` on its folder. The owner is still
-always checked, and the start time whenever the record has one. `TestDaemonSurvivesHomebrewUpgrade` runs real binaries through that
-upgrade order.
+leads to the new version. `processIsUpgradedDaemon` accepts that process as the recorded one
+only when its start time equals the recorded one, the recorded binary is gone and the
+symlink resolves to the executable doing the check. A copy of termp installed elsewhere
+therefore does not recognize such a daemon. On Linux `/proc/<pid>/exe` follows the rename,
+so the recorded path with `.upgrading` on its folder is accepted under the same start-time
+condition. This evidence is weaker than an exact path, so it never stands alone: a record
+marked `start_time_unavailable` is refused after a Homebrew upgrade. That is a known limit.
+The flag is written only when the daemon could not read its own start time while writing
+its PID file (a failed `kern.proc.pid` sysctl on macOS, a failed `/proc/<pid>/stat` read on
+Linux). `TestDaemonSurvivesHomebrewUpgrade` runs real binaries through that upgrade order,
+and `TestUpgradedRecordRejectsOtherProcesses` holds the refusals.
 Stop targets both a valid PID owner and a distinct valid
 publisher. Windows publishes readiness only after shutdown primitives exist. Autostart
 disable/uninstall stop the tracked daemon and report partial failure if it survives.

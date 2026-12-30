@@ -42,6 +42,9 @@ func processLooksLikeTermpAtPath(pid int, expectedPath string) bool {
 	return validateWindowsProcessHandle(handle, expectedPath) == nil
 }
 
+// processIsUpgradedDaemon is always false: Homebrew does not run here.
+func processIsUpgradedDaemon(int, string, uint64) bool { return false }
+
 func currentProcessExecutablePath() (string, error) {
 	path, err := processImagePath(windows.CurrentProcess())
 	if err != nil {

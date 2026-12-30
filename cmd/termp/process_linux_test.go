@@ -21,10 +21,6 @@ func TestLinuxIdentityMatches(t *testing.T) {
 		{name: "owner and canonical path match", actualUID: uid, currentUID: uid, actualPath: "/opt/termp", wantPath: "/opt/termp", want: true},
 		{name: "owner mismatch", actualUID: uid + 1, currentUID: uid, actualPath: "/opt/termp", wantPath: "/opt/termp"},
 		{name: "same basename different executable", actualUID: uid, currentUID: uid, actualPath: "/tmp/termp", wantPath: "/opt/termp"},
-		{name: "Homebrew renamed the version folder", actualUID: uid, currentUID: uid, actualPath: "/brew/Caskroom/termp/0.1.4.upgrading/termp", wantPath: "/brew/Caskroom/termp/0.1.4/termp", want: true},
-		{name: "renamed folder with another owner", actualUID: uid + 1, currentUID: uid, actualPath: "/brew/Caskroom/termp/0.1.4.upgrading/termp", wantPath: "/brew/Caskroom/termp/0.1.4/termp"},
-		{name: "renamed folder of another version", actualUID: uid, currentUID: uid, actualPath: "/brew/Caskroom/termp/0.1.3.upgrading/termp", wantPath: "/brew/Caskroom/termp/0.1.4/termp"},
-		{name: "another program in the renamed folder", actualUID: uid, currentUID: uid, actualPath: "/brew/Caskroom/termp/0.1.4.upgrading/other", wantPath: "/brew/Caskroom/termp/0.1.4/termp"},
 		{name: "missing target identity fails closed", actualUID: uid, currentUID: uid, actualPath: "", wantPath: "/opt/termp"},
 		{name: "missing current identity fails closed", actualUID: uid, currentUID: uid, actualPath: "/opt/termp", wantPath: ""},
 	}

@@ -27,7 +27,13 @@ func processLooksLikeTermp(pid int) bool {
 }
 
 func processLooksLikeTermpAtPath(pid int, expectedPath string) bool {
-	return validateLinuxProcess(pid, expectedPath) == nil
+	return validateLinuxProcess(pid, expectedPath, 0) == nil
+}
+
+// processIsUpgradedDaemon recognizes the recorded daemon after Homebrew renamed
+// the folder of its binary, which requires the start time to match.
+func processIsUpgradedDaemon(pid int, expectedPath string, expectedStartTime uint64) bool {
+	return validateLinuxProcess(pid, expectedPath, expectedStartTime) == nil
 }
 
 func currentProcessExecutablePath() (string, error) {
@@ -70,11 +76,14 @@ func signalTermpProcessAtPath(pid int, expectedPath string, expectedStartTime ui
 	if pid <= 0 {
 		return errors.New("invalid PID")
 	}
+	if !startTimeKnown {
+		expectedStartTime = 0
+	}
 
 	pidfd, err := unix.PidfdOpen(pid, 0)
 	if err == nil {
 		defer unix.Close(pidfd)
-		if err := validateLinuxProcess(pid, expectedPath); err != nil {
+		if err := validateLinuxProcess(pid, expectedPath, expectedStartTime); err != nil {
 			return err
 		}
 		fdinfo, err := os.ReadFile(filepath.Join("/proc/self/fdinfo", strconv.Itoa(pidfd)))
@@ -109,7 +118,7 @@ func signalTermpProcessAtPath(pid int, expectedPath string, expectedStartTime ui
 }
 
 func signalLinuxByPID(pid int, expectedPath string, expectedStartTime uint64, startTimeKnown bool) error {
-	if err := validateLinuxProcess(pid, expectedPath); err != nil {
+	if err := validateLinuxProcess(pid, expectedPath, expectedStartTime); err != nil {
 		return err
 	}
 	if err := requireLinuxStartTimeMatches(pid, expectedStartTime, startTimeKnown); err != nil {
@@ -155,7 +164,9 @@ func pidfdUnavailable(err error) bool {
 		errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES)
 }
 
-func validateLinuxProcess(pid int, expectedPath string) error {
+// validateLinuxProcess takes 0 for an unknown expectedStartTime. A known one is
+// not enforced here; it only admits a path renamed by an upgrade.
+func validateLinuxProcess(pid int, expectedPath string, expectedStartTime uint64) error {
 	if pid <= 0 {
 		return errors.New("invalid PID")
 	}
@@ -181,6 +192,11 @@ func validateLinuxProcess(pid int, expectedPath string) error {
 	targetPath, err := resolveLinuxProcessExecutablePath(filepath.Join(procPath, "exe"))
 	if err != nil {
 		return fmt.Errorf("cannot resolve process executable: %w", err)
+	}
+	if expectedStartTime != 0 && linuxPathBeforeUpgrade(targetPath) == expectedPath {
+		if startTime, err := processStartTime(pid); err == nil && startTime == expectedStartTime {
+			targetPath = expectedPath
+		}
 	}
 	if !linuxIdentityMatches(stat.Uid, uint32(os.Geteuid()), targetPath, expectedPath) {
 		return errors.New("process executable or owner does not match recorded termp daemon")
@@ -221,12 +237,12 @@ func normalizeLinuxExecutablePath(path string) (string, error) {
 }
 
 func linuxIdentityMatches(actualUID, currentUID uint32, actualPath, currentPath string) bool {
-	if actualUID != currentUID || actualPath == "" || currentPath == "" {
-		return false
-	}
-	actualPath, currentPath = filepath.Clean(actualPath), filepath.Clean(currentPath)
-	// Homebrew renames the old version folder to "<version>.upgrading" before
-	// deleting it, and /proc/<pid>/exe follows the rename (#717).
-	beforeUpgrade := filepath.Join(strings.TrimSuffix(filepath.Dir(actualPath), ".upgrading"), filepath.Base(actualPath))
-	return actualPath == currentPath || beforeUpgrade == currentPath
+	return actualUID == currentUID && actualPath != "" && currentPath != "" &&
+		filepath.Clean(actualPath) == filepath.Clean(currentPath)
+}
+
+// linuxPathBeforeUpgrade undoes Homebrew's rename of the old version folder to
+// "<version>.upgrading", which /proc/<pid>/exe follows (#717).
+func linuxPathBeforeUpgrade(path string) string {
+	return filepath.Join(strings.TrimSuffix(filepath.Dir(path), ".upgrading"), filepath.Base(path))
 }
