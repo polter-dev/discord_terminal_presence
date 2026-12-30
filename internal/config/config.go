@@ -618,6 +618,7 @@ func LoadPathUnsettled(path string) (Config, error) {
 // fileSnapshot is a point-in-time read of a config file, used by protected and
 // explicitly unsettled loads so both paths decode identically.
 type fileSnapshot struct {
+	info   os.FileInfo // the file data came from or err is about; nil if there is none
 	exists bool
 	data   []byte
 	err    error
@@ -644,7 +645,7 @@ type fileSnapshot struct {
 // file descriptor actually opened, closing the Stat-then-Open TOCTOU
 // window.
 func snapshotConfigFile(path string) fileSnapshot {
-	info, err := os.Stat(path)
+	info, err := statConfig(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileSnapshot{exists: false}
 	}
@@ -652,37 +653,38 @@ func snapshotConfigFile(path string) fileSnapshot {
 		return fileSnapshot{exists: true, err: err}
 	}
 	if !info.Mode().IsRegular() {
-		return fileSnapshot{exists: true, err: fmt.Errorf("refuse to read non-regular config file %s", path)}
+		return fileSnapshot{info: info, exists: true, err: fmt.Errorf("refuse to read non-regular config file %s", path)}
 	}
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileSnapshot{exists: false}
 	}
 	if err != nil {
-		return fileSnapshot{exists: true, err: err}
+		return fileSnapshot{info: info, exists: true, err: err}
 	}
 	defer file.Close()
-	info, err = file.Stat()
+	info, err = file.Stat() // before the read, so a change during it still differs from info
 	if err != nil {
 		return fileSnapshot{exists: true, err: err}
 	}
 	if !info.Mode().IsRegular() {
-		return fileSnapshot{exists: true, err: fmt.Errorf("refuse to read non-regular config file %s", path)}
+		return fileSnapshot{info: info, exists: true, err: fmt.Errorf("refuse to read non-regular config file %s", path)}
 	}
 	if info.Size() > maxConfigFileSize {
-		return fileSnapshot{exists: true, err: fmt.Errorf("config file exceeds maximum size of %d bytes", maxConfigFileSize)}
+		return fileSnapshot{info: info, exists: true, err: fmt.Errorf("config file exceeds maximum size of %d bytes", maxConfigFileSize)}
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxConfigFileSize+1))
 	if err != nil {
-		return fileSnapshot{exists: true, err: err}
+		return fileSnapshot{info: info, exists: true, err: err}
 	}
 	if len(data) > maxConfigFileSize {
-		return fileSnapshot{exists: true, err: fmt.Errorf("config file exceeds maximum size of %d bytes", maxConfigFileSize)}
+		return fileSnapshot{info: info, exists: true, err: fmt.Errorf("config file exceeds maximum size of %d bytes", maxConfigFileSize)}
 	}
-	return fileSnapshot{exists: true, data: data}
+	return fileSnapshot{info: info, exists: true, data: data}
 }
 
-// snapshotsEqual reports whether two snapshots observed the same file state.
+// snapshotsEqual reports whether two snapshots observed the same content or error,
+// whichever file it came from.
 func snapshotsEqual(a, b fileSnapshot) bool {
 	if a.exists != b.exists {
 		return false
@@ -949,19 +951,15 @@ func checkTOMLCost(data []byte) error {
 // when no candidate satisfies its stability requirement within the budget;
 // the caller should treat that as "no new information yet" rather than as
 // either a success or a failure.
-func settledConfigSnapshot(path string, accepted fileSnapshot) (fileSnapshot, bool) {
-	return settledConfigSnapshotUntil(path, accepted, time.Time{})
-}
-
-// settledConfigSnapshotUntil applies the normal settle rules but also stops at
-// deadline when it is non-zero. On an unsettled result it returns the newest
-// snapshot observed so read-only callers can make bounded forward progress.
-func settledConfigSnapshotUntil(path string, accepted fileSnapshot, deadline time.Time) (fileSnapshot, bool) {
+func settledConfigSnapshot(path string, accepted fileSnapshot, snapshot func(string) fileSnapshot) (fileSnapshot, bool) {
 	return settledConfigSnapshotUntilWith(
-		path, accepted, deadline, snapshotConfigFile, time.Now, time.Sleep,
+		path, accepted, time.Time{}, snapshot, time.Now, time.Sleep,
 	)
 }
 
+// settledConfigSnapshotUntilWith applies the normal settle rules but also stops
+// at deadline when it is non-zero. On an unsettled result it returns the newest
+// snapshot observed so read-only callers can make bounded forward progress.
 func settledConfigSnapshotUntilWith(
 	path string,
 	accepted fileSnapshot,

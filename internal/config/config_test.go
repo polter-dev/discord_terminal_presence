@@ -898,6 +898,7 @@ func TestManagerStartupTruncatedPastSettleBudgetFailClosesAndKeepsGuardArmed(t *
 		t.Fatalf("Current().Enabled = true after constructor accepted snapshot %#v; want false while the ambiguous-blank guard is pending", accepted)
 	}
 
+	manager.snapshot = snapshotConfigFile // only construction reads the fake
 	writeConfig(t, path, "scan_interval = \"5s\"\n")
 
 	start := time.Now()
@@ -977,6 +978,7 @@ func TestManagerStartupDivergentPartialFailsClosedAndKeepsGuardArmed(t *testing.
 	}
 	assertManagerLooseningGuardArmed(t, manager, "for a divergent partial accepted at construction")
 
+	manager.snapshot = snapshotConfigFile // only construction reads the fake
 	// The save completing (here: the file on disk, which still holds the
 	// user's real opt-out) must apply immediately, not after the horizon.
 	if err := manager.Reload(); err != nil {

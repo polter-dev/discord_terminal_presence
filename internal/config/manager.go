@@ -19,9 +19,11 @@ type Manager struct {
 	mu               sync.RWMutex
 	current          Config
 	accepted         fileSnapshot
+	seen             fileSnapshot // what the last reload read, loaded or not; zero if it never settled
 	lastErr          error
 	pendingLoosening pendingEnabledLoosening
 	horizon          time.Duration
+	snapshot         func(string) fileSnapshot
 	closed           bool
 	// retries tracks armed loosening retries that have not finished. Close
 	// waits on it so a retry that had already started when Close ran cannot
@@ -132,7 +134,9 @@ func newManagerPathWithHorizon(
 		current:   cfg,
 		accepted:  accepted,
 		lastErr:   err,
+		seen:      snap,
 		horizon:   horizon,
+		snapshot:  snapshot,
 		reloads:   make(chan ReloadResult, 1),
 		watchErrs: make(chan error, 1),
 	}
@@ -211,7 +215,8 @@ func (m *Manager) WatchErrors() <-chan error {
 // See settledConfigSnapshot and #410. If the file is still changing when the
 // settle budget runs out, Reload is a no-op: it leaves last-good and
 // LastError untouched and returns nil, relying on a later fsnotify event
-// (fired when the write finishes) to trigger another attempt.
+// (fired when the write finishes) or Watch's file check to trigger another
+// attempt.
 //
 // After Close, Reload is also a no-op and returns nil.
 func (m *Manager) Reload() error {
@@ -229,8 +234,12 @@ func (m *Manager) reload() error {
 	if closed {
 		return nil
 	}
-	snap, ok := settledConfigSnapshot(m.path, accepted)
+	snap, ok := settledConfigSnapshot(m.path, accepted, m.snapshot)
 	if !ok {
+		// This may have been the loosening retry, which fires once, so let the check in Watch try again.
+		m.mu.Lock()
+		m.seen = fileSnapshot{}
+		m.mu.Unlock()
 		return nil
 	}
 	cfg, enabledDefined, err := loadSnapshotWithMetadata(m.path, snap)
@@ -240,6 +249,15 @@ func (m *Manager) reload() error {
 	// was reading the file. Committing or publishing now would let shutdown
 	// resolve a decision it is only allowed to stop.
 	if m.closed {
+		return nil
+	}
+	m.seen = snap
+	if held := m.pendingLoosening.snapshot; held.exists && !snap.exists {
+		// The file vanished while its change was held: keep the last config, not defaults that may
+		// turn presence on (#805). Keeping the snapshot without firstSeen makes every later look at
+		// the missing file do the same, and starts a fresh horizon if the same file returns.
+		m.clearPendingLooseningLocked()
+		m.pendingLoosening.snapshot = held
 		return nil
 	}
 	if err != nil {
@@ -342,7 +360,6 @@ const configCheckInterval = time.Second
 
 // Watch reloads config changes until ctx is cancelled.
 func (m *Manager) Watch(ctx context.Context) error {
-	last := statConfig(m.path) // before the watcher, so a change in between is still seen
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return err
@@ -389,17 +406,12 @@ func (m *Manager) Watch(ctx context.Context) error {
 					continue
 				}
 				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
-					last = statConfig(m.path) // before the reload, so a change during it is still seen
 					_ = m.Reload()
 				}
 			case <-ticker.C:
-				now := statConfig(m.path)
-				// A missing file is left to the events, as before.
-				if now == nil || os.SameFile(now, last) && now.ModTime().Equal(last.ModTime()) && now.Size() == last.Size() {
-					continue
+				if m.fileChanged() {
+					_ = m.Reload()
 				}
-				last = now
-				_ = m.Reload()
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
@@ -413,15 +425,29 @@ func (m *Manager) Watch(ctx context.Context) error {
 	return nil
 }
 
-// statConfig returns nil when path resolves to no file.
-func statConfig(path string) os.FileInfo {
-	info, err := os.Stat(path)
+// fileChanged reports whether path now leads to something the last reload did not read.
+func (m *Manager) fileChanged() bool {
+	now, err := statConfig(m.path)
 	if err != nil {
-		return nil
+		return false // a missing file is left to the events
 	}
-	// Windows reads the file's identity on first use, by path, which could then be the new file's.
-	_ = os.SameFile(info, info)
-	return info
+	m.mu.RLock()
+	seen := m.seen
+	m.mu.RUnlock()
+	if !os.SameFile(now, seen.info) || !now.ModTime().Equal(seen.info.ModTime()) || now.Size() != seen.info.Size() {
+		return true
+	}
+	// Permission or a lock can be lifted without changing the file, so try a failed read again.
+	return seen.err != nil && !snapshotsEqual(m.snapshot(m.path), seen)
+}
+
+func statConfig(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err == nil {
+		// Windows reads the file's identity on first use, by path, which could then be the new file's.
+		_ = os.SameFile(info, info)
+	}
+	return info, err
 }
 
 // EnsureConfigDir creates the config directory for callers that want to watch before the file exists.
