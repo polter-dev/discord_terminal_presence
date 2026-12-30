@@ -355,6 +355,61 @@ func TestReplaceDaemonHandsOverThePIDFile(t *testing.T) {
 	}
 }
 
+// A termp that appears on PATH, or in the working folder, after the start must
+// not be the one an update restarts into (issue #827).
+func TestRestartRunsTheTermpResolvedAtStart(t *testing.T) {
+	name := "termp"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	for _, invoked := range []string{"termp", "." + string(filepath.Separator) + name} {
+		t.Run(invoked, func(t *testing.T) {
+			withTermpConfigHome(t)
+			t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+			started, other := t.TempDir(), t.TempDir()
+			for _, dir := range []string{started, other} {
+				if err := os.WriteFile(filepath.Join(dir, name), nil, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if runtime.GOOS != "windows" {
+				// Like Homebrew: the link must be kept, not the versioned file.
+				link, versioned := filepath.Join(started, name), filepath.Join(started, "termp-1.0.0")
+				if err := errors.Join(os.Rename(link, versioned), os.Symlink(versioned, link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			oldArgs, oldExec := os.Args, execDaemon
+			t.Cleanup(func() { os.Args, execDaemon = oldArgs, oldExec })
+			os.Args = []string{invoked, "start"}
+			var restarted string
+			execDaemon = func(path string, _, _ []string) error {
+				restarted = path
+				return errors.New("exec refused")
+			}
+
+			t.Setenv("PATH", started)
+			t.Chdir(started)
+			// This process owns the PID file, so start resolves and then stops here.
+			if err := writePID(pidFilePath(), os.Getpid()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := captureStdout(t, func() error { return start(nil) }); err == nil || !strings.Contains(err.Error(), "already running") {
+				t.Fatalf("start() = %v, want already running", err)
+			}
+
+			t.Setenv("PATH", other+string(os.PathListSeparator)+started)
+			t.Chdir(other)
+			if err := replaceDaemon(pidFilePath()); err == nil || !strings.Contains(err.Error(), "exec refused") {
+				t.Fatalf("replaceDaemon() = %v", err)
+			}
+			if want := filepath.Join(started, name); restarted != want {
+				t.Errorf("restarted into %s, want %s", restarted, want)
+			}
+		})
+	}
+}
+
 // A marker inherited from an unrelated process names another PID (issue #826).
 func TestStaleReplacedPIDDoesNotBlockTheRestartedDaemon(t *testing.T) {
 	oldExec := execDaemon

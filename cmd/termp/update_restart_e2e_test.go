@@ -41,6 +41,7 @@ func TestInstalledUpdateRestartsTheRealDaemon(t *testing.T) {
 		"started by hand": nil,
 		"launchd job":     {"start", "--foreground", "--internal-daemon-log"},
 		"systemd unit":    {"start", "--foreground"},
+		"typed bare name": {"start", "--foreground"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -71,8 +72,12 @@ while [ "$1" != -o ]; do shift; done
 cat >"$2" <<'INSTALLER'
 echo run >>'%s'
 cp '%s' "$BINDIR/termp.new" && mv -f "$BINDIR/termp.new" "$BINDIR/termp"
+mv '%s' '%s'
 INSTALLER
-`, installs, filepath.Join(builds, "1.1.0")), 0o755)
+`, installs, filepath.Join(builds, "1.1.0"), filepath.Join(root, "other"), filepath.Join(stubs, "termp")), 0o755)
+			// Another termp that lands earlier on PATH during the update (issue #827).
+			otherRuns := filepath.Join(root, "other-runs")
+			write(filepath.Join(root, "other"), fmt.Sprintf("#!/bin/sh\necho run >>'%s'\n", otherRuns), 0o755)
 
 			write(filepath.Join(root, "config/termp/config.toml"), idleAutoUpdateConfig(t), 0o600)
 			// A fresh cached check: the daemon makes no network request.
@@ -80,7 +85,7 @@ INSTALLER
 			write(cache, fmt.Sprintf(`{"checked_at":%q,"latest_version":"v1.1.0"}`, time.Now().Format(time.RFC3339)), 0o600)
 
 			env := []string{
-				"HOME=" + mkdir("home"), "TMPDIR=" + mkdir("tmp"), "PATH=" + stubs + ":/usr/bin:/bin",
+				"HOME=" + mkdir("home"), "TMPDIR=" + mkdir("tmp"), "PATH=" + stubs + ":" + filepath.Dir(termp) + ":/usr/bin:/bin",
 				"DISCORD_IPC_PATH=" + filepath.Join(root, "no-discord"), "XDG_RUNTIME_DIR=" + mkdir("run"),
 				"XDG_CONFIG_HOME=" + filepath.Join(root, "config"), "XDG_CACHE_HOME=" + filepath.Join(root, "cache"),
 				"XDG_STATE_HOME=" + mkdir("state"), "XDG_DATA_HOME=" + mkdir("data"),
@@ -110,6 +115,9 @@ INSTALLER
 				}
 			} else {
 				daemon := command(args...)
+				if name == "typed bare name" {
+					daemon.Args[0] = "termp"
+				}
 				daemon.Stderr = stderr
 				if err := daemon.Start(); err != nil {
 					t.Fatal(err)
@@ -150,6 +158,9 @@ INSTALLER
 			}
 			if data, _ := os.ReadFile(installs); string(data) != "run\n" {
 				t.Errorf("installer runs = %q, want one", data)
+			}
+			if data, err := os.ReadFile(otherRuns); err == nil {
+				t.Errorf("the other termp on PATH ran: %q", data)
 			}
 			if data, _ := os.ReadFile(cache); !strings.Contains(string(data), `"previous_version":"1.0.0","version":"1.1.0"`) {
 				t.Errorf("no record of the update: %s", data)
