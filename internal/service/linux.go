@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 type linuxService struct {
@@ -42,7 +43,7 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
-	if err := os.WriteFile(path, unit, 0o644); err != nil {
+	if err := replaceUnit(path, unit, previous); err != nil {
 		return State{Supported: true, Path: path}, err
 	}
 	if out, err := s.runner.Run("systemctl", "--user", "daemon-reload"); err != nil {
@@ -61,6 +62,55 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 		return State{Supported: true, Installed: previous.exists, Path: path}, errors.Join(activationErr, rollbackErr)
 	}
 	return s.Status(), nil
+}
+
+// replaceUnit writes the unit beside its final path and renames it into place,
+// so a write that fails part-way leaves the previous unit, or none, untouched.
+// Where a rename is impossible or unsafe it writes in place, without that guarantee.
+func replaceUnit(path string, unit []byte, previous definitionSnapshot) error {
+	if previous.exists && !previous.mode.IsRegular() {
+		// A masked unit links to /dev/null, which root's rename would replace.
+		return os.WriteFile(path, unit, 0o644)
+	}
+	if previous.exists {
+		// Rename would replace a symlinked unit with a regular file.
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		path = target
+		// Rename would also overwrite a unit the user made read-only.
+		file, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_ = file.Close()
+	}
+	// A temporary directory, not os.CreateTemp, so a new unit's mode follows the umask.
+	dir, err := os.MkdirTemp(filepath.Dir(path), ServiceName+".tmp-*")
+	if errors.Is(err, os.ErrPermission) {
+		// The unit itself may still be writable in a read-only folder.
+		return os.WriteFile(path, unit, 0o644)
+	}
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmpPath := filepath.Join(dir, ServiceName)
+	if err := os.WriteFile(tmpPath, unit, 0o644); err != nil {
+		return err
+	}
+	if previous.exists {
+		if err := os.Chmod(tmpPath, previous.mode.Perm()); err != nil {
+			return err
+		}
+	}
+	err = os.Rename(tmpPath, path)
+	if errors.Is(err, syscall.EBUSY) {
+		// A bind-mounted unit cannot be renamed over.
+		return os.WriteFile(path, unit, 0o644)
+	}
+	return err
 }
 
 func (s linuxService) rollbackInstall(path string, previous definitionSnapshot, prior State, activationAttempted bool) error {
