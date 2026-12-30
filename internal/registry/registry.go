@@ -490,7 +490,9 @@ func (t Tool) matchesProcess(identity processIdentity) bool {
 	if !matched && t.Match.compiled != nil {
 		for _, candidate := range identity.identities {
 			if len(t.Match.runtimeExeEntrypoints) > 0 && candidate == identity.runtimeExe &&
-				!slices.Contains(t.Match.runtimeExeEntrypoints, identity.entrypoint) {
+				!slices.ContainsFunc(t.Match.runtimeExeEntrypoints, func(name string) bool {
+					return strings.EqualFold(name, identity.entrypoint)
+				}) {
 				continue
 			}
 			// Catalog regexes are written with Unix separators; normalize Windows paths.

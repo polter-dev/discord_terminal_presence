@@ -141,9 +141,10 @@ only read from source.
   same executable as a session. When argv0 is another path to a runtime, the entry's
   `runtime_exe_entrypoints` counts that executable only if the runtime runs a script named `hermes`
   or the module `hermes_cli.main` (#693). The script name matters: upstream's `activate` runs
-  `.venv/bin/python hermes`, which names Hermes nowhere else. It is a catalog-only field, because
-  custom tools may match a runtime's executable. If argv0 is missing or is not a runtime, the
-  executable still counts.
+  `.venv/bin/python hermes`, which names Hermes nowhere else. Case is ignored, because on a
+  case-insensitive file system `Hermes` runs the same script and argv keeps that spelling (#743). It is a
+  catalog-only field, because custom tools may match a runtime's executable. If argv0 is missing or
+  is not a runtime, the executable still counts.
 - Its launcher runs inline code (`-I -c`), so a session has no script entrypoint. The exclude hides
   `.py` scripts, pytest, unittest and aider run by a Python the rule does match, such as the one in
   `~/.hermes/hermes-agent/venv`. It skips values that start with `-`, because the exclude also sees
