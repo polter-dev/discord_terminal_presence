@@ -61,6 +61,27 @@ func openLogFile(path string, _ os.FileMode) (*os.File, error) {
 	return file, nil
 }
 
+// openLogLockFile opens the rotation lock with the log file's own handle
+// checks (issue #735). It cannot use openLogFile: LockFileEx needs read or
+// write data access, and a second writer must be able to open the lock to wait
+// on it, so access and sharing stay what os.OpenFile(O_RDWR) uses.
+func openLogLockFile(path string) (*os.File, error) {
+	file, err := openWindowsPIDFile(
+		path,
+		windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.OPEN_ALWAYS,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+	)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	if err := secureLogFileHandle(file); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
 // tightenLogDirectoryPermissions is a no-op on Windows: there are no POSIX
 // permission bits to tighten, and directory ACLs are left to the platform
 // default the same way requireCurrentUserOwner treats directory ownership
@@ -83,7 +104,10 @@ func secureLogFileHandle(file *os.File) error {
 	if !pidFileAttributesSafe(attributes.attributes) {
 		return fmt.Errorf("daemon log %q is a reparse point", file.Name())
 	}
-	return verifyLogFileOwner(handle)
+	if err := verifyLogFileOwner(handle); err != nil {
+		return fmt.Errorf("daemon log %q: %w", file.Name(), err)
+	}
+	return nil
 }
 
 // verifyLogFileOwner checks the opened log handle's owner SID against the
@@ -108,7 +132,7 @@ func verifyLogFileOwner(handle windows.Handle) error {
 		return nil
 	}
 	if !pidFileOwnerMatches(owner, currentUser) && !pidFileOwnerMatches(owner, currentOwner) {
-		return errors.New("daemon log owner SID does not match current token user or owner SID")
+		return errors.New("owner SID does not match current token user or owner SID")
 	}
 	return nil
 }

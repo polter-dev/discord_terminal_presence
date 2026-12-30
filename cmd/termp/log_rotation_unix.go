@@ -21,8 +21,10 @@ func unlockLogRotation(file *os.File) {
 // owned by the current user and tightens it to perm regardless of whatever
 // mode it was created or left with (issue #561). O_NOFOLLOW makes the open
 // itself fail closed on a symlink rather than silently writing through it.
+// O_RDWR, not O_WRONLY: opening a named pipe for writing only blocks until it
+// has a reader, before the regular-file check can refuse it (issue #735).
 func openLogFile(path string, perm os.FileMode) (*os.File, error) {
-	flags := os.O_CREATE | os.O_APPEND | os.O_WRONLY | syscall.O_NOFOLLOW
+	flags := os.O_CREATE | os.O_APPEND | os.O_RDWR | syscall.O_NOFOLLOW
 	file, err := os.OpenFile(path, flags, perm)
 	if err != nil {
 		return nil, err
@@ -32,6 +34,12 @@ func openLogFile(path string, perm os.FileMode) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// openLogLockFile opens the rotation lock with the log file's own checks
+// (issue #735).
+func openLogLockFile(path string) (*os.File, error) {
+	return openLogFile(path, 0o600)
 }
 
 // tightenLogDirectoryPermissions chmods dir to 0700. os.MkdirAll no-ops on an
@@ -50,7 +58,7 @@ func secureLogFileHandle(file *os.File, perm os.FileMode) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("daemon log %q is not a regular file", file.Name())
 	}
-	if err := requireCurrentUserOwner(info, "daemon log"); err != nil {
+	if err := requireCurrentUserOwner(info, fmt.Sprintf("daemon log %q", file.Name())); err != nil {
 		return err
 	}
 	if info.Mode().Perm() != perm {
