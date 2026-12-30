@@ -24,6 +24,13 @@ func reloadsUntilQuiet(t *testing.T, manager *Manager) int {
 	}
 }
 
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable on this account: %v", err)
+	}
+}
+
 func awaitEnabled(t *testing.T, manager *Manager, want bool, after string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -37,7 +44,7 @@ func awaitEnabled(t *testing.T, manager *Manager, want bool, after string) {
 }
 
 // #770: whatever changes which file config.toml resolves to, the running
-// manager reloads, follows later edits of the new file, and ignores the old one.
+// manager reloads, follows later edits of the new file, and never applies the old one.
 func TestWatchFollowsRepointedConfig(t *testing.T) {
 	const pause = 1200 * time.Millisecond
 	for _, tc := range []struct {
@@ -113,7 +120,7 @@ func TestWatchFollowsRepointedConfig(t *testing.T) {
 			ln := func(target, link string) {
 				t.Helper()
 				must(os.MkdirAll(filepath.Dir(at(link)), 0o755))
-				must(os.Symlink(at(target), at(link)))
+				symlinkOrSkip(t, at(target), at(link))
 			}
 			mv := func(from, to string) { t.Helper(); must(os.Rename(at(from), at(to))) }
 			rm := func(p string) { t.Helper(); must(os.Remove(at(p))) }
@@ -151,9 +158,11 @@ func TestWatchFollowsRepointedConfig(t *testing.T) {
 			reloadsUntilQuiet(t, manager)
 
 			write(tc.old, "enabled = false\n")
-			if n := reloadsUntilQuiet(t, manager); n != 0 {
+			// The old watch may still report it, once for the truncation and once for the write.
+			if n := reloadsUntilQuiet(t, manager); n > 2 {
 				t.Errorf("editing the old file caused %d reloads", n)
 			}
+			awaitEnabled(t, manager, true, "editing the old file, which must change nothing")
 		})
 	}
 }
@@ -168,9 +177,7 @@ func TestWatchSurvivesSelfLinkedConfig(t *testing.T) {
 		if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(target, link); err != nil {
-			t.Fatal(err)
-		}
+		symlinkOrSkip(t, target, link)
 	}
 	for file, body := range map[string]string{work: "enabled = true\n", private: "enabled = false\n"} {
 		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
@@ -189,4 +196,54 @@ func TestWatchSurvivesSelfLinkedConfig(t *testing.T) {
 	t.Logf("%d reloads for the self link", reloadsUntilQuiet(t, manager))
 	relink(private)
 	awaitEnabled(t, manager, false, "repointing the self link")
+}
+
+// #770: when the file a repointed link leads to disappears, the last config
+// stays, rather than defaults that turn presence back on, until it returns.
+func TestWatchKeepsConfigWhenRepointedTargetDisappears(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	link, work, private := filepath.Join(root, "conf", "config.toml"), filepath.Join(root, "a", "work.toml"), filepath.Join(root, "b", "private.toml")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(path string) {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(work, "enabled = true\n")
+	write(private, "enabled = false\n")
+	if err := os.Mkdir(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, work, link)
+	manager := newManagerPathWithHorizon(link, snapshotConfigFile, time.Now, time.Sleep, 50*time.Millisecond)
+	defer manager.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := manager.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	remove(link)
+	symlinkOrSkip(t, private, link)
+	awaitEnabled(t, manager, false, "the repoint")
+	reloadsUntilQuiet(t, manager)
+
+	remove(private)
+	if n := reloadsUntilQuiet(t, manager); n != 0 {
+		t.Errorf("removing the new target caused %d reloads", n)
+	}
+	if cfg, err := manager.Current(); err != nil || cfg.Enabled {
+		t.Errorf("after removing the new target: enabled=%v err=%v, want the last config", cfg.Enabled, err)
+	}
+	write(private, "enabled = true\n")
+	awaitEnabled(t, manager, true, "putting the new target back")
 }

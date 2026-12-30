@@ -343,15 +343,40 @@ const configCheckInterval = time.Second
 // Watch reloads config changes until ctx is cancelled.
 func (m *Manager) Watch(ctx context.Context) error {
 	last := statConfig(m.path) // before the watcher, so a change in between is still seen
-	watcher, target, err := m.openWatcher()
+	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return err
 	}
+	dir := filepath.Dir(m.path)
+	if err := watcher.Add(dir); err != nil {
+		_ = watcher.Close()
+		return err
+	}
+	// A symlinked config is saved in its target's directory (#638), which inotify
+	// on the link's directory never sees, so watch the target too.
+	// shortcut: resolved once per Watch; after the link moves, the check below finds edits, about 1 s later than an event.
+	target := filepath.Clean(m.path)
+	resolved, err := filepath.EvalSymlinks(m.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		resolved, err = danglingTarget(m.path) // Save creates this file (#689); a plain missing config errors here and stays unresolved
+	}
+	if err == nil && resolved != target {
+		target = resolved
+		if targetDir := filepath.Dir(target); targetDir != dir {
+			if err := watcher.Add(targetDir); err != nil {
+				m.reportWatchFailure(err) // keep watching the link's directory as before
+			}
+		}
+	}
+
+	// When the link's directory is itself reached through a symlink, both watches are one
+	// directory and the target's events arrive under the link's directory (#732).
+	alias := filepath.Join(dir, filepath.Base(target))
 
 	go func() {
-		defer func() { _ = watcher.Close() }()
-		// Events miss a repointed link: kqueue never reports one, and no OS reports a
-		// link that moves outside the watched directories. So also check the file (#770).
+		defer watcher.Close()
+		// No event reports a link moved outside the watched directories, and kqueue reports
+		// no replaced link at all, so also check the file itself (#770).
 		ticker := time.NewTicker(configCheckInterval)
 		defer ticker.Stop()
 		for {
@@ -360,45 +385,29 @@ func (m *Manager) Watch(ctx context.Context) error {
 				if !ok {
 					return
 				}
-				// When the link's directory is itself reached through a symlink, both watches are one
-				// directory and the target's events arrive under the link's directory (#732).
-				alias := filepath.Join(filepath.Dir(m.path), filepath.Base(target))
 				if name := filepath.Clean(event.Name); name != filepath.Clean(m.path) && name != target && name != alias {
 					continue
 				}
-				if !event.Has(fsnotify.Write) && !event.Has(fsnotify.Create) && !event.Has(fsnotify.Rename) && !event.Has(fsnotify.Remove) {
-					continue
+				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
+					last = statConfig(m.path) // before the reload, so a change during it is still seen
+					_ = m.Reload()
 				}
-				last = statConfig(m.path) // before the reload, so a change during it is still seen
 			case <-ticker.C:
 				now := statConfig(m.path)
 				// A missing file is left to the events, as before.
-				if now == nil {
-					continue
-				}
-				changed := !os.SameFile(now, last) || !now.ModTime().Equal(last.ModTime())
-				if !changed && watchTarget(m.path) == target {
+				if now == nil || os.SameFile(now, last) && now.ModTime().Equal(last.ModTime()) && now.Size() == last.Size() {
 					continue
 				}
 				last = now
-				// On failure the old watcher stays, and this check still sees every edit.
-				if next, nextTarget, err := m.openWatcher(); err == nil {
-					_ = watcher.Close()
-					watcher, target = next, nextTarget
-				}
-				if !changed {
-					continue // an event already reloaded it
-				}
+				_ = m.Reload()
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
 				}
 				m.reportWatchFailure(err)
-				continue
 			case <-ctx.Done():
 				return
 			}
-			_ = m.Reload()
 		}
 	}()
 	return nil
@@ -413,40 +422,6 @@ func statConfig(path string) os.FileInfo {
 	// Windows reads the file's identity on first use, by path, which could then be the new file's.
 	_ = os.SameFile(info, info)
 	return info
-}
-
-// watchTarget returns the file path resolves to, or path itself when it cannot be resolved.
-func watchTarget(path string) string {
-	resolved, err := filepath.EvalSymlinks(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		resolved, err = danglingTarget(path) // Save creates this file (#689); a plain missing config errors here and stays unresolved
-	}
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	return resolved
-}
-
-// openWatcher watches the config's directory and that of the file it resolves to.
-func (m *Manager) openWatcher() (*fsnotify.Watcher, string, error) {
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		return nil, "", err
-	}
-	dir := filepath.Dir(m.path)
-	if err := watcher.Add(dir); err != nil {
-		_ = watcher.Close()
-		return nil, "", err
-	}
-	// A symlinked config is saved in its target's directory (#638), which inotify
-	// on the link's directory never sees, so watch the target too.
-	target := watchTarget(m.path)
-	if targetDir := filepath.Dir(target); targetDir != dir {
-		if err := watcher.Add(targetDir); err != nil {
-			m.reportWatchFailure(err) // keep watching the link's directory as before
-		}
-	}
-	return watcher, target, nil
 }
 
 // EnsureConfigDir creates the config directory for callers that want to watch before the file exists.

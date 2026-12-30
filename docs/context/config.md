@@ -827,21 +827,27 @@ Since #770, Watch also `Stat`s the config path every `configCheckInterval` (1 s)
 events miss a change of *which file* the path resolves to. On macOS, fsnotify's kqueue
 backend opens the link's old target and never reports a name it has already seen, so a
 replaced `config.toml` link gave no event; and on every OS a moved folder link or middle
-link lies outside the watched directories. When the file's identity or modification time
-differs from the last one handled, or the path resolves to another target, the check opens a
-fresh fsnotify watcher, so names and directories match the new layout and edits of the old
-file are ignored. It reloads once, and only if the file differs. Matching events record the
-`Stat` before they reload, so an ordinary edit is not normally reloaded again by the check.
-Only the check reopens the watcher, and the event path does nothing slow before its reload:
-fsnotify v1.10.1's kqueue `Close` can close a file descriptor twice when it overlaps the
-handling of a delete event, which showed up as a flaky "bad file descriptor" in test
-cleanup when the event path also resolved the link. An
-edit is still seen by event within milliseconds, a repoint within about one second. A path
-that does not `Stat` (missing, dangling, a link loop) is skipped by the check, so a vanished
-config keeps its old, event-driven behavior: where an event arrives, the reload yields the
-missing-file defaults through the loosening horizon; where none does (a removed or
-newly dangling link on macOS), the last config stays until the path resolves again.
-`TestWatchFollowsRepointedConfig` and `TestWatchSurvivesSelfLinkedConfig` run on all OSes.
+link lies outside the watched directories. When the file's identity, modification time or
+size differs from the last one handled, the check reloads once. Events record the `Stat`
+before they reload, so an ordinary edit is not normally reloaded again by the check.
+
+The fsnotify watcher is never closed or reopened while the daemon runs, on purpose:
+fsnotify v1.10.1's kqueue `Close` can close a descriptor twice when it overlaps the handling
+of a delete, which in a daemon could hit an unrelated file. So after a repoint the check, not
+events, finds edits of the new file (within about 1 s). An edit of the old file may still
+cause a reload through the old watch; it loads the file the path leads to now, so nothing changes.
+
+A path that does not `Stat` (missing, dangling, a link loop) is not a change for the check.
+A vanished config is event-driven as before: where an event arrives, the reload yields the
+missing-file defaults through the loosening horizon; where none does, the last config stays
+until the path resolves again. That is so when the link itself is removed on macOS, and,
+accepted on purpose, when the new target of a repointed link (or its folder) is removed: it
+keeps what the user last chose instead of defaults that turn presence back on. Known gaps: a
+file replaced by one with the same inode, time and size is not noticed; and the removed new
+target behaves this way on Linux and Windows only when it lies outside the originally watched
+folders (inside them its removal gives an event). `TestWatchFollowsRepointedConfig`,
+`TestWatchKeepsConfigWhenRepointedTargetDisappears` and `TestWatchSurvivesSelfLinkedConfig`
+run on all OSes; `TestWatchSurvivesConfigRepointedToFifo` is Unix-only.
 
 Until #573, `privacyPosture` covered only `enabled`, `show_directory`,
 `directory_basename_only`, and the directory allowlist. `display.collection` and
