@@ -171,6 +171,18 @@ swap that character check for `ENVIRON`: macOS awk's `split` also breaks on newl
 malformed or empty line anywhere in `checksums.txt` refuses the whole file. The script runs
 under `LC_ALL=C`, so ranges and quoting work on bytes. `install_test.go` runs these
 functions under every installed sh and awk; CI installs mawk, gawk and busybox on Ubuntu.
+
+`install.sh` prints an untrusted value only through `display`, which turns every byte outside
+printable ASCII into `?` (#849). Bytes from 0x80 up are included because the script cannot
+tell a UTF-8 letter from an 8-bit control such as 0x9B, so an accented folder name shows as
+`?` in messages; the install itself uses the raw value. `err` applies it to every error.
+Tools repeat folder names and server text in their own errors, so each one runs through
+`run`, which cleans its stderr the same way but keeps newlines, and prints it when the tool
+ends. Do not call `run` on `download` or `install_binary`: it uses a subshell, where `err`
+cannot stop the script and a signal would skip the staging-file cleanup. The retry line is
+printed only when `VERSION`, `BINDIR` and `TERMP_DOWNLOAD_CHANNEL` are all printable ASCII;
+otherwise a note replaces it, because a command with a changed or missing value would do
+something else when pasted.
 The website serves its own copy of the script, which needs every change made here.
 
 Every updater-owned curl transfer, including the generic installer and both Linux package

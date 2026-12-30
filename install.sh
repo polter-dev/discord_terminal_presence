@@ -8,6 +8,24 @@ export LC_ALL
 REPO="polter-dev/discord_terminal_presence"
 DEFAULT_BINDIR="/usr/local/bin"
 
+# display prints an untrusted value for the terminal. Every byte that is not printable
+# ASCII becomes "?": control characters, and non-ASCII letters too, because in bytes
+# they look like the 8-bit control sequences some terminals obey (#849).
+display() {
+	printf '%s' "$1" | tr -c ' -~' '?'
+}
+
+# run runs a command and does the same to its error text, which may repeat a folder
+# name or a server's words. Newlines stay. The text appears when the command ends.
+run() {
+	run_status=0
+	{ run_errors=$("$@" 2>&1 >&3 3>&-) || run_status=$?; } 3>&1
+	if [ -n "$run_errors" ]; then
+		printf '%s\n' "$run_errors" | tr -c '\n -~' '?' >&2
+	fi
+	return "$run_status"
+}
+
 shell_quote() {
 	rest=$1
 	printf "'"
@@ -19,6 +37,12 @@ shell_quote() {
 }
 
 print_retry_command() {
+	# A command with "?" in a value, or without the value, would do something else.
+	retry_values=${VERSION-}${BINDIR-}${TERMP_DOWNLOAD_CHANNEL-}
+	if [ "$retry_values" != "$(display "$retry_values")" ]; then
+		printf 'termp install: no retry command to copy: VERSION, BINDIR or TERMP_DOWNLOAD_CHANNEL has characters outside plain ASCII\n'
+		return
+	fi
 	printf 'termp install: retry with: curl -fsSL https://termp.polter.sh/install.sh |'
 	if [ "${VERSION+x}" = x ]; then
 		printf ' VERSION='
@@ -36,7 +60,7 @@ print_retry_command() {
 }
 
 err() {
-	printf 'termp install: %s\n' "$*" >&2
+	printf 'termp install: %s\n' "$(display "$*")" >&2
 	print_retry_command >&2
 	exit 1
 }
@@ -52,9 +76,9 @@ download() {
 	if have curl; then
 		# --proto also applies to redirects. wget has no equivalent: its
 		# --https-only covers recursive downloads only.
-		curl --proto '=https' --connect-timeout 10 --max-time 300 -fsSL "$url" -o "$dest"
+		run curl --proto '=https' --connect-timeout 10 --max-time 300 -fsSL "$url" -o "$dest"
 	elif have wget; then
-		wget --timeout=10 --tries=1 -q "$url" -O "$dest"
+		run wget --timeout=10 --tries=1 -q "$url" -O "$dest"
 	else
 		err "curl or wget is required"
 	fi
@@ -200,39 +224,39 @@ install_binary() {
 	fi
 
 	if [ -w "$bindir" ]; then
-		if ! install_tmp=$(mktemp "$bindir/.termp.tmp.XXXXXX"); then
+		if ! install_tmp=$(run mktemp "$bindir/.termp.tmp.XXXXXX"); then
 			err "failed to create staging file in $bindir"
 		fi
-		if ! cp "$src" "$install_tmp"; then
-			rm -f "$install_tmp" || true
+		if ! run cp "$src" "$install_tmp"; then
+			run rm -f "$install_tmp" || true
 			err "failed to stage termp in $bindir"
 		fi
-		if ! chmod 0755 "$install_tmp"; then
-			rm -f "$install_tmp" || true
+		if ! run chmod 0755 "$install_tmp"; then
+			run rm -f "$install_tmp" || true
 			err "failed to make staged termp executable"
 		fi
-		if ! mv -f "$install_tmp" "$dest"; then
-			rm -f "$install_tmp" || true
+		if ! run mv -f "$install_tmp" "$dest"; then
+			run rm -f "$install_tmp" || true
 			err "failed to install termp to $dest"
 		fi
 	else
 		if ! have sudo; then
 			err "$bindir is not writable and sudo is not available"
 		fi
-		printf 'Installing termp to %s with sudo because the directory is not writable.\n' "$bindir"
-		if ! install_tmp=$(sudo mktemp "$bindir/.termp.tmp.XXXXXX"); then
+		printf 'Installing termp to %s with sudo because the directory is not writable.\n' "$(display "$bindir")"
+		if ! install_tmp=$(run sudo mktemp "$bindir/.termp.tmp.XXXXXX"); then
 			err "failed to create staging file in $bindir with sudo"
 		fi
-		if ! sudo cp "$src" "$install_tmp"; then
-			sudo rm -f "$install_tmp" || true
+		if ! run sudo cp "$src" "$install_tmp"; then
+			run sudo rm -f "$install_tmp" || true
 			err "failed to stage termp in $bindir"
 		fi
-		if ! sudo chmod 0755 "$install_tmp"; then
-			sudo rm -f "$install_tmp" || true
+		if ! run sudo chmod 0755 "$install_tmp"; then
+			run sudo rm -f "$install_tmp" || true
 			err "failed to make staged termp executable"
 		fi
-		if ! sudo mv -f "$install_tmp" "$dest"; then
-			sudo rm -f "$install_tmp" || true
+		if ! run sudo mv -f "$install_tmp" "$dest"; then
+			run sudo rm -f "$install_tmp" || true
 			err "failed to install termp to $dest"
 		fi
 	fi
@@ -366,10 +390,11 @@ print_setup_cta() {
 	fi
 }
 
-if ! tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/termp-install.XXXXXX"); then
+if ! tmpdir=$(run mktemp -d "${TMPDIR:-/tmp}/termp-install.XXXXXX"); then
 	err "failed to create temporary directory"
 fi
-trap 'rm -rf "$tmpdir" || true' EXIT HUP INT TERM
+# In a subshell, so that a signal cannot change the result of a run in progress.
+trap '(run rm -rf "$tmpdir") || true' EXIT HUP INT TERM
 
 os=$(map_os)
 arch=$(map_arch)
@@ -378,7 +403,7 @@ bindir=${BINDIR:-$DEFAULT_BINDIR}
 if [ "${VERSION:-}" ]; then
 	tag=$VERSION
 else
-	tag=$(fetch_latest_tag "$tmpdir/latest.json")
+	tag=$(run fetch_latest_tag "$tmpdir/latest.json")
 fi
 if ! valid_semver_tag "$tag"; then
 	err "invalid release tag: $tag"
@@ -408,25 +433,25 @@ if ! download "$base_url/checksums.txt" "$checksums_path"; then
 	err "failed to download checksums for $tag"
 fi
 if [ "$worker_archive_downloaded" = false ] ||
-	! (verify_checksum "$checksums_path" "$archive_path" "$archive_name"); then
+	! run verify_checksum "$checksums_path" "$archive_path" "$archive_name"; then
 	if ! download "$base_url/$archive_name" "$archive_path"; then
 		err "failed to download $archive_name"
 	fi
-	if ! verify_checksum "$checksums_path" "$archive_path" "$archive_name"; then
+	if ! run verify_checksum "$checksums_path" "$archive_path" "$archive_name"; then
 		err "failed to verify $archive_name"
 	fi
 fi
 
-if ! mkdir -p "$extract_dir"; then
+if ! run mkdir -p "$extract_dir"; then
 	err "failed to create archive extraction directory"
 fi
-if ! tar -xzf "$archive_path" -C "$extract_dir"; then
+if ! run tar -xzf "$archive_path" -C "$extract_dir"; then
 	err "failed to extract $archive_name"
 fi
 
-binary_path=$(find "$extract_dir" -type f -name termp -perm -111 | head -n 1)
+binary_path=$(run find "$extract_dir" -type f -name termp -perm -111 | head -n 1)
 if [ -z "$binary_path" ]; then
-	binary_path=$(find "$extract_dir" -type f -name termp | head -n 1)
+	binary_path=$(run find "$extract_dir" -type f -name termp | head -n 1)
 fi
 if [ -z "$binary_path" ]; then
 	err "archive did not contain a termp binary"
@@ -434,7 +459,7 @@ fi
 
 install_binary "$binary_path" "$bindir"
 
-printf 'termp installed to %s/termp\n' "$bindir"
+printf 'termp installed to %s/termp\n' "$(display "$bindir")"
 if [ -n "${XDG_CONFIG_HOME:-}" ]; then
 	config_path="$XDG_CONFIG_HOME/termp/config.toml"
 elif [ -n "${HOME:-}" ]; then
