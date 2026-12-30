@@ -831,7 +831,10 @@ link lies outside the watched directories. When the file's identity or modificat
 differs from the last one handled, Watch opens a fresh fsnotify watcher (so names and
 directories match the new layout and edits of the old file are ignored) and reloads once.
 Matching events record the `Stat` before they reload, so an ordinary edit is not normally
-reloaded again by the check; they reopen the watcher only if the target path changed. An
+reloaded again by the check. An event after which the target path differs clears the record
+instead, so the next check reopens the watcher; events never do it themselves, because
+fsnotify's kqueue `Close` can close a file descriptor twice when it runs while a delete
+event is being handled. An
 edit is still seen by event within milliseconds, a repoint within about one second. A path
 that does not `Stat` (missing, dangling, a link loop) is skipped by the check, so a vanished
 config keeps its old, event-driven behavior: where an event arrives, the reload yields the

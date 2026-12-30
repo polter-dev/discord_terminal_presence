@@ -355,7 +355,6 @@ func (m *Manager) Watch(ctx context.Context) error {
 		ticker := time.NewTicker(configCheckInterval)
 		defer ticker.Stop()
 		for {
-			var moved bool
 			select {
 			case event, ok := <-watcher.Events:
 				if !ok {
@@ -370,14 +369,22 @@ func (m *Manager) Watch(ctx context.Context) error {
 				if !event.Has(fsnotify.Write) && !event.Has(fsnotify.Create) && !event.Has(fsnotify.Rename) && !event.Has(fsnotify.Remove) {
 					continue
 				}
-				moved = watchTarget(m.path) != target
+				last = nil // unless the target is unchanged, the next check reopens the watcher
+				if watchTarget(m.path) == target {
+					last = statConfig(m.path) // before the reload, so a change during it is still seen
+				}
 			case <-ticker.C:
 				now := statConfig(m.path)
 				// A missing file is left to the events, as before.
 				if now == nil || os.SameFile(now, last) && now.ModTime().Equal(last.ModTime()) {
 					continue
 				}
-				moved = true
+				last = now
+				// On failure the old watcher stays, and this check still sees every edit.
+				if next, nextTarget, err := m.openWatcher(); err == nil {
+					_ = watcher.Close()
+					watcher, target = next, nextTarget
+				}
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
@@ -386,14 +393,6 @@ func (m *Manager) Watch(ctx context.Context) error {
 				continue
 			case <-ctx.Done():
 				return
-			}
-			last = statConfig(m.path) // before the reload, so a change during it is still seen
-			if moved {
-				// On failure the old watcher stays, and the check above still sees every edit.
-				if next, nextTarget, err := m.openWatcher(); err == nil {
-					_ = watcher.Close()
-					watcher, target = next, nextTarget
-				}
 			}
 			_ = m.Reload()
 		}
