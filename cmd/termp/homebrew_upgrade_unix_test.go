@@ -18,11 +18,7 @@ import (
 // upgrade order (cask/installer.rb): the old version folder is renamed to
 // ".upgrading", the new version is linked, then the old folder is deleted (#717).
 func TestDaemonSurvivesHomebrewUpgrade(t *testing.T) {
-	built := filepath.Join(t.TempDir(), "termp")
-	if output, err := exec.Command("go", "build", "-o", built, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build termp: %v\n%s", err, output)
-	}
-	data, err := os.ReadFile(built)
+	data, err := os.ReadFile(filepath.Join(buildTermp(t), "termp"))
 	if err != nil {
 		t.Fatal(err)
 	}
