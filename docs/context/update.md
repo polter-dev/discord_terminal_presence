@@ -54,6 +54,10 @@ unreachable source. Lock
 files older than 30 seconds are reclaimed so a crashed process cannot suppress checks for
 the cache lifetime. Release requests send only `termp/<version>` as User-Agent.
 
+`IsReleaseModuleVersion` decides which build-info module versions `cmd/termp` treats as a
+release (#762): a tag `vX.Y.Z`, with or without a pre-release part. `(devel)`, an empty
+version, pseudo-versions and anything with a `+` suffix (`+dirty`, `+incompatible`) are not.
+
 Install detection resolves executable symlinks, then recognizes Homebrew, Scoop, Linux
 system packages, Go, or generic ownership. Scoop detection accepts the exact user or
 global `shims/termp.exe` layout and `apps/termp/<one segment>/termp.exe`, including

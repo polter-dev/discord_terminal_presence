@@ -265,7 +265,11 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 	}
 
 	if result.Method == updatepkg.InstallGeneric {
-		if err := genericAutomaticUpdatePreflight(); err != nil {
+		err := genericAutomaticUpdatePreflight()
+		if builtFromSource {
+			err = automaticSourceBuildError{}
+		}
+		if err != nil {
 			if recordErr := updatepkg.RecordAutomaticUpdateAttempt(statePath, result.Latest, time.Now(), err); recordErr != nil {
 				debugf("automatic update skip could not be recorded: %v", recordErr)
 			}
@@ -381,6 +385,19 @@ func (automaticUpdatePlatformError) Error() string {
 }
 
 func (automaticUpdatePlatformError) AutomaticUpdateSkipped() bool {
+	return true
+}
+
+// automaticSourceBuildError keeps the installer from replacing a source build
+// unattended. A login service does not see a GOBIN or GOPATH set in the shell,
+// so the daemon can take a `go install` copy for a generic one (issue #762).
+type automaticSourceBuildError struct{}
+
+func (automaticSourceBuildError) Error() string {
+	return "this copy was built from source, and the daemon does not know its folder as a Go bin directory"
+}
+
+func (automaticSourceBuildError) AutomaticUpdateSkipped() bool {
 	return true
 }
 
