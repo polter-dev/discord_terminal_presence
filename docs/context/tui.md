@@ -75,6 +75,13 @@ overwrite warning is never clipped (#695). `visibleRowBudget` measures the rende
 `belowColumnsView` (banners plus footer) instead of assuming line counts, so anything added
 below the table must go through that function. When even one row does not fit, the view is
 taller than the terminal and Bubble Tea drops its top lines, keeping the notice and footer.
+The `Feedback: <url>` fallback status is not word-wrapped: that would break the URL at
+hyphens and pad the gap with spaces. When it is too long the URL moves to its own line and
+breaks only at the terminal edge, so it can still be copied (#738).
+
+The setup error banner and the applied summary wrap to the terminal width too, and skip
+setup's `MaxHeight` clip, because their last lines say what to do next (`--force`,
+`termp start`). In a terminal too short for them, Bubble Tea drops the top lines (#738).
 
 `RenderCard` does no I/O and never renders a raw asset URL. The card title is the large
 image text, then `activity.Name`, then "unknown tool". The middle step matters with

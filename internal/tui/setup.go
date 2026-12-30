@@ -288,12 +288,14 @@ func (m SetupModel) View() string {
 		b.WriteString(m.actionButton(label, m.setupActionFocused()))
 		if m.err != nil {
 			b.WriteString("\n\n")
-			b.WriteString(renderTerminalText(m.styles.error, "setup failed: "+m.err.Error()))
+			b.WriteString(renderTerminalText(m.styles.error.Width(m.width), "setup failed: "+m.err.Error()))
+			m.height = 0 // keep the end of a tall error: Bubble Tea drops top lines instead
 		}
 	case 1:
 		b.WriteString(m.applyConfirm.View())
 	case 2:
-		b.WriteString(m.summary())
+		b.WriteString(lipgloss.NewStyle().Width(m.width).Render(m.summary()))
+		m.height = 0 // as above, for the closing guidance
 	}
 	return m.fitView(b.String())
 }

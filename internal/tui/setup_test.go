@@ -2,11 +2,13 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 )
 
@@ -430,6 +432,50 @@ func TestSetupViewSanitizesExternallyDerivedOutput(t *testing.T) {
 	} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("setup summary missing sanitized output %q:\n%s", want, view)
+		}
+	}
+}
+
+// The setup error and summary are longer than a terminal line, and the end of each says
+// what to do next, so they must wrap instead of being clipped (#738).
+func TestSetupErrorAndSummaryWrapWithinTerminal(t *testing.T) {
+	const failure = "launchd plist /Users/someone/Library/LaunchAgents/dev.termp.daemon.plist belongs to a " +
+		"different installation: targets \"/opt/other/bin/termp\", running executable is \"/usr/local/bin/termp\"; " +
+		"re-run autostart install or uninstall with --force to take it over"
+	const configPath = "/Users/longusername/Library/Application Support/termp/very/nested/directory/config.toml"
+	const guidance = "Run now: termp start You can disable autostart later with `termp uninstall`; " +
+		"re-run setup or edit config to change these choices."
+
+	for _, state := range []struct {
+		name  string
+		apply func(*SetupModel)
+		want  []string
+	}{
+		{"error", func(m *SetupModel) { m.err = errors.New(failure) }, []string{"Apply", "setup failed: " + failure}},
+		{"summary", func(m *SetupModel) {
+			m.step, m.path, m.autostart = 2, configPath, "installed"
+		}, []string{"Config: " + configPath, "Autostart: installed", guidance}},
+	} {
+		for _, size := range []struct{ width, height int }{{40, 24}, {80, 24}, {80, 12}, {120, 24}} {
+			t.Run(fmt.Sprintf("%s %dx%d", state.name, size.width, size.height), func(t *testing.T) {
+				model := NewSetupModel(config.Default(), nil, nil, nil, nil)
+				state.apply(&model)
+				updated, _ := model.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
+				view := updated.(SetupModel).View()
+				if got := lipgloss.Width(view); got > size.width {
+					t.Fatalf("view width = %d, terminal width = %d:\n%s", got, size.width, view)
+				}
+				// Bubble Tea draws only the last height lines of a taller view.
+				lines := strings.Split(view, "\n")
+				screen := strings.Join(lines[max(0, len(lines)-size.height):], "\n")
+				// A long path breaks mid-word, so compare without whitespace.
+				joined := strings.Join(strings.Fields(screen), "")
+				for _, want := range state.want {
+					if !strings.Contains(joined, strings.Join(strings.Fields(want), "")) {
+						t.Fatalf("screen missing %q:\n%s", want, screen)
+					}
+				}
+			})
 		}
 	}
 }
