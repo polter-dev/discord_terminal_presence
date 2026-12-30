@@ -752,13 +752,18 @@ _termp_complete() {
       esac
       ;;
     autostart)
-      if [[ " ${COMP_WORDS[*]} " == *" install "* ]]; then
-        COMPREPLY=( $(compgen -W "--force --help -h" -- "$cur") )
-      elif [[ " ${COMP_WORDS[*]} " == *" status "* ]]; then
-        COMPREPLY=( $(compgen -W "--verbose -v --help -h" -- "$cur") )
-      else
-        COMPREPLY=( $(compgen -W "enable disable status install uninstall --help -h" -- "$cur") )
-      fi
+      case " ${COMP_WORDS[*]:0:COMP_CWORD} " in
+        *" enable "*|*" disable "*)
+          COMPREPLY=( $(compgen -W "--help -h" -- "$cur") ) ;;
+        *" status "*)
+          COMPREPLY=( $(compgen -W "--verbose -v --help -h" -- "$cur") ) ;;
+        *" install "*)
+          COMPREPLY=( $(compgen -W "--force --help -h" -- "$cur") ) ;;
+        *" uninstall "*)
+          COMPREPLY=( $(compgen -W "--all --yes --force --help -h" -- "$cur") ) ;;
+        *)
+          COMPREPLY=( $(compgen -W "enable disable status install uninstall --help -h" -- "$cur") ) ;;
+      esac
       ;;
     install)
       COMPREPLY=( $(compgen -W "--force --help -h" -- "$cur") )
@@ -822,13 +827,18 @@ _termp() {
         esac
         ;;
       autostart)
-        if [[ " ${words[*]} " == *" install "* ]]; then
-          compadd -- --force --help -h
-        elif [[ " ${words[*]} " == *" status "* ]]; then
-          compadd -- --verbose -v --help -h
-        else
-          compadd -- enable disable status install uninstall --help -h
-        fi
+        case " ${words[1,CURRENT-1]} " in
+          *" enable "*|*" disable "*)
+            compadd -- --help -h ;;
+          *" status "*)
+            compadd -- --verbose -v --help -h ;;
+          *" install "*)
+            compadd -- --force --help -h ;;
+          *" uninstall "*)
+            compadd -- --all --yes --force --help -h ;;
+          *)
+            compadd -- enable disable status install uninstall --help -h ;;
+        esac
         ;;
       install)
         compadd -- --force --help -h

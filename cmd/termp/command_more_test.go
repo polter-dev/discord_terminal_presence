@@ -1018,7 +1018,8 @@ func fishOptions(script string, before []string) []string {
 			options = append(options, strings.Fields(strings.Trim(words, "'"))...)
 		}
 	}
-	return options
+	slices.Sort(options)
+	return slices.Compact(options) // fish lists a word once, however many lines offer it
 }
 
 // findShell returns the path of shell, or skips the test without it. CI names the shell it
@@ -1100,6 +1101,7 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 		first          = "bash zsh fish uninstall -v --verbose -h --help"
 		afterUninstall = "bash zsh fish -v --verbose -h --help"
 		afterShell     = "-h --help"
+		actions        = "enable disable status install uninstall -h --help"
 	)
 	topLevel := strings.Join(commandNames(), " ") + " -v --verbose --version -h --help"
 	// "fish conditions" evaluates the fish script in Go, so it also runs without fish.
@@ -1120,7 +1122,17 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 			for _, tt := range []struct{ before, after, want string }{
 				{before: "", want: topLevel},
 				{before: "uninstall", want: "--all --yes --force -h --help"},
+				{before: "autostart", want: actions},
+				{before: "autostart", after: "status", want: actions},
+				{before: "autostart", after: "uninstall", want: actions},
+				{before: "autostart enable", want: "-h --help"},
+				{before: "autostart disable", want: "-h --help"},
+				{before: "autostart status", want: "-v --verbose -h --help"},
+				{before: "autostart status -v", want: "-v --verbose -h --help"},
+				{before: "autostart status --verbose", want: "-v --verbose -h --help"},
+				{before: "autostart install", want: "--force -h --help"},
 				{before: "autostart uninstall", want: "--all --yes --force -h --help"},
+				{before: "autostart uninstall --all", want: "--all --yes --force -h --help"},
 				{before: "start", want: "-f --foreground -d --detach -v --verbose -h --help"},
 				{before: "completion", want: first},
 				{before: "completion", after: "bash", want: first},
@@ -1140,9 +1152,6 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 			} {
 				if shell == "zsh" && tt.before == "" {
 					continue // _arguments works only inside a live zsh completion
-				}
-				if shell != "fish" && tt.before == "autostart uninstall" {
-					continue // the bash and zsh scripts do not complete this action's flags
 				}
 				want := strings.Fields(tt.want)
 				var offered []string
