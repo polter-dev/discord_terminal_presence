@@ -1262,6 +1262,29 @@ func TestEmbeddedCatalogHermesAgent(t *testing.T) {
 		{"clone, other Python", "python3.14", "/usr/bin/python3.14", []string{clone + "venv/bin/python", "-m", "pytest"}, ""},
 		{"installed checkout, pytest", "python3.14", "/usr/bin/python3.14", []string{"/home/me/.hermes/hermes-agent/venv/bin/python", "-m", "pytest"}, ""},
 
+		// #693: Python runs one store file for the install and for a clone's .venv, so only argv0 tells them apart.
+		{"clone, attached pytest", "python3.14", storePy + ".14", []string{clone + ".venv/bin/python", "-mpytest", "tests"}, ""},
+		{"clone, unittest", "python3.14", storePy + ".14", []string{clone + ".venv/bin/python", "-m", "unittest"}, ""},
+		{"clone, aider module", "python3.14", storePy + ".14", []string{clone + ".venv/bin/python", "-m", "aider"}, "aider"},
+		{"clone, aider script", "aider", storePy + ".14", []string{clone + ".venv/bin/python", clone + ".venv/bin/aider"}, "aider"},
+		{"clone, REPL", "python3.14", storePy + ".14", []string{clone + ".venv/bin/python"}, ""},
+		{"clone, inline code", "python3.14", storePy + ".14", []string{clone + ".venv/bin/python", "-c", "print(1)"}, ""},
+		{"clone, script", "python3.14", storePy + ".14", []string{clone + ".venv/bin/python", "script.py"}, ""},
+		{"clone, activated REPL", "python3.14", storePy + ".14", []string{"python"}, ""},
+		{"clone, activated aider", "python3.14", storePy + ".14", []string{"python", "-m", "aider"}, "aider"},
+		{"clone, its own hermes", "hermes", storePy + ".14", []string{clone + ".venv/bin/python", clone + ".venv/bin/hermes"}, "hermes-agent"},
+		{"Windows clone, aider module", "python.exe", winStorePy, []string{`C:\src\hermes-agent\.venv\Scripts\python.exe`, "-m", "aider"}, "aider"},
+		{"installed checkout, unittest", "python3.14", "/usr/bin/python3.14", []string{"/home/me/.hermes/hermes-agent/venv/bin/python", "-m", "unittest"}, ""},
+		{"installed checkout, aider module", "python3.14", "/usr/bin/python3.14", []string{"/home/me/.hermes/hermes-agent/venv/bin/python", "-m", "aider"}, "aider"},
+		{"installed checkout, script", "python3.14", "/usr/bin/python3.14", []string{"/home/me/.hermes/hermes-agent/venv/bin/python", "/home/me/my code/script.py"}, ""},
+
+		// #693: a flag that ends in .py, or names a hidden tool, is not a script.
+		{"Homebrew, --continue=app.py", "hermes", brew + "python@3.14/3.14.7/bin/python3.14", []string{brew + "hermes-agent/1.1.2/libexec/bin/python", brew + "hermes-agent/1.1.2/libexec/bin/hermes", "--continue=app.py"}, "hermes-agent"},
+		{"macOS Homebrew, --query=fix main.py", "Python", macPy, []string{macPy, macBrew, "--query=fix main.py"}, "hermes-agent"},
+		{"uv, -qfix main.py", "hermes", "/usr/bin/python3.11", []string{"/home/me/.local/share/uv/tools/hermes-agent/bin/python", "/home/me/.local/bin/hermes", "-qfix main.py"}, "hermes-agent"},
+		{"uv, --query=fix tests/pytest", "hermes", "/usr/bin/python3.11", []string{"/home/me/.local/share/uv/tools/hermes-agent/bin/python", "/home/me/.local/bin/hermes", "--query=fix tests/pytest"}, "hermes-agent"},
+		{"Homebrew, chat -q", "hermes", brew + "python@3.14/3.14.7/bin/python3.14", []string{brew + "hermes-agent/1.1.2/libexec/bin/python", brew + "hermes-agent/1.1.2/libexec/bin/hermes", "chat", "-q", "fix main.py"}, "hermes-agent"},
+
 		// Deliberate misses: these paths do not name Hermes Agent, and "hermes" alone is not enough.
 		{"custom HERMES_HOME", "hermes", "/opt/agent/tools/python-3.14.9+20261021-linux-arm64/bin/python3.14", []string{"/opt/agent/tools/python-3.14.9+20261021-linux-arm64/bin/python3", "-I", "-c", bootstrap}, ""},
 		// Homebrew's Python replaces argv[0] with its own path, which drops the pipx or uv directory.
