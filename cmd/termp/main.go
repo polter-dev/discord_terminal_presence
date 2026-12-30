@@ -2456,6 +2456,11 @@ type runningDaemonEvidence struct {
 //     entirely from on-disk facts and says nothing about the process it is
 //     talking about; see #606 and the comment on that function.
 //
+// It names the commands to run unless the daemon recorded that it will restart
+// by itself (RestartPending, issue #763). A success alone does not say so: a
+// daemon on Windows, and one whose restart was refused earlier, record a success
+// and never restart.
+//
 // The record is normally retired by the next daemon start, whose version
 // satisfies the target (see retireStaleAutomaticUpdateAttempt). That is not
 // something this notice may rely on: retirement is skipped outright while
@@ -2473,9 +2478,14 @@ func automaticUpdatePendingRestart(path, current string, daemon runningDaemonEvi
 	if !daemonPredatesAutomaticUpdate(daemon.startedAt, attempt.AttemptedAt, now) {
 		return ""
 	}
-	return fmt.Sprintf("installed %s at %s. The running daemon is still on the previous version. Run \"termp stop\" then \"termp start\" to finish updating.",
+	next := `. Run "termp stop" then "termp start" to finish updating.`
+	if attempt.RestartPending {
+		next = " and switches by itself when no tool is detected or the featured tool changes."
+	}
+	return fmt.Sprintf("installed %s at %s. The running daemon is still on the previous version%s",
 		attempt.Target,
 		attempt.AttemptedAt.Local().Format(time.RFC3339),
+		next,
 	)
 }
 

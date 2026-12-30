@@ -23,7 +23,9 @@ code; the record is what carries that notice to `termp status`, so nothing in th
 package may treat a success record as write-only bookkeeping. `Unapplied` marks an error
 raised after the installer succeeded. `Confirmed` is set with it only when the release was
 seen on disk, which must not cause a reinstall; without it the attempt is retried by the
-next daemon start, like a failed install (#760). `LastUpdate`,
+next daemon start, like a failed install (#760). `RestartPending`, set by
+`MarkAutomaticUpdateRestartPending`, says the running daemon will move onto the release by
+itself; the next recorded attempt replaces it (#763). `LastUpdate`,
 `ReadLastUpdate` and `RecordLastUpdate` keep the last update that landed, automatic or
 manual; unlike an attempt it is never retired, and check-cache writes preserve it (#686).
 

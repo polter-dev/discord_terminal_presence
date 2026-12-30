@@ -118,6 +118,11 @@ func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (confi
 		target, installed := runAutomaticUpdate(ctx, cfg, current, gate, runner)
 		if target != "" && (!installed || confirmAutomaticUpdate(ctx, current, target)) {
 			restart.arm(target)
+			if restart != nil {
+				if err := updatepkg.MarkAutomaticUpdateRestartPending(updatepkg.DefaultCachePath(), target); err != nil {
+					debugf("pending restart could not be recorded: %v", err)
+				}
+			}
 		}
 	}
 

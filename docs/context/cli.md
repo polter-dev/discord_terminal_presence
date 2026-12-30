@@ -302,6 +302,17 @@ Two surfaces carry the fix, one per path:
   daemon demonstrably started **before** the attempt (see **Start-generation evidence**
   below). A recorded **failure** still takes precedence on that row, being the more
   actionable of the two.
+  The row names `termp stop` and `termp start` unless the record carries `RestartPending`
+  (#763). `runPeriodicAutomaticUpdate` sets that when it arms a non-nil `updateRestart`, so
+  the row promises an automatic restart only when the daemon has one waiting:
+
+  | State, with the release on disk and a daemon from before the install | `Automatic` row |
+  |---|---|
+  | armed, waiting for its moment | the daemon switches by itself when no tool is detected or the featured tool changes |
+  | restart tried and refused (`Unapplied`), or restarts off in this process after a refusal | run `termp stop` then `termp start` |
+  | Windows (nil `updateRestart`) | run `termp stop` then `termp start` |
+  | installed, not confirmed yet (seconds) | run `termp stop` then `termp start` |
+  | `auto_update` off, no daemon, or a daemon started after the install | no row |
 
 **Start-generation evidence for the pending-restart notice (#606).** As shipped for #584
 the notice was inferred from two on-disk facts only -- a retained success record and a
