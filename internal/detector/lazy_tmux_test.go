@@ -1,6 +1,35 @@
 package detector
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+// TestQueryTmuxPanesIsBoundedWhenChildHoldsOutput covers #727: killing tmux at
+// the deadline does not close its output pipe while something else holds it.
+func TestQueryTmuxPanesIsBoundedWhenChildHoldsOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell stub")
+	}
+	dir := t.TempDir()
+	stub := "#!/bin/sh\n/bin/sleep 5 &\nexec /bin/sleep 5\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	start := time.Now()
+	snapshot := queryTmuxPanes()
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Fatalf("queryTmuxPanes returned after %s, want it bounded near %s", elapsed, 2*tmuxQueryTimeout)
+	}
+	if detached, matched := snapshot.Detached("/dev/pts/1"); detached || matched {
+		t.Fatalf("timed-out tmux result = (%t, %t), want unknown (false, false)", detached, matched)
+	}
+}
 
 func TestScanWithoutMatchedToolsDoesNotQueryTmux(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
