@@ -939,6 +939,62 @@ func TestCompletionRoutesUninstallAndShellScript(t *testing.T) {
 	}
 }
 
+func TestCompletionUninstallAcceptsVerboseBeforeAction(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	previous := verbose
+	t.Cleanup(func() { verbose = previous })
+
+	for _, args := range [][]string{{"-v", "uninstall"}, {"--verbose", "uninstall", "fish"}} {
+		verbose = false
+		paths, err := completioninstall.Install("fish", "# completion\n", func() (string, error) { return home, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := captureStdout(t, func() error { return completion(args) })
+		if err != nil {
+			t.Errorf("completion %q error = %v", args, err)
+			continue
+		}
+		if !strings.Contains(out, paths[0]) {
+			t.Errorf("completion %q output = %q, want removed path %q", args, out, paths[0])
+		}
+		if !verbose {
+			t.Errorf("completion %q did not enable verbose logging", args)
+		}
+	}
+}
+
+func TestFishCompletionOffersVerboseOnlyWhereAccepted(t *testing.T) {
+	previous := verbose
+	t.Cleanup(func() { verbose = previous })
+
+	script, err := completionScript("fish")
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := map[string]bool{}
+	for _, line := range strings.Split(script, "\n") {
+		rest, ok := strings.CutPrefix(line, "complete -c termp -n '__fish_seen_subcommand_from ")
+		condition, action, _ := strings.Cut(rest, "'")
+		// A condition joined with "; and" covers a nested action, not the bare command.
+		if !ok || strings.Contains(condition, ";") || !strings.Contains(action, "-s v -l verbose") {
+			continue
+		}
+		for _, command := range strings.Fields(condition) {
+			offered[command] = true
+		}
+	}
+	for _, command := range commandNames() {
+		// -h stops every command during flag parsing, so only a rejected -v is an error.
+		accepted := dispatchCommand(command, []string{"-v", "-h"}) == nil
+		if offered[command] != accepted {
+			t.Errorf("fish offers -v/--verbose for %q = %t, but the command accepts it = %t", command, offered[command], accepted)
+		}
+	}
+}
+
 func TestCompletionScriptsExplainInstallationAndCoverCLI(t *testing.T) {
 	tests := []struct {
 		shell  string

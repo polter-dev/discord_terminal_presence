@@ -155,6 +155,12 @@ equivalent) before autostart is registered; a refusal is wrapped as
 TUI exits prints the same refusal `termp autostart install` gives on stderr as a warning
 without failing (#664). A failure to resolve the executable at all still fails setup.
 
+`termp completion` parses its flags before looking for `uninstall`, so `-v`/`--verbose`
+works on either side of it. The bash, zsh and fish scripts offer `-v`/`--verbose` only
+after commands that accept it, each from its own hand-written list;
+`TestFishCompletionOffersVerboseOnlyWhereAccepted` checks the fish list against what the
+commands actually parse (#696).
+
 Plain `termp uninstall` remains the start-at-login removal alias and points users to
 `termp uninstall --all`. Full uninstall confirms unless `--yes` is supplied, stops and
 validates the daemon through the same process-image-aware stop path before deleting

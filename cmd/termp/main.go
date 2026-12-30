@@ -610,10 +610,6 @@ func currentDaemonPID() int {
 }
 
 func completion(args []string) error {
-	if len(args) > 0 && args[0] == "uninstall" {
-		return completionUninstall(args[1:])
-	}
-
 	fs := flag.NewFlagSet("completion", flag.ContinueOnError)
 	addVerboseFlag(fs)
 	fs.Usage = func() {
@@ -625,6 +621,9 @@ func completion(args []string) error {
 	}
 	if err := parseCommandFlags(fs, args); err != nil {
 		return err
+	}
+	if fs.Arg(0) == "uninstall" {
+		return completionUninstall(fs.Args()[1:])
 	}
 	if fs.NArg() != 1 {
 		fs.Usage()
@@ -853,8 +852,9 @@ compdef _termp termp
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from start' -s d -l detach -d 'start the daemon in the background (default)'\n")
 		if connectSupported {
 			b.WriteString("complete -c termp -n '__fish_seen_subcommand_from connect' -l force -d 'reconnect even when already connected'\n")
+			b.WriteString("complete -c termp -n '__fish_seen_subcommand_from connect' -s v -l verbose -d 'enable verbose logging'\n")
 		}
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from " + commands + "' -s v -l verbose -d 'enable verbose logging'\n")
+		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from start stop status settings watch version update setup completion' -s v -l verbose -d 'enable verbose logging'\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from init' -s v -l verbose -d 'enable verbose logging'\n")
 		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from " + commands + "' -s h -l help -d 'show help'\n")
 		return b.String(), nil
