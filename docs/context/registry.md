@@ -49,6 +49,27 @@ the catalog intentionally avoids ubiquitous names such as shells, `ssh`, `node`,
 `python`, and plain `git`. Wrapper patterns must stay narrow enough to identify known
 tool entrypoints without turning a runtime process into a false positive.
 
+A program that calls `setproctitle` leaves its whole command line in argv0 and blanks the other
+entries, so a database called `task` at the end of a pgcli URI named the process (#690).
+`splitProcessTitle` runs first and turns such a title back into argv, for every program, so that
+later words are not surfaces, for custom regexes either. It acts only if argv0 holds a word that
+looks like an argument (an absolute path, a flag, a URI or `key=value`), every other argv entry is
+blank, and the program is named like the executable, or like the process if that is unknown.
+
+A folder such as `Code -old` or `Code (v=2)` looks like an argument too. `pathEnd` therefore lets a
+path continue over a word that has a slash in it, until an option. After an option it continues only
+to the first `/bin/`, where every installed script is. If nothing matches that way, `MatchProcess`
+retries with the longest possible path. Limits:
+- `/w/pi -old stuff/tool` and `/w/tool -f conf/pi` have the same form. If a folder's first word is
+  exactly a tool's name, the next word looks like an option, and the script is outside `bin` or the
+  folder is itself inside one, the folder's tool is shown. Before #690 this was right for pgcli.
+- For a program that is not a known tool, the retry can still read a relative path given to an
+  option (`app.py --log=conf/claude`) as the program, as before #690.
+- A title whose program is named unlike its executable, and one with no such word, such as
+  `python3 venv/bin/pgcli claude`, are matched whole, as before #690.
+- An untouched argv0 without arguments in a folder like `python -old` is split if the executable is
+  that runtime but argv0 ends in another name.
+
 `MatchProcess` derives shell-interpreter status, identity surfaces, and the immediate
 subcommand once per process before walking the tool catalog (#588). This is per-call work,
 not stored state or a cache. Identity values within the cap must remain raw at that
@@ -74,8 +95,8 @@ an exact name misses. npm shims on Windows run the package script itself, so Pi,
 Qwen Code also match their package path; Qwen's standalone archive runs
 `qwen-code/lib/cli-entry.js` under a bundled Node. Cline's npm postinstall caches the native
 binary as `bin/.cline`, and only that process does the work, so the dotted name must match. On
-Unix pgcli calls `setproctitle`, which joins its argv into one string; its regex therefore
-accepts whitespace around the script path. The rest, `mycli` included, need only the name.
+Unix pgcli calls `setproctitle`, which joins its argv into one string (see `splitProcessTitle`
+above). The rest, `mycli` included, need only the name.
 Oh My Pi, Droid, superfile, dua, nvtop, macmon, lnav, Crush and Fresh have no icon in either
 source. Simple Icons has `pi` (#000000), but dark marks on transparent disappear on Discord's dark
 card, so it is not used (#511); its `fresh` is another project's brand. All ten use the generic

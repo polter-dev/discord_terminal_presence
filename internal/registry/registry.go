@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -409,6 +410,14 @@ func (r *Registry) Match(name string) (Tool, bool) {
 
 // MatchProcess returns the highest-priority matching tool for process identity fields.
 func (r *Registry) MatchProcess(process ProcessInfo) (Tool, bool) {
+	tool, ok := r.matchProcess(splitProcessTitle(process, false))
+	if !ok && titleArgument.MatchString(process.Argv0) {
+		tool, ok = r.matchProcess(splitProcessTitle(process, true))
+	}
+	return tool, ok
+}
+
+func (r *Registry) matchProcess(process ProcessInfo) (Tool, bool) {
 	var (
 		best Tool
 		ok   bool
@@ -507,6 +516,91 @@ func (t Tool) matchesProcess(identity processIdentity) bool {
 		}
 	}
 	return true
+}
+
+// titleArgument finds the first word of a joined command line that is clearly
+// an argument: an absolute path, a flag, a URI or a key=value pair. Other words
+// may belong to a directory name with spaces.
+var titleArgument = regexp.MustCompile(`\s+(?:/|-\S|\S*(?:://|=))`)
+
+// optionWord matches a word that is an option or key=value pair, not part of a
+// folder name such as "Code -old/venv" or "Code (v=2)/venv".
+var optionWord = regexp.MustCompile(`^(?:-[^/]+$|-\w/|-*[\w-]+=)`)
+
+var titleWord = regexp.MustCompile(`\S+`)
+
+// pathEnd returns where the path that starts text ends, given that its folders
+// can contain spaces and that other arguments can follow it. If longest is set,
+// an option does not end the path: "/w/Code -old stuff/tool" and
+// "/w/tool -f conf/name" have the same form.
+func pathEnd(text string, longest bool) int {
+	end, inBin, option := 0, false, false
+	for i, loc := range titleWord.FindAllStringIndex(text, -1) {
+		word := text[loc[0]:loc[1]]
+		bin := strings.Contains(word, "/bin/")
+		if i > 0 {
+			if word[0] == '/' || strings.Contains(word, "://") || strings.Contains(word, "=/") {
+				break
+			}
+			option = option || optionWord.MatchString(word)
+			// After an option, only the bin folder every installed script
+			// has shows that the path goes on.
+			if !strings.Contains(word, "/") || (option && !longest && (inBin || !bin)) {
+				continue
+			}
+		}
+		end = loc[1]
+		inBin = inBin || bin
+	}
+	return end
+}
+
+// splitProcessTitle undoes setproctitle, which joins argv into argv0. Without
+// this, the last path segment of an argument is read as the program's name (#690).
+func splitProcessTitle(process ProcessInfo, longestPath bool) ProcessInfo {
+	title := strings.TrimSpace(process.Argv0)
+	loc := titleArgument.FindStringIndex(title)
+	// A folder such as "Code -old" looks the same in an untouched argv0, but
+	// setproctitle blanks the other entries and the title starts with the program.
+	if loc == nil || (len(process.Argv) > 1 && strings.Join(process.Argv[1:], "") != "") {
+		return process
+	}
+	program := title[:max(loc[0], pathEnd(title, longestPath))]
+	for !titleNamesProgram(program, cmp.Or(process.Exe, process.Name)) {
+		// Words after the program can lack any mark, such as a relative script.
+		space := strings.LastIndex(program, " ")
+		if space < 0 {
+			return process
+		}
+		program = program[:space]
+	}
+	if normalizeName(process.Name) == normalizeName(title) {
+		process.Name = program // macOS takes a long name from argv0.
+	}
+	process.Argv0 = program
+	process.Argv = append([]string{program}, strings.Fields(title[len(program):])...)
+
+	if flags, ok := toolInterpreterFlags(program); ok {
+		script, index := flags.entrypoint(process.Argv)
+		if index > 0 && script == process.Argv[index] {
+			tail := strings.Join(process.Argv[index:], " ")
+			end := pathEnd(tail, longestPath)
+			process.Argv = append(append(process.Argv[:index:index], tail[:end]), strings.Fields(tail[end:])...)
+		}
+	}
+	return process
+}
+
+// titleNamesProgram reports whether program is how a title names exe: the same
+// name, "nginx: master process" for nginx, or python for python3.12.
+func titleNamesProgram(program, exe string) bool {
+	program, exe = strings.ToLower(normalizeName(program)), strings.ToLower(normalizeName(exe))
+	if program == "" || exe == "" {
+		return false
+	}
+	_, runtime := toolInterpreterFlags(program)
+	return program == exe || strings.HasPrefix(program, exe+":") ||
+		(runtime && (strings.HasPrefix(program, exe) || strings.HasPrefix(exe, program)))
 }
 
 func processIdentityForMatch(process ProcessInfo) processIdentity {
