@@ -42,19 +42,16 @@ func (s darwinService) install(exe string, launch, force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
-	previous := definitionSnapshot{}
-	if launch {
-		previous, err = snapshotDefinition(path)
-		if err != nil {
-			return State{Supported: true, Path: path}, fmt.Errorf("snapshot launch agent definition: %w", err)
-		}
+	previous, err := snapshotDefinition(path)
+	if err != nil {
+		return State{Supported: true, Path: path}, fmt.Errorf("snapshot launch agent definition: %w", err)
 	}
 	if launch {
 		if err := s.unload(path); err != nil {
 			return State{Supported: true, Path: path}, fmt.Errorf("cannot replace launch agent before unloading the existing job: %w", err)
 		}
 	}
-	if err := os.WriteFile(path, content, 0o644); err != nil {
+	if err := replaceDefinition(path, content, previous); err != nil {
 		if !launch {
 			return State{Supported: true, Path: path}, err
 		}
