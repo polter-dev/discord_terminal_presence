@@ -303,6 +303,22 @@ sets `ForeignTask`; the previous separate `status.Message != ""` check in
 `Disable`/`Enable` was the source of the asymmetry where indeterminate state
 blocked turning presence off while still permitting the task to be deleted or
 rewritten unforced.
+On Linux the target is the only command systemd would run, not the first `ExecStart=` line
+(#830). `systemdUnitExecutable` follows systemd's own parser for: trailing-backslash
+continuation (an odd count), `#` and `;` comments including inside a continuation, exact
+section names (only `[Service]` counts, and it may repeat), an empty `ExecStart=` that resets
+the list, the `@ - : + !` prefixes, quotes, and the `\\`, `\'`, `\"` and `%%` escapes. Everything
+else means unknown ownership and needs `--force`: no command or more than one left (including
+` ; ` on one line), other escapes and `%` specifiers, a line without `=`, `.include`, a
+malformed section header, a bare carriage return, any other non-empty `Exec*=` setting (a
+user's `ExecStartPre=` hook would be lost in a rewrite), and any `.conf` file in
+`termp.service.d/` beside the unit, since termp never writes drop-ins. The systemd 256 `|` shell
+prefix is not stripped, so such a target is foreign. Other `[Service]` settings, `RootDirectory=`
+included, do not affect ownership. Forced actions leave drop-ins in place, so status stays
+unverified after a forced install until the user removes them. Drop-ins elsewhere
+(`/etc/systemd/user`, `/run`, `/usr/lib`, `~/.local/share/systemd/user`, `service.d/`) are not
+seen; `systemctl --user cat` would show them but needs a live user manager, and is not called.
+`TestSystemdReleasedUnitsStayOwned` holds every escaping the released template produced.
 The macOS launch agent runs `start --foreground --internal-daemon-log` and sends
 launchd-managed stdout/stderr to `/dev/null`; the daemon opens and rotates
 `~/Library/Logs/termp.log` itself, preventing launchd from retaining a renamed inode.

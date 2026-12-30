@@ -221,6 +221,9 @@ func (s linuxService) StatusContext(ctx context.Context) State {
 			return state
 		}
 		target, parseErr := systemdUnitExecutable(definition)
+		if parseErr == nil {
+			parseErr = checkNoSystemdDropIns(path)
+		}
 		switch {
 		case parseErr != nil:
 			state.Installed = false
@@ -228,7 +231,7 @@ func (s linuxService) StatusContext(ctx context.Context) State {
 			state.Enabled = "false"
 			state.ForeignTask = true
 			state.Message = fmt.Sprintf(
-				"systemd unit %s ownership could not be verified because it could not be parsed: %v",
+				"systemd unit %s ownership could not be verified: %v",
 				path, parseErr,
 			)
 			return state
@@ -278,47 +281,109 @@ func systemctlState(out []byte, documented ...string) string {
 	return "unknown"
 }
 
+// checkNoSystemdDropIns refuses any drop-in beside the unit, since termp never writes one.
+// shortcut: overrides in other systemd folders are not seen, read `systemctl --user cat` if they matter
+func checkNoSystemdDropIns(unitPath string) error {
+	entries, err := os.ReadDir(unitPath + ".d")
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read systemd drop-in folder: %w", err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".conf") {
+			return fmt.Errorf("drop-in %s changes it", filepath.Join(unitPath+".d", entry.Name()))
+		}
+	}
+	return nil
+}
+
+// systemdUnitExecutable returns the executable of the only command systemd would
+// run for the unit. It fails on anything it does not model, so that a unit is
+// never taken for termp's own by guesswork (#830).
 func systemdUnitExecutable(unit []byte) (string, error) {
+	lines, err := systemdLogicalLines(string(unit))
+	if err != nil {
+		return "", err
+	}
 	section := ""
-	lines := strings.Split(strings.ReplaceAll(string(unit), "\r\n", "\n"), "\n")
-	for _, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+	var commands []string
+	for _, line := range lines {
+		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		if section != "Service" {
+		if strings.HasPrefix(line, "[") {
+			if !strings.HasSuffix(line, "]") {
+				return "", fmt.Errorf("invalid section header %q", line)
+			}
+			section = line[1 : len(line)-1]
 			continue
 		}
 		key, value, found := strings.Cut(line, "=")
-		if !found || strings.TrimSpace(key) != "ExecStart" || strings.TrimSpace(value) == "" {
-			continue
+		if !found || strings.HasPrefix(line, ".include") {
+			return "", fmt.Errorf("unsupported line %q", line)
 		}
-		executable, err := systemdFirstWord(strings.TrimSpace(value))
-		if err != nil {
-			return "", fmt.Errorf("parse systemd ExecStart: %w", err)
+		key, value = strings.Trim(key, " \t"), strings.Trim(value, " \t")
+		switch {
+		case section != "Service":
+		case key == "ExecStart" && value == "":
+			commands = nil
+		case key == "ExecStart":
+			commands = append(commands, value)
+		case strings.HasPrefix(key, "Exec") && value != "":
+			return "", fmt.Errorf("it sets %s=, which termp does not write", key)
 		}
-		for len(executable) > 0 && strings.ContainsRune("-@:+!|", rune(executable[0])) {
-			executable = executable[1:]
-		}
-		return decodeSystemdPercentEscapes(executable)
 	}
-	return "", fmt.Errorf("systemd unit has no ExecStart executable")
+	if len(commands) == 0 {
+		return "", fmt.Errorf("systemd unit has no ExecStart executable")
+	}
+	if len(commands) > 1 {
+		return "", fmt.Errorf("it runs %d ExecStart commands", len(commands))
+	}
+	executable, arguments, err := systemdFirstWord(commands[0])
+	if err != nil {
+		return "", fmt.Errorf("parse systemd ExecStart: %w", err)
+	}
+	for _, argument := range strings.Fields(arguments) {
+		if argument == ";" {
+			return "", fmt.Errorf("it runs several commands on one ExecStart line")
+		}
+	}
+	return decodeSystemdPercentEscapes(strings.TrimLeft(executable, "-@:+!"))
 }
 
-func systemdFirstWord(value string) (string, error) {
+// systemdLogicalLines drops comments and joins continued lines the way systemd's
+// config_parse does: a comment inside a continuation is skipped, and a comment is
+// never continued itself.
+func systemdLogicalLines(unit string) ([]string, error) {
+	unit = strings.ReplaceAll(unit, "\r\n", "\n")
+	if strings.ContainsAny(unit, "\r\x00") {
+		return nil, fmt.Errorf("unsupported line ending")
+	}
+	var lines []string
+	pending := ""
+	for _, raw := range strings.Split(unit, "\n") {
+		if text := strings.TrimLeft(raw, " \t"); strings.HasPrefix(text, "#") || strings.HasPrefix(text, ";") {
+			continue
+		}
+		line := pending + raw
+		if backslashes := len(line) - len(strings.TrimRight(line, `\`)); backslashes%2 == 1 {
+			pending = line[:len(line)-1] + " "
+			continue
+		}
+		pending = ""
+		lines = append(lines, strings.Trim(line, " \t"))
+	}
+	return append(lines, strings.Trim(pending, " \t")), nil
+}
+
+// systemdFirstWord splits value, which has no surrounding whitespace, after its first word.
+func systemdFirstWord(value string) (first, rest string, err error) {
 	var word strings.Builder
 	var quote byte
-	for index := 0; index < len(value); index++ {
+	index := 0
+	for ; index < len(value); index++ {
 		character := value[index]
 		if quote == 0 && (character == ' ' || character == '\t') {
-			if word.Len() > 0 {
-				return word.String(), nil
-			}
-			continue
+			break
 		}
 		if character == '\'' || character == '"' {
 			if quote == 0 {
@@ -333,10 +398,10 @@ func systemdFirstWord(value string) (string, error) {
 		if character == '\\' {
 			index++
 			if index >= len(value) {
-				return "", fmt.Errorf("trailing backslash")
+				return "", "", fmt.Errorf("trailing backslash")
 			}
 			if !strings.ContainsRune(`\'"`, rune(value[index])) {
-				return "", fmt.Errorf("unsupported escape sequence \\%c", value[index])
+				return "", "", fmt.Errorf("unsupported escape sequence \\%c", value[index])
 			}
 			word.WriteByte(value[index])
 			continue
@@ -344,12 +409,12 @@ func systemdFirstWord(value string) (string, error) {
 		word.WriteByte(character)
 	}
 	if quote != 0 {
-		return "", fmt.Errorf("unterminated quote")
+		return "", "", fmt.Errorf("unterminated quote")
 	}
 	if word.Len() == 0 {
-		return "", fmt.Errorf("empty command")
+		return "", "", fmt.Errorf("empty command")
 	}
-	return word.String(), nil
+	return word.String(), value[index:], nil
 }
 
 func decodeSystemdPercentEscapes(value string) (string, error) {
