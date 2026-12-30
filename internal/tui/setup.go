@@ -162,6 +162,28 @@ func (m SetupModel) AutostartWarning() string {
 	return m.autostartWarning
 }
 
+// completionCommand returns the line the completion note asks the user to add: the last
+// line of a longer note, or the text between the backticks of a single-line one.
+func (m SetupModel) completionCommand() string {
+	command := m.completionNote
+	if i := strings.LastIndexByte(command, '\n'); i >= 0 {
+		command = command[i+1:]
+	} else if parts := strings.Split(command, "`"); len(parts) == 3 {
+		command = parts[1]
+	}
+	return terminaltext.Sanitize(command)
+}
+
+// WideCompletionNote returns the installed completion's note when the command in it is
+// wider than the terminal, or "". Rows copied from the summary then contain line breaks,
+// so the caller prints the note for the terminal itself to wrap (#783).
+func (m SetupModel) WideCompletionNote() string {
+	if m.width <= 0 || !strings.HasSuffix(m.completion, "\n"+m.completionNote) || lipgloss.Width(m.completionCommand()) <= m.width {
+		return ""
+	}
+	return renderTerminalLines(lipgloss.NewStyle(), m.completionNote)
+}
+
 // Err returns the latest setup error.
 func (m SetupModel) Err() error {
 	return m.err
@@ -312,7 +334,27 @@ func (m SetupModel) View() string {
 		}
 		b.WriteString(m.applyConfirm.View())
 	case 2:
-		b.WriteString(lipgloss.NewStyle().Width(m.width).Render(m.summary()))
+		summary := m.summary()
+		wrapped := lipgloss.NewStyle().Width(m.width).Render(summary)
+		if command := m.completionCommand(); m.width > 0 && command != "" && !strings.Contains(wrapped, command) {
+			// Give the command its own rows: Style.Width would also break it inside a
+			// path at hyphens, and pad the gap (#783).
+			rows := command
+			if m.WideCompletionNote() != "" {
+				// A pasted line break is harmless to the shell only at the last space, before
+				// 2>/dev/null or $fpath. When that is too far right, break at the edge.
+				rows = ansi.Hardwrap(command, m.width, true)
+				if i := strings.LastIndexByte(command, ' '); i >= 0 && lipgloss.Width(command[:i]) <= m.width {
+					rows = command[:i] + "\n" + command[i+1:]
+				}
+				// Only the whole line is exact, so point at it, in place of a blank row.
+				rows += "\n(printed whole on exit)"
+				summary = strings.Replace(summary, "termp start\n\n", "termp start\n", 1)
+			}
+			summary = strings.NewReplacer(" `"+command+"` ", "\n"+rows+"\n", command, rows).Replace(summary)
+			wrapped = lipgloss.NewStyle().Width(m.width).Render(summary)
+		}
+		b.WriteString(wrapped)
 		m.height = 0 // keep the closing guidance: Bubble Tea drops top lines instead
 	}
 	return m.fitView(b.String())

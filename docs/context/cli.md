@@ -171,6 +171,8 @@ equivalent) before autostart is registered; a refusal is wrapped as
 `tui.SetupSkipAutostartError`, so setup saves the config, skips autostart, and after the
 TUI exits prints the same refusal `termp autostart install` gives on stderr as a warning
 without failing (#664). A failure to resolve the executable at all still fails setup.
+After the screen closes, setup also prints `SetupModel.WideCompletionNote` to stdout, so a
+completion line wider than the terminal can be copied whole (#783).
 
 `termp completion` parses its flags before looking for `uninstall`, so `-v`/`--verbose`
 works on either side of it. The bash, zsh and fish scripts offer `-v`/`--verbose` only
