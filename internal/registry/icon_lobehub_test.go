@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -74,5 +75,26 @@ func TestResolveIconLobeHubPlainSlugUnchanged(t *testing.T) {
 	want := "https://unpkg.com/@lobehub/icons-static-png@1.91.0/dark/git.png"
 	if tool.ImageURL != want {
 		t.Fatalf("resolveIcon ImageURL = %q, want %q", tool.ImageURL, want)
+	}
+}
+
+// Escaping a slug hides its control characters from ValidateHTTPURL, so the slug
+// itself has to be checked first (#728).
+func TestValidateCustomToolRejectsControlCharactersInIconSlug(t *testing.T) {
+	for _, source := range []string{"", IconSourceSimpleIcons, IconSourceLobeHub, IconSourceKey, IconSourceURL} {
+		tool := CustomTool{DisplayName: "Logo Tool", IconSource: source}
+		for _, r := range []rune{0x00, '\a', '\n', 0x1b, 0x7f, 0x9b, 0x202e, 0x2066} {
+			tool.IconSlug = "lo" + string(r) + "go"
+			err := ValidateCustomTool(tool)
+			if want := fmt.Sprintf("icon_slug must not contain control characters (found U+%04X at position 2)", r); err == nil || err.Error() != want {
+				t.Errorf("source %q slug %q: error = %v, want %q", source, tool.IconSlug, err, want)
+			}
+		}
+	}
+	// resolveIcon drops surrounding whitespace, so a trailing newline is harmless.
+	for _, slug := range []string{"git\n", "a b", "café"} {
+		if err := ValidateCustomTool(CustomTool{DisplayName: "Logo Tool", IconSource: IconSourceLobeHub, IconSlug: slug}); err != nil {
+			t.Errorf("slug %q: %v", slug, err)
+		}
 	}
 }

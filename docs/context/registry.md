@@ -221,6 +221,12 @@ path segment, not a query value): it escapes `/` as `%2F`, so `../../../../@evil
 can no longer leave the template's fixed path prefix, and a plain slug like `git` still
 resolves unchanged.
 
+That escaping also hid control characters from `ValidateHTTPURL`, so `ValidateCustomTool`
+runs `firstDisallowedRune` on `icon_slug` before `resolveIcon` (#728). It checks the slug for
+every `icon_source`, even when `image_url` or `image_key` makes it unused, but ignores
+surrounding whitespace, which `resolveIcon` trims: a slug ending in a newline still loads.
+Percent-encoded control characters in `image_url` stay accepted; the card renderer strips them.
+
 Match and exclude regexes on custom tools are compiled through the single shared
 `compileUserRegex` helper (used by both `ValidateCustomTool` at config load and
 `newFromTools` at registry construction, so the wrapping logic cannot drift between the

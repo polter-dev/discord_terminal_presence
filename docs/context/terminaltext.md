@@ -109,6 +109,6 @@ escape or OSC title is.)
 `normalizeActivity`) to sanitize every Discord-facing activity field before it is bounded,
 validated, or leaves the process, and `internal/registry` (`ValidateCustomTool`,
 `ValidateButtons`, via `IsControlOrBidi`) to reject control characters in `display_name`,
-`image_key`, and button labels at config load (#419).
+`image_key`, `icon_slug`, and button labels at config load (#419, #728).
 
 **Open questions / TODO:** None currently.

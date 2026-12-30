@@ -91,7 +91,9 @@ leaves no room for State. The short completion label omits the target path, so t
 "Apply these settings?" screen then shows it above the question when that choice is On.
 Rows stay one line high, so a narrow terminal costs no table height (#774).
 
-`RenderCard` does no I/O and never renders a raw asset URL. The card title is the large
+`RenderCard` does no I/O and never renders a raw asset URL. `imageNameFromURL` sanitizes the
+name it returns, because `url.Parse` percent-decodes the path and so can create control
+characters in a string that was already sanitized (#728). Any later decoding step needs the same. The card title is the large
 image text, then `activity.Name`, then "unknown tool". The middle step matters with
 `display.tool_name = false`: presence clears the large image and publishes `AppName`
 ("Terminal Presence") as the name, so the preview shows that same header (#698). The
