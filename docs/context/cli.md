@@ -35,7 +35,11 @@ autostart install`, and asserts the registered task action: `termpw.exe` beside 
 daemon, Scoop's `apps\termp\current` launcher, or the `--internal-autostart` fallback with
 its warning. It starts and ends the real task with `schtasks /Run` and `/End`, checking
 the daemon process, its `termp.log` start record, that `/End` stops the daemon, and that
-autostart survives a Scoop update and cleanup (#472, #545). It first found the Scoop
+autostart survives a Scoop update and cleanup (#472, #545). Before that, with its own
+`USERPROFILE`, `APPDATA` and `LOCALAPPDATA`, it runs the plain background `termp start` and
+`termp stop`, a second start whose log is already over the cap, and a start whose child
+fails before it owns the log (#871); no `go test` can cover these, because `TestMain`
+refuses to launch the daemon. A last step runs the daemon log tests with `-v`. It first found the Scoop
 install refusal (#472), the daemon orphaned by `/End` (#662), and the intermittently
 missing fallback start record (#663). It cannot observe a real logon or whether a console
 window is visible.
@@ -1148,6 +1152,16 @@ fixes in the same window:
   read or write data access and a second writer must be able to open the lock to wait on
   it, so it keeps the access and sharing `os.OpenFile` gave it. A hard link passes, as it
   does for the log: it is a regular file the user owns, so it is locked and set to 0600.
+- **#871 (Windows background start).** On Windows `openLogFile` must share write as well as
+  read and delete. The parent of a detached start opens `termp.log` and the child inherits
+  that handle as stderr, so the child's own open is a second append handle; #580 left write
+  sharing out (without a stated reason; `os.OpenFile` had allowed it) and every plain
+  `termp start` failed in v0.1.4. The sharing mode never ordered writers: the rotation lock
+  does, and each handle has append-only data access. Delete sharing is what lets rotation
+  rename the log under an open handle. The child keeps the inherited handle until `RedirectStderr`
+  so an earlier failure still reaches `termp.log`. A raw stderr write through a handle opened
+  before a rotation follows the renamed file, on every OS; managed writes reopen the current
+  path first.
 - **#562 (full uninstall no longer recursively deletes unknown files).** Full
   uninstall's directory targets (config, state, presence-state, update-cache) are termp's
   own namespace directories, but `removeUninstallTarget` used to hand each one whole to
