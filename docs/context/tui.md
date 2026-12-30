@@ -47,7 +47,10 @@ The settings view clips the whole output to terminal width, drops leftmost colum
 necessary, never wraps/truncates mid-glyph, and keeps focused ancestry when it fits.
 Section-label rows are not selectable. Pin search returns at most six results and ranks
 exact, prefix, substring, subsequence, then bounded Levenshtein matches; no match renders
-an explicit row. Settings compares the working config with its last successfully saved
+an explicit row. `fuzzyScore` keeps those tiers 1000 apart so a detail within one tier
+(length, index, gaps, distance) never outranks a better tier; equal scores keep the
+empty-search order. A query with no letters or digits, such as `---`, matches nothing
+(#697). Settings compares the working config with its last successfully saved
 snapshot: `q` and top-level Esc on a dirty model offer save, discard, or cancel, while a
 clean model quits immediately; Esc still closes an open sub-column first, and Ctrl+C
 remains an unconditional terminal escape hatch in every mode. The text-edit, pin-search,

@@ -532,6 +532,86 @@ func TestModelPinSearchIsBoundedFuzzyAndAliasAware(t *testing.T) {
 	}
 }
 
+// #697: typo matches outranked subsequence matches, and the six "* CLI" tools then
+// filled every result row.
+func TestModelPinSearchRanksMatchTiers(t *testing.T) {
+	builtins, err := registry.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiers := []registry.Tool{ // worst tier first, so list order cannot produce the ranking
+		{ID: "typo", DisplayName: "nvum"},
+		{ID: "subsequence", DisplayName: "nxvxixmxx"},
+		{ID: "substring", DisplayName: "xnvim"},
+		{ID: "prefix", DisplayName: "nvimabcdefghijklmnop"},
+		{ID: "exact", DisplayName: "nvim"},
+	}
+	ties := []registry.Tool{
+		{ID: "a", DisplayName: "nvima"},
+		{ID: "b", DisplayName: "nvimb"},
+	}
+	open := func(tools []registry.Tool, usage []string, query string) Model {
+		model := NewSettingsModel(config.Default(), tools, usage, nil, nil)
+		model = openCategory(t, model, "Pin Specific Tool")
+		updated, _ := model.Update(key("enter"))
+		return typeSearch(t, updated.(Model), query)
+	}
+
+	for _, tc := range []struct {
+		name, query, label, pin string
+	}{
+		{"subsequence pgcli", "pcli", "pgcli", "pgcli"},
+		{"subsequence mycli", "mcli", "mycli", "mycli"},
+		{"exact name", "tmux", "tmux", "tmux"},
+		{"prefix", "neov", "Neovim", "nvim"},
+		{"mid-word", "eovi", "Neovim", "nvim"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := open(builtins.Tools(), nil, tc.query)
+			if view := model.View(); !strings.Contains(view, "› "+tc.label) {
+				t.Fatalf("search %q results = %v, want %q highlighted:\n%s", tc.query, resultIDs(model), tc.label, view)
+			}
+			updated, _ := model.Update(key("enter"))
+			if got := updated.(Model).Config().Pin; got != tc.pin {
+				t.Fatalf("enter pinned %q, want highlighted %q", got, tc.pin)
+			}
+		})
+	}
+
+	t.Run("every tier in order", func(t *testing.T) {
+		want := []string{"exact", "prefix", "substring", "subsequence", "typo"}
+		if got := resultIDs(open(tiers, nil, "nvim")); !reflect.DeepEqual(got, want) {
+			t.Fatalf("results = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("long prefix beats substring", func(t *testing.T) {
+		tools := []registry.Tool{{ID: "neovim", DisplayName: "neovim"}, {ID: "elasticsearch", DisplayName: "elasticsearch"}}
+		want := []string{"elasticsearch", "neovim"}
+		if got := resultIDs(open(tools, nil, "e")); !reflect.DeepEqual(got, want) {
+			t.Fatalf("results = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("equal scores keep usage order", func(t *testing.T) {
+		want := []string{"b", "a"}
+		if got := resultIDs(open(ties, []string{"b"}, "nvim")); !reflect.DeepEqual(got, want) {
+			t.Fatalf("results = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("punctuation only matches nothing", func(t *testing.T) {
+		model := open(builtins.Tools(), nil, "---")
+		if got := resultIDs(model); len(got) != 0 || !strings.Contains(model.View(), `no tools match "---"`) {
+			t.Fatalf("results = %v, want the no-match row:\n%s", got, model.View())
+		}
+		updated, _ := model.Update(key("enter"))
+		if got := updated.(Model).Config().Pin; got != "" {
+			t.Fatalf("enter on no match pinned %q", got)
+		}
+	})
+}
+
 func TestModelViewNeverExceedsNarrowTerminalWidth(t *testing.T) {
 	tools := []registry.Tool{
 		{ID: "claude-code", DisplayName: "Claude Code", Match: registry.MatchSpec{Name: "claude"}},
