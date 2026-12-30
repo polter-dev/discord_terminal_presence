@@ -175,13 +175,15 @@ func confirmAutomaticUpdate(ctx context.Context, previous, target string) bool {
 	return true
 }
 
-func recordManualUpdate(ctx context.Context, previous, target string) {
+// confirmManualUpdate is the same check for `termp update`, which shows the
+// error to the user instead of recording it.
+func confirmManualUpdate(ctx context.Context, previous, target string) error {
 	installed, err := checkNextDaemon(ctx, target)
 	if err != nil {
-		debugf("last update not recorded: %v", err)
-		return
+		return err
 	}
 	recordLastUpdate(previous, installed)
+	return nil
 }
 
 func recordLastUpdate(previous, installed string) {

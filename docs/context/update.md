@@ -13,7 +13,8 @@ release lookup and caching. `Checker.Check` (memoized, one lookup per process),
 which is *not* a lookup. `DefaultCachePath` resolves update state. `InstallMethod`,
 `DetectInstallMethod`, `IsSystemPackageInstall`, `GuidanceForMethod`,
 `UpdateCommandForMethod`, `GenericInstallDir`, and `PerformUpdate` select/run an
-install-aware exact-tag updater. `AutomaticUpdateAttempt`,
+install-aware exact-tag updater. A nil error from `PerformUpdate` means only that the
+installer exited 0; `cmd/termp` confirms the release on disk before reporting it (#760, #761). `AutomaticUpdateAttempt`,
 `ReadAutomaticUpdateAttempt`, `RecordAutomaticUpdateAttempt`, and
 `ClearAutomaticUpdateAttempt` persist and retire automation status. Since #584 a
 recorded **success** is also read back, by `cmd/termp`, as the evidence that an

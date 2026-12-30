@@ -288,7 +288,11 @@ Two surfaces carry the fix, one per path:
   `termp.exe` at all) deliberately do not print it, because no update happened there.
   The second line, naming the running daemon and the commands to restart it, prints only
   when a daemon is running, so a user with none is not told to restart something that is
-  not there.
+  not there. An installer that exits 0 is not enough for either line:
+  `confirmManualUpdate` first asks the binary on disk for its version with the daemon's own
+  `checkNextDaemon`. If the release is not there, or the new binary does not run, the
+  command prints the same retry hint (package installs: the manual instructions) and error
+  as a failed install and exits non-zero (#761).
 - **Automatic (daemon).** That path has no user attached: its stdout is a log file, and
   its notice went to `debugf` where nobody saw it. It cannot print to a person, so the
   recorded success is the carrier and `termp status` renders it until the daemon restarts.
@@ -394,6 +398,8 @@ detected or the featured tool's ID changes, whichever comes first.
 - *Limit:* a daemon started by hand on Linux from a Homebrew install has the versioned
   Caskroom path as argv[0] (`/proc/self/exe` is resolved), so confirmation fails and it
   keeps the manual-restart reminder.
+  Likewise, `termp update` run by its full versioned Caskroom path reports "could not be
+  confirmed" after a real upgrade, because that path is gone; plain `termp` is unaffected.
 - *Last update:* automatic and manual updates that are confirmed on disk write
   `LastUpdate`; `termp update` prints it as `Last updated: v0.1.5 on 2026-12-29 18:40`.
 

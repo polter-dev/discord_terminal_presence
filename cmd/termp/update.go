@@ -520,7 +520,11 @@ func runUpdateForPlatform(checkCtx, updateCtx context.Context, current string, c
 		fmt.Fprintln(stdout, "termp is managed by your system package manager.")
 		fmt.Fprintf(stdout, "Updating termp from %s to %s...\n", current, result.Latest)
 		if err := updatepkg.PerformUpdate(updateCtx, result.Method, result.Latest, runner, stdin, stdout, stderr); err == nil {
-			recordManualUpdate(updateCtx, current, result.Latest)
+			if err := confirmManualUpdate(updateCtx, current, result.Latest); err != nil {
+				fmt.Fprintln(stdout, "To update:")
+				fmt.Fprintln(stdout, updatepkg.GuidanceForMethod(result.Method, result.Latest).Text)
+				return err
+			}
 			printUpdateComplete(stdout, current, result.Latest, daemonRunning)
 			return nil
 		} else {
@@ -536,7 +540,11 @@ func runUpdateForPlatform(checkCtx, updateCtx context.Context, current string, c
 	}
 	fmt.Fprintf(stdout, "Updating termp from %s to %s...\n", current, result.Latest)
 	// Generic installs use the exact-tag installer before replacing the binary.
-	if err := updatepkg.PerformUpdate(updateCtx, result.Method, result.Latest, runner, stdin, stdout, stderr); err != nil {
+	err = updatepkg.PerformUpdate(updateCtx, result.Method, result.Latest, runner, stdin, stdout, stderr)
+	if err == nil {
+		err = confirmManualUpdate(updateCtx, current, result.Latest)
+	}
+	if err != nil {
 		if result.Method == updatepkg.InstallGeneric {
 			fmt.Fprintln(stderr, "termp update: update failed; resolve the error above, then retry: termp update")
 		} else {
@@ -544,7 +552,6 @@ func runUpdateForPlatform(checkCtx, updateCtx context.Context, current string, c
 		}
 		return err
 	}
-	recordManualUpdate(updateCtx, current, result.Latest)
 	printUpdateComplete(stdout, current, result.Latest, daemonRunning)
 	return nil
 }

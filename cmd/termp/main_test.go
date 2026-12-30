@@ -2560,6 +2560,7 @@ func TestRunUpdateSelectsInstallMethodCommand(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.method), func(t *testing.T) {
+			stubNextDaemonVersion(t, "1.1.0")
 			runner := &recordingUpdateRunner{}
 			checker := stubLatestChecker{result: updatepkg.Result{Current: "1.0.0", Latest: "v1.1.0", Method: tt.method}}
 			var stdout bytes.Buffer
