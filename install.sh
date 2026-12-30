@@ -41,7 +41,9 @@ download() {
 	dest=$2
 
 	if have curl; then
-		curl --connect-timeout 10 --max-time 300 -fsSL "$url" -o "$dest"
+		# --proto also applies to redirects. wget has no equivalent: its
+		# --https-only covers recursive downloads only.
+		curl --proto '=https' --connect-timeout 10 --max-time 300 -fsSL "$url" -o "$dest"
 	elif have wget; then
 		wget --timeout=10 --tries=1 -q "$url" -O "$dest"
 	else

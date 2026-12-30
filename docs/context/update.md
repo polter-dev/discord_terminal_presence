@@ -140,6 +140,15 @@ and leaves the existing exact-tag manual package instructions as the interactive
 Scoop and Linux package updates never use the generic installer or write a shadow binary
 under `/usr/local/bin`.
 
+Update downloads never leave HTTPS (#731). The release check refuses a redirect to any
+other scheme, and every curl command built here or in `install.sh` passes
+`--proto '=https'`, which curl applies to redirects too. Quote `'=https'` in shell text:
+zsh expands a bare `=word`. This matters most for the generic `install.sh` download, which
+has no checksum, and for `checksums.txt`, which every other download is checked against.
+*Limits:* `install.sh`'s wget fallback still follows a downgrade, because GNU wget's
+`--https-only` covers recursive downloads only; termp's own updater always uses curl. The
+printed manual `curl -fLO` package guidance has no such flag either.
+
 Every updater-owned curl transfer, including the generic installer and both Linux package
 downloads, allows 10 seconds to connect and 300 seconds total. For release metadata,
 archives, and checksums, `install.sh` gives curl the same connection and transfer bounds

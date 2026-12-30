@@ -41,7 +41,7 @@ func (r *packageRunner) Run(_ context.Context, command Command, _ io.Reader, _, 
 		return err
 	}
 	r.privateCreate = r.privateCreate || info.Mode().Perm() == 0o600
-	if strings.HasSuffix(command.Args[5], "/checksums.txt") {
+	if strings.HasSuffix(command.Args[7], "/checksums.txt") {
 		return os.WriteFile(output, []byte(r.checksum), 0o600)
 	}
 	return os.WriteFile(output, r.artifact, 0o600)
@@ -56,6 +56,47 @@ func TestReaderIsTerminalRejectsCharacterDeviceThatIsNotTTY(t *testing.T) {
 	if readerIsTerminal(null) {
 		t.Fatalf("readerIsTerminal(%s) = true, want false", os.DevNull)
 	}
+}
+
+// Both files come from the redirect target, so its checksum matches its package.
+func TestSystemPackageDownloadsFollowOnlyHTTPSRedirects(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(`#!/bin/sh
+case "$REDIRECT_TARGET $*" in
+	http://*" --proto =https "*) exit 1 ;;
+esac
+while [ "$1" != -o ]; do url=$1; shift; done
+case "$url" in
+	*/checksums.txt) printf '%s  %s\n' "$DIGEST" "$ASSET" >"$2" ;;
+	*) printf package >"$2" ;;
+esac
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("DIGEST", fmt.Sprintf("%x", sha256.Sum256([]byte("package"))))
+	t.Setenv("ASSET", fmt.Sprintf("termp_2.3.4_linux_%s.deb", runtime.GOARCH))
+
+	for target, wantInstall := range map[string]bool{"https://cdn.invalid/": true, "http://cdn.invalid/": false} {
+		t.Setenv("REDIRECT_TARGET", target)
+		runner := &curlOnlyRunner{}
+		err := PerformUpdate(context.Background(), InstallDebian, "v2.3.4", runner, nil, io.Discard, io.Discard)
+		if runner.installed != wantInstall || (err == nil) != wantInstall {
+			t.Errorf("redirect to %s: installed = %t, error = %v, want install %t", target, runner.installed, err, wantInstall)
+		}
+	}
+}
+
+// curlOnlyRunner executes the stubbed curl and only records the sudo install.
+type curlOnlyRunner struct{ installed bool }
+
+func (r *curlOnlyRunner) Run(ctx context.Context, command Command, stdin io.Reader, stdout, stderr io.Writer) error {
+	if command.Name != "curl" {
+		r.installed = true
+		return nil
+	}
+	return ExecRunner{}.Run(ctx, command, stdin, stdout, stderr)
 }
 
 func TestPerformSystemPackageUpdateVerifiesAndInstalls(t *testing.T) {
@@ -90,9 +131,9 @@ func TestPerformSystemPackageUpdateVerifiesAndInstalls(t *testing.T) {
 				t.Fatalf("commands = %#v, want two downloads and one install", runner.commands)
 			}
 			for _, download := range runner.commands[:2] {
-				if len(download.Args) != 8 ||
-					!reflect.DeepEqual(download.Args[:5], []string{"--connect-timeout", "10", "--max-time", "300", "-fsSL"}) ||
-					download.Args[6] != "-o" {
+				if len(download.Args) != 10 ||
+					!reflect.DeepEqual(download.Args[:7], []string{"--proto", "=https", "--connect-timeout", "10", "--max-time", "300", "-fsSL"}) ||
+					download.Args[8] != "-o" {
 					t.Fatalf("download command = %#v, want bounded curl transfer", download)
 				}
 			}
