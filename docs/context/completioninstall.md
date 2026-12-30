@@ -22,6 +22,9 @@ therefore gives bash users a line to add, on its own row and under 80 columns so
 copied whole. It sources the file rather than `<(termp completion bash)`, which defines
 nothing in bash 3.2 (#771), and stays silent after uninstall removes the file (#772).
 `TestBashNoteLineLoadsInstalledCompletion` runs that line in the host's `/bin/bash`.
+For macOS it names the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that
+exists: login bash reads only that one, so creating an earlier file would hide the user's
+settings (#782, `TestBashNoteKeepsExistingStartupFile`).
 
 **Depends on / used by:** Standard library only. `cmd/termp` uses it for setup and
 `termp completion uninstall`.
