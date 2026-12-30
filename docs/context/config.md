@@ -790,6 +790,17 @@ watched, as before. A target whose directory does not exist yet is still not wat
 (`Save` refuses that case too); creating it later needs a restart.
 `TestWatchReloadsAfterSaveThroughDanglingSymlink` (Unix-only) fails without this on macOS.
 
+Since #732, Watch also accepts events named `<link's directory>/<target's base name>`. When
+the config directory is reached through a symlink (`~/.config/termp -> ~/dotfiles/termp`, or
+a linked parent) and `config.toml` links to a sibling, the two watched paths are one
+directory. inotify then reports every event under the path added first, and so does kqueue
+when the directory link's text is already the resolved path. Those names matched neither the
+link nor the resolved target, so saves were ignored. If the directories really differ, an
+unrelated file in the link's directory with the target's base name causes a redundant
+reload, which is harmless. `TestWatchReloadsForEveryConfigLayout` (Unix-only) runs save by
+rename, edit in place, and delete and recreate for each layout. Its root is canonical on
+purpose, since macOS's `/var` link hides the bug.
+
 Until #573, `privacyPosture` covered only `enabled`, `show_directory`,
 `directory_basename_only`, and the directory allowlist. `display.collection` and
 `display.small_image` both publish a second running tool's name and icon
