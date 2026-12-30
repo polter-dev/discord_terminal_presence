@@ -7,8 +7,17 @@ import (
 )
 
 // MaxMatchArgs is how many leading argv entries MatchProcess can read. The
-// detector's no-match memo keys on exactly these, so the two must not diverge.
+// detector's no-match memo keys on exactly these and HasArguments, so the two
+// must not diverge.
 const MaxMatchArgs = 8
+
+// HasArguments reports whether any argument after argv[0] is non-empty. It is
+// the one fact MatchProcess takes from entries past MaxMatchArgs, so the memo
+// keys on it too: a rewritten process title leaves no arguments (#837).
+// splitProcessTitle must ask exactly this; it still does so with its own join (#835).
+func HasArguments(argv []string) bool {
+	return len(argv) > 1 && slices.ContainsFunc(argv[1:], func(arg string) bool { return arg != "" })
+}
 
 // runtimeFlags describes the flags a language runtime accepts before its
 // script. Flags not listed stand alone. Short fields hold single letters.
