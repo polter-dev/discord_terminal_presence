@@ -5,6 +5,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // ConfirmOption identifies one of the two choices in a ConfirmDialog.
@@ -68,7 +69,50 @@ func (d ConfirmDialog) View() string {
 		d.button("YES", ConfirmYes),
 		"  ",
 		d.button("NO", ConfirmNo),
-	) + "\n\n" + d.muted.Render("←/h →/l choose  •  enter select")
+	) + "\n\n" + d.hint()
+}
+
+func (d ConfirmDialog) hint() string {
+	return d.muted.Render("←/h →/l choose  •  enter select")
+}
+
+// fit returns view, the screen that shows the dialog, or, when that is taller than the
+// terminal, the dialog without what surrounds it. Enter acts on the answer, so the question and
+// both answers are there at every height; the key hint and then detail (the screen's own text,
+// or "") take the rows left (#850).
+func (d ConfirmDialog) fit(view, detail string, height int) string {
+	if height <= 0 || lipgloss.Height(view) <= height {
+		return view
+	}
+	var details []string
+	if detail != "" {
+		details = strings.Split(detail, "\n")
+	}
+	rows := strings.Split(d.View(), "\n")
+	if len(details)+len(rows) > height {
+		question, answers := d.accent.Render(d.prompt), d.answers()
+		if height == 1 {
+			return question + " " + answers // the longest question makes this 40 columns
+		}
+		rows = []string{question, answers, d.hint()}[:min(height, 3)]
+	}
+	if room := height - len(rows); len(details) > room {
+		details = details[:room]
+		if room > 0 {
+			// The added space makes the row too wide by one, so its end becomes the marker.
+			details[room-1] = ansi.Truncate(details[room-1]+" ", lipgloss.Width(details[room-1]), "…")
+		}
+	}
+	return strings.Join(append(details, rows...), "\n")
+}
+
+// answers is the two buttons as plain text on one line.
+func (d ConfirmDialog) answers() string {
+	selected := accentButtonStyle(true, d.accentColor).UnsetBorderStyle().UnsetPadding()
+	if d.highlighted == ConfirmYes {
+		return selected.Render("› YES") + "  " + d.accent.Render("NO")
+	}
+	return d.accent.Render("YES") + "  " + selected.Render("› NO")
 }
 
 func (d ConfirmDialog) button(label string, option ConfirmOption) string {

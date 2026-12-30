@@ -824,9 +824,11 @@ func TestSetupShortTerminalKeepsTheCursorRowVisible(t *testing.T) {
 							if height >= 3 {
 								t.Fatalf("%s: there is room for a choice:\n%s", where, view)
 							}
+							// A string, because the models share one choices slice.
+							before := resize(current, 120, 40).View()
 							for _, key := range []tea.KeyMsg{{Type: tea.KeySpace}, {Type: tea.KeyRight}, {Type: tea.KeyEnter}, {Type: tea.KeyDown}, {Type: tea.KeyUp}} {
 								updated, cmd := current.Update(key)
-								if cmd != nil || resize(updated, 120, 40).View() != resize(current, 120, 40).View() {
+								if cmd != nil || resize(updated, 120, 40).View() != before {
 									t.Fatalf("%s: %q changed the model behind the too-short message", where, key)
 								}
 							}
