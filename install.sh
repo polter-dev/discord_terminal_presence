@@ -1,12 +1,21 @@
 #!/bin/sh
 set -eu
 
+# Match and quote untrusted values byte by byte, whatever the user's locale.
+LC_ALL=C
+export LC_ALL
+
 REPO="polter-dev/discord_terminal_presence"
 DEFAULT_BINDIR="/usr/local/bin"
 
 shell_quote() {
-	escaped=$(printf '%s' "$1" | sed "s/'/'\\\\''/g") || escaped=$1
-	printf "'%s'" "$escaped"
+	rest=$1
+	printf "'"
+	while [ "$rest" != "${rest#*\'}" ]; do
+		printf "%s'\\\\''" "${rest%%\'*}"
+		rest=${rest#*\'}
+	done
+	printf "%s'" "$rest"
 }
 
 print_retry_command() {
@@ -82,6 +91,11 @@ map_arch() {
 }
 
 valid_semver_tag() {
+	# awk must not see any other character: it decodes backslash escapes in -v, and
+	# macOS awk splits on newlines, so it would check a different string.
+	case $1 in
+	*[!0-9A-Za-z.+-]*) return 1 ;;
+	esac
 	awk -v version="$1" '
 		function numeric(value) {
 			return value ~ /^[0-9]+$/ && (value == "0" || substr(value, 1, 1) != "0")
@@ -139,24 +153,19 @@ verify_checksum() {
 	archive=$2
 	archive_name=$3
 
-	match_count=$(awk -v file="$archive_name" '$2 == file { count++ } END { print count+0 }' "$checksums")
-	if [ "$match_count" -ne 1 ]; then
-		checksum_error "expected exactly one checksum for $archive_name, found $match_count"
-		return 1
-	fi
-	expected=$(awk -v file="$archive_name" '$2 == file { print $1 }' "$checksums")
-	if [ -z "$expected" ]; then
-		checksum_error "checksum for $archive_name not found"
-		return 1
-	fi
-	case $expected in
-	*[!0-9a-fA-F]*)
-		checksum_error "invalid SHA-256 checksum for $archive_name"
-		return 1
-		;;
-	esac
-	if [ "${#expected}" -ne 64 ]; then
-		checksum_error "invalid SHA-256 checksum for $archive_name"
+	# The name goes through ENVIRON because awk decodes backslash escapes in -v. tr
+	# keeps a NUL byte visible as a bad character: macOS awk ends the line there.
+	if ! expected=$(tr '\000' '?' <"$checksums" | TERMP_ARCHIVE=$archive_name awk '
+		NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-fA-F]/ { bad = 1 }
+		$2 == ENVIRON["TERMP_ARCHIVE"] { count++; digest = $1 }
+		END {
+			if (bad || count != 1) {
+				exit 1
+			}
+			print digest
+		}
+	'); then
+		checksum_error "expected exactly one checksum for $archive_name and no malformed lines"
 		return 1
 	fi
 

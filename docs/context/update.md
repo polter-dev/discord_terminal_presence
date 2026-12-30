@@ -163,6 +163,16 @@ has no checksum, and for `checksums.txt`, which every other download is checked 
 `--https-only` covers recursive downloads only; termp's own updater always uses curl. The
 printed manual `curl -fLO` package guidance has no such flag either.
 
+`install.sh` treats `VERSION`, `latest.json` and `checksums.txt` as hostile (#825). `awk -v`
+decodes backslash escapes, and `\0` cuts the value short on macOS awk and mawk, so awk once
+approved a different string than the one used in the URL. A tag may hold only
+`0-9A-Za-z.+-` before awk sees it; the archive name reaches awk through `ENVIRON`. Do not
+swap that character check for `ENVIRON`: macOS awk's `split` also breaks on newlines. One
+malformed or empty line anywhere in `checksums.txt` refuses the whole file. The script runs
+under `LC_ALL=C`, so ranges and quoting work on bytes. `install_test.go` runs these
+functions under every installed sh and awk; CI installs mawk, gawk and busybox on Ubuntu.
+The website serves its own copy of the script, which needs every change made here.
+
 Every updater-owned curl transfer, including the generic installer and both Linux package
 downloads, allows 10 seconds to connect and 300 seconds total. For release metadata,
 archives, and checksums, `install.sh` gives curl the same connection and transfer bounds
