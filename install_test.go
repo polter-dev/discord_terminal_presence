@@ -415,6 +415,99 @@ func TestInstallerShellQuoteAlwaysQuotes(t *testing.T) {
 	})
 }
 
+// Whatever the environment, the network or a failing tool puts into a message, only
+// printable ASCII and newlines may reach the terminal (#849).
+func TestInstallerPrintsNoControlCharacters(t *testing.T) {
+	script, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(string(script), "\nif ! tmpdir=")
+	// Stubs are functions, because some busybox builds run their own tool before one on
+	// PATH. In the background, because set -e has no effect on the left of ||.
+	code := `for name in uname sha256sum tar sudo curl; do eval "$name() { \"\$STUBS/$name\" \"\$@\"; }"; done` + "\n(if ! tmpdir=" + body + "\n) 2>&1 &\nwait $! || echo \"exit $?\""
+
+	// \x9b alone and U+009B are one-character forms of the ESC [ that starts a sequence.
+	const evil = "\x1b]0;T\a\r\x1b[2K\u009b2Ktermp installed to\x7f\x1b[8m"
+	const shown = "?]0;T???[2K??2Ktermp installed to??[8m"
+	const retry = "termp install: retry with: curl -fsSL https://termp.polter.sh/install.sh |"
+	const noRetry = "termp install: no retry command to copy: VERSION, BINDIR or TERMP_DOWNLOAD_CHANNEL has characters outside plain ASCII\n"
+
+	eachInstallerShell(t, func(t *testing.T, run func(string, ...string) string) {
+		root := t.TempDir()
+		stubs := filepath.Join(root, "stubs")
+		evilDir, plainDir := filepath.Join(root, evil), filepath.Join(root, "it's plain")
+		readOnly := filepath.Join(root, "read-only"+evil)
+		for _, dir := range []string{stubs, evilDir, plainDir, readOnly} {
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(readOnly, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		writeExecutable(t, stubs, "uname", "#!/bin/sh\n[ \"$1\" = -s ] && echo Linux || echo x86_64\n")
+		writeExecutable(t, stubs, "sha256sum", "#!/bin/sh\nprintf '%064d  %s\\n' 0 \"$1\"\n")
+		writeExecutable(t, stubs, "tar", "#!/bin/sh\n[ -z \"$TAR_ERROR\" ] || { printf '%s\\n' \"$TAR_ERROR\" >&2; exit 1; }\ntouch \"$4/termp\"\n")
+		writeExecutable(t, stubs, "sudo", "#!/bin/sh\nprintf 'sudo: %s\\n' \"$*\" >&2\nexit 1\n")
+		writeExecutable(t, stubs, "curl", `#!/bin/sh
+[ -z "$CURL_ERROR" ] || { printf '%s\n' "$CURL_ERROR" >&2; exit 22; }
+while [ "$2" != -o ]; do shift; done
+case "$1" in
+	*/releases/latest) printf '"tag_name": "%s"\n' "$LATEST_TAG" >"$3" ;;
+	*/checksums.txt) printf '%064d  termp_1.2.3_linux_amd64.tar.gz\n' 0 >"$3" ;;
+	*) echo archive >"$3" ;;
+esac
+`)
+		quotedPlain := "'" + strings.ReplaceAll(plainDir, "'", `'\''`) + "'"
+		shownDir := root + "/" + shown
+		for _, tt := range []struct {
+			name string
+			env  []string
+			want string // the whole output, or its start when it ends in "..."
+		}{
+			{"tag from latest.json", []string{"LATEST_TAG=v9" + evil, "BINDIR=" + plainDir},
+				"termp install: invalid release tag: v9" + shown + "\n" + retry + " BINDIR=" + quotedPlain + " sh\nexit 1\n"},
+			{"tag from VERSION", []string{"VERSION=v9" + evil + "\nforged\x9b2K", "BINDIR=" + plainDir},
+				"termp install: invalid release tag: v9" + shown + "?forged?2K\n" + noRetry + "exit 1\n"},
+			{"trailing newline in VERSION", []string{"VERSION=v1.2.3\n", "BINDIR=" + plainDir},
+				"termp install: invalid release tag: v1.2.3?\n" + noRetry + "exit 1\n"},
+			{"channel", []string{"TERMP_DOWNLOAD_CHANNEL=" + evil, "BINDIR=" + plainDir},
+				"Downloading termp v1.2.3 for linux/amd64...\ntermp install: invalid download channel: " + shown + "\n" + noRetry + "exit 1\n"},
+			{"missing BINDIR", []string{"BINDIR=" + evilDir + "/none"},
+				"Downloading termp v1.2.3 for linux/amd64...\ntermp install: install directory does not exist: " + shownDir + "/none\n" + noRetry + "exit 1\n"},
+			{"installed", []string{"BINDIR=" + evilDir},
+				"Downloading termp v1.2.3 for linux/amd64...\ntermp installed to " + shownDir + "/termp\n..."},
+			{"sudo", []string{"BINDIR=" + readOnly},
+				"Downloading termp v1.2.3 for linux/amd64...\nInstalling termp to " + root + "/read-only" + shown +
+					" with sudo because the directory is not writable.\nsudo: mktemp " + root + "/read-only" + shown + "/.termp.tmp.XXXXXX\n" +
+					"termp install: failed to create staging file in " + root + "/read-only" + shown + " with sudo\n" + noRetry + "exit 1\n"},
+			{"curl error", []string{"CURL_ERROR=curl: two\nlines " + evil + "\x9b", "BINDIR=" + plainDir},
+				"curl: two\nlines " + shown + "?\ntermp install: failed to download latest GitHub release metadata\n" + retry + " BINDIR=" + quotedPlain + " sh\nexit 1\n"},
+			{"tar error", []string{"TAR_ERROR=tar: " + evil, "BINDIR=" + plainDir},
+				"Downloading termp v1.2.3 for linux/amd64...\ntar: " + shown + "\ntermp install: failed to extract termp_1.2.3_linux_amd64.tar.gz\n" + retry + " BINDIR=" + quotedPlain + " sh\nexit 1\n"},
+			// The first line is mktemp's own and differs between systems.
+			{"missing TMPDIR", []string{"TMPDIR=" + evilDir + "/none", "BINDIR=" + plainDir}, "mktemp: ..."},
+		} {
+			if tt.name == "sudo" && os.Geteuid() == 0 {
+				continue // root can write to a read-only folder
+			}
+			env := append([]string{"STUBS=" + stubs, "LATEST_TAG=v1.2.3", "TMPDIR=" + root, "HOME=" + root, "XDG_CONFIG_HOME=" + root}, tt.env...)
+			got := run(code, env...)
+			if i := strings.IndexFunc(got, func(r rune) bool { return r != '\n' && (r < ' ' || r > '~') }); i >= 0 {
+				t.Errorf("%s: raw byte %#x at %d in output: %q", tt.name, got[i], i, got)
+			}
+			want, isStart := strings.CutSuffix(tt.want, "...")
+			if got != want && !(isStart && strings.HasPrefix(got, want)) {
+				t.Errorf("%s: output\n%q, want\n%q", tt.name, got, tt.want)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(evilDir, "termp")); err != nil {
+			t.Errorf("not installed into the folder with odd characters: %v", err)
+		}
+	})
+}
+
 // eachInstallerShell runs test under every installed sh and awk that install.sh
 // may meet. run executes code after install.sh's function definitions.
 func eachInstallerShell(t *testing.T, test func(t *testing.T, run func(code string, env ...string) string)) {
