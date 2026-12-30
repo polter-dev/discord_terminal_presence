@@ -181,6 +181,16 @@ func renderTerminalText(style lipgloss.Style, value string) string {
 	return terminalTextStyle(style).Render(value)
 }
 
+// renderTerminalLines keeps the line breaks in value, which renderTerminalText
+// strips, by sanitizing and rendering each line on its own.
+func renderTerminalLines(style lipgloss.Style, value string) string {
+	lines := strings.Split(value, "\n")
+	for i, line := range lines {
+		lines[i] = renderTerminalText(style, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func elapsedString(now, started time.Time) string {
 	if started.IsZero() || now.Before(started) {
 		return ""
