@@ -167,7 +167,7 @@ func BoundIdentityField(s string) string {
 		}
 		b = b[:len(b)-1]
 	}
-	return b
+	return strings.Clone(b) // a plain slice keeps all of s in memory
 }
 
 // New returns a registry containing built-ins plus custom tool overrides/extensions.

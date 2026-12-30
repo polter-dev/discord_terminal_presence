@@ -20,7 +20,9 @@ regex rules run only on those surfaces. Exclusions run on the same identity surf
 only the immediate subcommand. Every structured-argv value that reaches normalization or
 regex work is bounded to the shared 4096-byte process-identity cap, including argv0
 wrapper classification, the promoted interpreter entrypoint, and the subcommand (#603).
-The bound retains the exact prefix without splitting a UTF-8 rune; the detector delegates
+The bound retains the exact prefix without splitting a UTF-8 rune, and copies it, because a
+plain slice would keep the whole argument in memory while the detector's no-match memo holds
+the prefix (#730); the detector delegates
 its eager field bounding to the same helper while preserving raw structured `Argv` for
 other consumers. Python and PyPy wrappers accept tightly anchored numeric version suffixes
 such as `python3.12`, with a trailing `t` for free-threaded builds (`python3.14t`, #692);
