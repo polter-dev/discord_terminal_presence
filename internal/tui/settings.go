@@ -848,6 +848,9 @@ func filterPinRows(rows []row, query string) []row {
 }
 
 func pinMatchScore(query string, terms []string) (int, bool) {
+	if normalizeSearchText(query) == "" {
+		return 0, false
+	}
 	queryParts := strings.Fields(query)
 	total := 0
 	for _, part := range queryParts {
@@ -893,6 +896,8 @@ func normalizeSearchText(value string) string {
 	return b.String()
 }
 
+// fuzzyScore ranks lower as better. Match tiers sit 1000 apart so the length, index, gap
+// or distance added within one tier cannot reach the next.
 func fuzzyScore(query, candidate string) (int, bool) {
 	if query == "" || candidate == "" {
 		return 0, false
@@ -901,13 +906,13 @@ func fuzzyScore(query, candidate string) (int, bool) {
 		return 0, true
 	}
 	if strings.HasPrefix(candidate, query) {
-		return 10 + len(candidate) - len(query), true
+		return 1000 + len(candidate) - len(query), true
 	}
 	if index := strings.Index(candidate, query); index >= 0 {
-		return 20 + index, true
+		return 2000 + index, true
 	}
 	if gaps, ok := subsequenceGaps(query, candidate); ok {
-		return 40 + gaps, true
+		return 3000 + gaps, true
 	}
 	distance := levenshteinDistance(query, candidate)
 	maxDistance := 1
@@ -918,7 +923,7 @@ func fuzzyScore(query, candidate string) (int, bool) {
 		maxDistance = 3
 	}
 	if distance <= maxDistance {
-		return 30 + distance, true
+		return 4000 + distance, true
 	}
 	return 0, false
 }
