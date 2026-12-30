@@ -454,6 +454,47 @@ func TestSetupViewSanitizesExternallyDerivedOutput(t *testing.T) {
 	}
 }
 
+// Joined errors are separated by line breaks, which must survive on screen while each
+// line is still sanitized (#778).
+func TestSetupErrorKeepsLineBreaksBetweenJoinedErrors(t *testing.T) {
+	saves := 0
+	save := func(config.Config) (string, error) {
+		saves++
+		if saves > 1 {
+			return "", errors.New("open /tmp/\u202econ\tfig.toml: permission \x1b[2Jdenied")
+		}
+		return "/tmp/config.toml", nil
+	}
+	install := func(string) error {
+		return errors.New("launchctl load failed: Input/output\r error\r\nTry \x1b]0;title\x07again as root")
+	}
+	cfg := config.Default()
+	cfg.StartAtLogin = true
+	for _, width := range []int{0, 80} {
+		saves = 0
+		model := NewSetupModel(cfg, save, install, nil, nil)
+		model.width = width
+		started, cmd := model.startApply()
+		updated, _ := started.Update(cmd())
+		view := updated.(SetupModel).View()
+
+		lines := strings.Split(view, "\n")
+		for i := range lines {
+			lines[i] = strings.TrimRight(lines[i], " ")
+		}
+		want := "\nsetup failed: launchctl load failed: Input/output error\nTry again as root\n" +
+			"restore previous config: open /tmp/config.toml: permission denied"
+		if got := strings.Join(lines, "\n"); !strings.HasSuffix(got, want) {
+			t.Fatalf("width %d: joined setup error = %q, want suffix %q", width, got, want)
+		}
+		for _, control := range []string{"\r", "\t", "\x1b]", "\x1b[2J", "\u202e"} {
+			if strings.Contains(view, control) {
+				t.Fatalf("width %d: setup error emitted control %q:\n%q", width, control, view)
+			}
+		}
+	}
+}
+
 // The setup error and summary are longer than a terminal line, and the end of each says
 // what to do next, so they must wrap instead of being clipped (#738).
 func TestSetupErrorAndSummaryWrapWithinTerminal(t *testing.T) {

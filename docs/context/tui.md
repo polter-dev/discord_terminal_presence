@@ -82,8 +82,11 @@ breaks only at the terminal edge, so it can still be copied (#738).
 The setup error banner and the applied summary wrap to the terminal width too, and skip
 setup's `MaxHeight` clip, because their last lines say what to do next (`--force`,
 `termp start`). In a terminal too short for them, Bubble Tea drops the top lines (#738).
-The summary renders the completion result line by line, because `renderTerminalText` strips
-newlines and would join the activation note to the installed path (#772).
+The summary's completion result and the setup error go through `renderTerminalLines`, which
+sanitizes and renders each line on its own, because `renderTerminalText` strips newlines and
+would join the activation note to the installed path (#772) and one joined error to the next
+(#778). Use it only where the program puts line breaks between messages; single values such as
+paths stay on `renderTerminalText`.
 Without `WithCompletion` the summary has no completion line at all (#788).
 
 The setup table must fit the terminal, or its rightmost column, State, is clipped. Each

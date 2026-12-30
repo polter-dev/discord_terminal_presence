@@ -298,7 +298,7 @@ func (m SetupModel) View() string {
 		b.WriteString(m.actionButton(label, m.setupActionFocused()))
 		if m.err != nil {
 			b.WriteString("\n\n")
-			b.WriteString(renderTerminalText(m.styles.error.Width(m.width), "setup failed: "+m.err.Error()))
+			b.WriteString(renderTerminalLines(m.styles.error.Width(m.width), "setup failed: "+m.err.Error()))
 			m.height = 0 // keep the end of a tall error: Bubble Tea drops top lines instead
 		}
 	case 1:
@@ -534,11 +534,8 @@ func (m SetupModel) summary() string {
 	b.WriteString(renderTerminalText(lipgloss.NewStyle(), "Autostart: "+m.autostart))
 	b.WriteByte('\n')
 	if m.completion != "" {
-		// Rendering strips newlines, so the activation note is rendered line by line.
-		for _, line := range strings.Split("Completion: "+m.completion, "\n") {
-			b.WriteString(renderTerminalText(lipgloss.NewStyle(), line))
-			b.WriteByte('\n')
-		}
+		b.WriteString(renderTerminalLines(lipgloss.NewStyle(), "Completion: "+m.completion))
+		b.WriteByte('\n')
 	}
 	b.WriteString("Run now: termp start\n\n")
 	b.WriteString("You can disable autostart later with `termp uninstall`; re-run setup or edit config to change these choices.\n")
