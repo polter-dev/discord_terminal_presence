@@ -553,7 +553,11 @@ func runUpdateForPlatform(checkCtx, updateCtx context.Context, current string, c
 		if result.Method == updatepkg.InstallGeneric {
 			fmt.Fprintln(stderr, "termp update: update failed; resolve the error above, then retry: termp update")
 		} else {
-			fmt.Fprintf(stderr, "termp update: retry with: %s\n", updateRetryCommand(retryCommand))
+			retry := updateRetryCommand(retryCommand)
+			if result.Method == updatepkg.InstallHomebrew && installerChangedNothing(err.Error()) {
+				retry = updatepkg.BrewRefreshCommand
+			}
+			fmt.Fprintf(stderr, "termp update: retry with: %s\n", retry)
 		}
 		return err
 	}
@@ -616,8 +620,11 @@ func formatUpdateNotice(result updatepkg.Result, renderer *lipgloss.Renderer, wi
 		lines[i] = style(lines[i], headerStyle)
 	}
 	guidance := result.Guidance
-	if result.Method == updatepkg.InstallGeneric {
+	switch result.Method {
+	case updatepkg.InstallGeneric:
 		guidance = updatepkg.Guidance{Text: "termp update", Runnable: true}
+	case updatepkg.InstallHomebrew:
+		guidance = updatepkg.Guidance{Text: updatepkg.BrewRefreshCommand, Runnable: true}
 	}
 	label := "To update:"
 	if guidance.Runnable {

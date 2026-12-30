@@ -42,6 +42,7 @@ const (
 	cacheLockStaleAfter = 30 * time.Second
 
 	BrewCommand         = "brew upgrade polter-dev/tap/termp"
+	BrewRefreshCommand  = "brew update && " + BrewCommand // with a stale tap, BrewCommand alone exits 0 and upgrades nothing (#789)
 	ScoopCommand        = "scoop update termp"
 	genericInstallerURL = "https://raw.githubusercontent.com/polter-dev/discord_terminal_presence/%s/install.sh"
 	packageDownloadURL  = "https://github.com/polter-dev/discord_terminal_presence/releases/download/%s/%s"

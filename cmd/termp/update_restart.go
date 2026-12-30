@@ -148,6 +148,14 @@ var nextDaemonVersion = func(ctx context.Context) (string, error) {
 	return fields[1], nil
 }
 
+const unchangedBinary = "the installer finished, but the binary on disk is still "
+
+// installerChangedNothing recognizes that reason in an error or in a recorded
+// attempt, which keeps only the text.
+func installerChangedNothing(reason string) bool {
+	return strings.HasPrefix(reason, unchangedBinary)
+}
+
 // checkNextDaemon returns the version on disk, or an error unless it is target
 // or newer: a package manager can install a release published after the check.
 func checkNextDaemon(ctx context.Context, target string) (string, error) {
@@ -156,7 +164,7 @@ func checkNextDaemon(ctx context.Context, target string) (string, error) {
 		return "", fmt.Errorf("installed, but the new binary could not be confirmed: %w", err)
 	}
 	if !updatepkg.SameVersion(installed, target) && !updatepkg.IsNewer(target, installed) {
-		return "", fmt.Errorf("the installer finished, but the binary on disk is still %s", installed)
+		return "", errors.New(unchangedBinary + installed)
 	}
 	return installed, nil
 }

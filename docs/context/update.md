@@ -193,6 +193,8 @@ Homebrew resolves that fully qualified token to the Cask published by GoReleaser
 either, so the bare name made every automatic update fail (#708); a `brew` on `PATH` can also
 belong to another Homebrew. With neither, the update fails with the missing path in the
 recorded error and nothing is written. Printed commands keep the bare name.
+`BrewRefreshCommand` (`brew update && brew upgrade ...`) is only ever printed, never run: it
+is the advice when Homebrew's copy of the tap may be stale (#789, see [`cli.md`](cli.md)).
 
 **Depends on / used by:** Standard library only. `cmd/termp` uses it for status, version,
 interactive updates, notices, and opt-in daemon-start automation.

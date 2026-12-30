@@ -297,7 +297,8 @@ Two surfaces carry the fix, one per path:
   `confirmManualUpdate` first asks the binary on disk for its version with the daemon's own
   `checkNextDaemon`. If the release is not there, or the new binary does not run, the
   command prints the same retry hint (package installs: the manual instructions) and error
-  as a failed install and exits non-zero (#761).
+  as a failed install and exits non-zero (#761). One hint differs: a Homebrew install whose
+  binary did not change is told `brew update && brew upgrade ...` (see **Stale tap** below).
 - **Automatic (daemon).** That path has no user attached: its stdout is a log file, and
   its notice went to `debugf` where nobody saw it. It cannot print to a person, so the
   recorded success is the carrier and `termp status` renders it until the daemon restarts.
@@ -497,8 +498,17 @@ guidance (tag-pinned `go install ...` plus the GitHub releases/latest URL) with 
 line and exit code 0, matching the Scoop path's exit-0 convention (issue #389). Update
 notices label multi-step system-package instructions `To update:` rather than `Run:`.
 They print `termp update` for generic installs, preserving the resolved executable
-directory; Homebrew and Go notices continue to print their direct package commands under
-`Run:`.
+directory; Homebrew and Go notices print direct package commands under `Run:`.
+
+**Stale tap (#789).** With an old local copy of the tap (`HOMEBREW_NO_AUTO_UPDATE`, or a
+long `HOMEBREW_AUTO_UPDATE_SECS`), `brew upgrade` exits 0 and changes nothing, so repeating
+it never helps. termp prints `BrewRefreshCommand` (`brew update && brew upgrade ...`) for
+Homebrew in three places: the `termp update` retry hint and the failed `Automatic` row, only
+when the reason is that the binary on disk is unchanged (`installerChangedNothing`, which
+matches the recorded text; `status` detects the install method only for that reason), and always in the "Update available" notice of `termp status`
+and `termp version`, because a user who ran `brew upgrade` by hand leaves no record. Every
+other failure keeps `brew upgrade ...` and "run `termp update` manually". termp itself never
+runs `brew update`, which also refreshes the user's other taps.
 
 Updater and installer curl downloads allow 10 seconds to connect and 300 seconds total;
 the installer's wget fallback uses a 10-second timeout and one attempt. These per-transfer

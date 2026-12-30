@@ -550,6 +550,53 @@ func TestManualUpdateIsReportedOnlyWhenItLanded(t *testing.T) {
 	}
 }
 
+// Homebrew exits 0 and changes nothing while its copy of the tap is stale, so
+// repeating the upgrade alone never helps (issue #789).
+func TestHomebrewUpdateThatChangedNothingSaysToRefreshTheTap(t *testing.T) {
+	const upgrade, refresh = "brew upgrade polter-dev/tap/termp", "brew update && brew upgrade polter-dev/tap/termp"
+	notRunnable := errors.New("exec format error")
+	for _, tt := range []struct {
+		name               string
+		method             updatepkg.InstallMethod
+		runErr, checkErr   error
+		wantRetry, wantRun string
+	}{
+		{"homebrew unchanged", updatepkg.InstallHomebrew, nil, nil, refresh, "`" + refresh + "`"},
+		{"homebrew fails", updatepkg.InstallHomebrew, errors.New("exit status 1"), nil, upgrade, "`termp update` manually"},
+		{"homebrew does not run", updatepkg.InstallHomebrew, nil, notRunnable, upgrade, "`termp update` manually"},
+		{"go unchanged", updatepkg.InstallGo, nil, nil, updatepkg.GoCommand("v1.1.0"), "`termp update` manually"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			statePath := isolateUpdateState(t, "1.0.0")
+			nextDaemonVersion = func(context.Context) (string, error) { return "1.0.0", tt.checkErr }
+			checker := updatepkg.NewChecker(fixedReleaseSource("v1.1.0"), statePath)
+			checker.DetectInstall = func() updatepkg.InstallMethod { return tt.method }
+			runner := &recordingUpdateRunner{err: tt.runErr}
+			oldChecker := releaseChecker
+			t.Cleanup(func() { releaseChecker = oldChecker })
+			releaseChecker = checker
+
+			var out, stderr strings.Builder
+			if err := runUpdate(context.Background(), context.Background(), "1.0.0", checker, runner, nil, &out, &stderr, noDaemonRunning); err == nil {
+				t.Error("termp update reported success")
+			}
+			if want := "termp update: retry with: " + tt.wantRetry + "\n"; stderr.String() != want {
+				t.Errorf("termp update hint = %q, want %q", &stderr, want)
+			}
+
+			target, installed := runAutomaticUpdate(context.Background(), config.Config{UpdateCheck: true, AutoUpdate: true}, "1.0.0", checker, runner)
+			if installed {
+				confirmAutomaticUpdate(context.Background(), "1.0.0", target)
+			}
+			// status passes InstallGeneric everywhere but on Windows.
+			status := automaticUpdateStatus(statePath, true, "1.0.0", "linux", updatepkg.InstallGeneric, runningDaemonEvidence{}, time.Now())
+			if !strings.HasPrefix(status, "failed for v1.1.0") || !strings.HasSuffix(status, "; run "+tt.wantRun) {
+				t.Errorf("termp status = %q, want a failure ending in run %s", status, tt.wantRun)
+			}
+		})
+	}
+}
+
 // packageRunner downloads a package whose checksum matches.
 type packageRunner struct{ recordingUpdateRunner }
 
