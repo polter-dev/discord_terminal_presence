@@ -32,7 +32,6 @@ const (
 	cacheLifetime       = 24 * time.Hour
 	maxReleaseBody      = 1 << 20
 	goEnvTimeout        = 500 * time.Millisecond
-	brewPrefixTimeout   = 500 * time.Millisecond
 	packageQueryTimeout = 500 * time.Millisecond
 	cacheLockRetry      = 10 * time.Millisecond
 	cacheLockTimeout    = 2 * time.Second
@@ -64,20 +63,6 @@ var cachedGoInstallPaths = sync.OnceValue(func() goInstallPaths {
 	cmd.WaitDelay = goEnvTimeout
 	output, err := cmd.Output()
 	return parseGoEnvPaths(output, err)
-})
-
-var cachedHomebrewPrefixes = sync.OnceValue(func() []string {
-	prefixes := []string{"/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"}
-	ctx, cancel := context.WithTimeout(context.Background(), brewPrefixTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "brew", "--prefix")
-	cmd.WaitDelay = brewPrefixTimeout
-	if output, err := cmd.Output(); err == nil {
-		if prefix := strings.TrimSpace(string(output)); prefix != "" {
-			prefixes = append(prefixes, prefix)
-		}
-	}
-	return prefixes
 })
 
 // InstallMethod identifies how the running binary was installed.
@@ -236,23 +221,25 @@ func (runner ExecRunner) Run(ctx context.Context, command Command, stdin io.Read
 	return runUpdateCommand(ctx, cmd, runner.Interactive)
 }
 
-// brewExecutable falls back to the brew that owns the running executable: the
-// PATH launchd and systemd give a daemon has no Homebrew folder (#708).
+// brewExecutable prefers the brew that owns the running executable: the PATH
+// launchd and systemd give a daemon has no Homebrew folder (#708), and a brew
+// on PATH can belong to another Homebrew, which cannot upgrade this install.
 func brewExecutable() string {
-	if _, err := exec.LookPath("brew"); err == nil {
-		return "brew"
-	}
 	dir, err := GenericInstallDir()
 	if err != nil {
 		return "brew"
 	}
-	executable := filepath.Join(dir, "termp")
-	for prefix := dir; prefix != filepath.Dir(prefix); prefix = filepath.Dir(prefix) {
-		if isHomebrewInstall(executable, []string{prefix}) {
-			return filepath.Join(prefix, "bin", "brew")
+	prefix := homebrewPrefix(filepath.Join(dir, "termp"))
+	if prefix == "" {
+		return "brew"
+	}
+	owner := filepath.Join(prefix, "bin", "brew")
+	if _, err := os.Stat(owner); err != nil {
+		if _, err := exec.LookPath("brew"); err == nil {
+			return "brew"
 		}
 	}
-	return "brew"
+	return owner
 }
 
 func mergedEnvironment(base, overrides []string) []string {
@@ -1157,7 +1144,7 @@ func DetectInstallMethod() InstallMethod {
 	goPaths := cachedGoInstallPaths()
 	goPath := strings.Join(nonEmptyStrings(goPaths.goPath, os.Getenv("GOPATH")), string(os.PathListSeparator))
 	scoopRoots := scoopInstallRoots(home, os.Getenv("SCOOP"), os.Getenv("SCOOP_GLOBAL"), os.Getenv("ProgramData"))
-	return detectInstall(executable, filepath.EvalSymlinks, runtime.GOOS, detectSystemPackage, goPaths.goBin, goPath, home, scoopRoots, cachedHomebrewPrefixes()...)
+	return detectInstall(executable, filepath.EvalSymlinks, runtime.GOOS, detectSystemPackage, goPaths.goBin, goPath, home, scoopRoots)
 }
 
 func parseGoEnvPaths(output []byte, err error) goInstallPaths {
@@ -1191,7 +1178,6 @@ func detectInstall(
 	systemPackage func(string) InstallMethod,
 	goBin, goPath, home string,
 	scoopRoots []string,
-	homebrewPrefixes ...string,
 ) InstallMethod {
 	resolved, err := evalSymlinks(executable)
 	if err != nil {
@@ -1200,7 +1186,7 @@ func detectInstall(
 		}
 		return InstallGeneric
 	}
-	return detectResolvedInstall(resolved, goos, systemPackage, goBin, goPath, home, scoopRoots, homebrewPrefixes...)
+	return detectResolvedInstall(resolved, goos, systemPackage, goBin, goPath, home, scoopRoots)
 }
 
 func detectResolvedInstall(
@@ -1208,9 +1194,8 @@ func detectResolvedInstall(
 	systemPackage func(string) InstallMethod,
 	goBin, goPath, home string,
 	scoopRoots []string,
-	homebrewPrefixes ...string,
 ) InstallMethod {
-	if isHomebrewInstall(executable, homebrewPrefixes) {
+	if homebrewPrefix(executable) != "" {
 		return InstallHomebrew
 	}
 	if goos == "windows" && isScoopInstall(executable, scoopRoots) {
@@ -1330,23 +1315,24 @@ func classifySystemPackage(
 	}
 }
 
-func isHomebrewInstall(executable string, prefixes []string) bool {
-	for _, prefix := range prefixes {
-		rel, err := filepath.Rel(filepath.Clean(prefix), filepath.Clean(executable))
+// homebrewPrefix returns the Homebrew prefix that holds executable, or "" when
+// its path does not end in exactly the layout Homebrew gives termp. The prefix
+// comes from the path because `brew --prefix` needs a PATH a service lacks (#759).
+func homebrewPrefix(executable string) string {
+	for _, layout := range []string{"Cellar/termp/*/bin/termp", "Caskroom/termp/*/termp"} {
+		prefix := filepath.Clean(executable)
+		for range strings.Split(layout, "/") {
+			prefix = filepath.Dir(prefix)
+		}
+		rel, err := filepath.Rel(prefix, executable)
 		if err != nil {
 			continue
 		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if len(parts) == 5 && parts[0] == "Cellar" && parts[1] == "termp" &&
-			parts[2] != "" && parts[3] == "bin" && parts[4] == "termp" {
-			return true
-		}
-		if len(parts) == 4 && parts[0] == "Caskroom" && parts[1] == "termp" &&
-			parts[2] != "" && parts[3] == "termp" {
-			return true
+		if ok, _ := filepath.Match(filepath.FromSlash(layout), rel); ok {
+			return prefix
 		}
 	}
-	return false
+	return ""
 }
 
 // isDirectChildOf reports whether path is a direct child of dir.

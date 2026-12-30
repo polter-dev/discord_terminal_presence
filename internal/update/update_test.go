@@ -633,7 +633,6 @@ func TestInstallMethodDetection(t *testing.T) {
 	goBin := filepath.Join(string(filepath.Separator), "Users", "test", "bin") + string(filepath.Separator)
 	goPathRoot := filepath.Join(string(filepath.Separator), "opt", "gopath")
 	goPath := strings.Join([]string{filepath.Join(string(filepath.Separator), "opt", "other"), goPathRoot}, string(os.PathListSeparator))
-	homebrewPrefixes := []string{"/opt/homebrew", "/usr/local"}
 	defaultScoop := filepath.Join(home, "scoop")
 	relocatedScoop := filepath.Join(string(filepath.Separator), "tools", "scoop")
 	globalScoop := filepath.Join(string(filepath.Separator), "ProgramData", "scoop")
@@ -647,6 +646,12 @@ func TestInstallMethodDetection(t *testing.T) {
 	}{
 		{name: "Homebrew Cellar", path: filepath.Join("/opt/homebrew/Cellar/termp/1.2.3/bin/termp"), goos: "darwin", want: InstallHomebrew},
 		{name: "Homebrew Caskroom", path: filepath.Join("/usr/local/Caskroom/termp/1.2.3/termp"), goos: "darwin", want: InstallHomebrew},
+		{name: "Linuxbrew Cellar", path: filepath.Join("/home/linuxbrew/.linuxbrew/Cellar/termp/1.2.3/bin/termp"), goos: "linux", want: InstallHomebrew},
+		{name: "non-standard prefix Cellar", path: filepath.Join(home, "homebrew [1]", "Cellar", "termp", "1.2.3", "bin", "termp"), goos: "darwin", want: InstallHomebrew},
+		{name: "non-standard prefix Caskroom", path: filepath.Join(home, "homebrew [1]", "Caskroom", "termp", "1.2.3", "termp"), goos: "darwin", want: InstallHomebrew},
+		{name: "folder named Caskroom", path: filepath.Join(home, "Caskroom", "termp", "termp"), goos: "darwin", want: InstallGeneric},
+		{name: "folder named Cellar", path: filepath.Join(home, "Cellar", "termp", "bin", "termp"), goos: "darwin", want: InstallGeneric},
+		{name: "below a Homebrew layout", path: filepath.Join(home, "Caskroom", "termp", "1.2.3", "extra", "termp"), goos: "darwin", want: InstallGeneric},
 		{name: "unrelated Cellar", path: filepath.Join("/home/alice/Cellar/archive/termp"), goos: "linux", want: InstallGeneric},
 		{name: "wrong Cellar package", path: filepath.Join("/opt/homebrew/Cellar/archive/1.2.3/bin/termp"), goos: "darwin", want: InstallGeneric},
 		{name: "wrong Caskroom layout", path: filepath.Join("/usr/local/Caskroom/termp/1.2.3/bin/termp"), goos: "darwin", want: InstallGeneric},
@@ -668,12 +673,13 @@ func TestInstallMethodDetection(t *testing.T) {
 		{name: "RPM package", path: filepath.Join("/usr/bin/termp"), goos: "linux", systemPackage: InstallRPM, want: InstallRPM},
 		{name: "ambiguous system package", path: filepath.Join("/usr/bin/termp"), goos: "linux", systemPackage: InstallSystemPackage, want: InstallSystemPackage},
 		{name: "non-Linux usr bin", path: filepath.Join("/usr/bin/termp"), goos: "darwin", systemPackage: InstallDebian, want: InstallGeneric},
+		{name: "generic installer in home", path: filepath.Join(home, ".local", "bin", "termp"), goos: "darwin", want: InstallGeneric},
 		{name: "generic installer", path: filepath.Join("/usr/local/bin/termp"), goos: "linux", want: InstallGeneric},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			systemPackage := func(string) InstallMethod { return tt.systemPackage }
-			got := detectInstall(tt.path, func(path string) (string, error) { return path, nil }, tt.goos, systemPackage, goBin, goPath, home, tt.scoopRoots, homebrewPrefixes...)
+			got := detectInstall(tt.path, func(path string) (string, error) { return path, nil }, tt.goos, systemPackage, goBin, goPath, home, tt.scoopRoots)
 			if got != tt.want {
 				t.Fatalf("detectInstall(%q) = %q, want %q", tt.path, got, tt.want)
 			}
@@ -779,11 +785,7 @@ func TestInstallDetectionResolvesSymlinkBeforeMatching(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := detectInstall(link, filepath.EvalSymlinks, runtime.GOOS, nil, "", "", root, nil, resolvedRoot); got != InstallHomebrew {
+	if got := detectInstall(link, filepath.EvalSymlinks, runtime.GOOS, nil, "", "", root, nil); got != InstallHomebrew {
 		t.Fatalf("symlinked Homebrew install = %q, want %q", got, InstallHomebrew)
 	}
 }

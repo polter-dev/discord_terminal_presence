@@ -60,8 +60,13 @@ A resolved `/usr/bin/termp` on Linux is package-managed. Bounded `dpkg-query --s
 and `rpm --query --file` checks identify
 Debian versus RPM ownership; tool presence is the fallback, and ambiguous hosts retain a
 distinct system-package method whose guidance names both release-asset installation paths. Homebrew detection
-uses standard roots plus a once-cached, 500ms-bounded `brew --prefix`, and requires the
-resolved executable to match the `termp` Cellar or Caskroom layout. Go locations include
+reads the resolved executable's path and nothing else: it must end in exactly
+`Cellar/termp/<version>/bin/termp` or `Caskroom/termp/<version>/termp`, and whatever comes
+before that is the prefix (`homebrewPrefix`). It does not run `brew --prefix`, because a
+service `PATH` has no `brew`: an install in a non-standard prefix was then taken for a
+generic one, and `install.sh` overwrote the binary inside Homebrew's folder (#759). A folder
+that is only named `Cellar` or `Caskroom` does not match; a hand-made copy of the whole
+layout does, and is then left to `brew` rather than overwritten. Go locations include
 a once-cached, 500ms-bounded `go env GOBIN GOPATH`, the `GOPATH` environment variable,
 and `~/go/bin`. A Go-owned executable must be an immediate child of one of those bin
 directories; nested descendants are generic so `go install` cannot update a different
@@ -177,13 +182,12 @@ see above.
 
 Homebrew-owned installs delegate to `brew upgrade polter-dev/tap/termp` without `--cask`;
 Homebrew resolves that fully qualified token to the Cask published by GoReleaser.
-`ExecRunner` runs the `brew` on `PATH`; when there is none it runs `<prefix>/bin/brew`,
-with the prefix taken from the running executable's own Caskroom or Cellar path. launchd
-starts the daemon with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, and a systemd user unit
-usually has no Homebrew folder either, so the bare name made every automatic update fail
-(#708). Printed commands keep the bare name. *Limit:* install detection still learns a
-non-standard prefix only from `brew --prefix`, so with a service `PATH` such an install
-is detected as generic and never reaches this fallback.
+`ExecRunner` runs `<prefix>/bin/brew`, the one that owns the running executable, and the
+`brew` on `PATH` only when that file does not exist. launchd starts the daemon with
+`PATH=/usr/bin:/bin:/usr/sbin:/sbin`, and a systemd user unit usually has no Homebrew folder
+either, so the bare name made every automatic update fail (#708); a `brew` on `PATH` can also
+belong to another Homebrew. With neither, the update fails with the missing path in the
+recorded error and nothing is written. Printed commands keep the bare name.
 
 **Depends on / used by:** Standard library only. `cmd/termp` uses it for status, version,
 interactive updates, notices, and opt-in daemon-start automation.
