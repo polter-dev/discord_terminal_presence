@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1614,7 +1615,43 @@ func validate(cfg *Config, privacyAllowlistDefined bool) error {
 			return fmt.Errorf("custom_tools[%d]: %w", i, err)
 		}
 	}
+	warnings, err := unknownToolWarnings(*cfg)
+	if err != nil {
+		return err
+	}
+	cfg.Warnings = append(cfg.Warnings, warnings...)
 	return nil
+}
+
+// unknownToolWarnings names every [tools.<id>] section and pin that matches no
+// tool. Ids are compared exactly, as Resolve and the detector look them up.
+// These stay warnings: a section left over from a removed tool must not turn
+// presence off (#786).
+func unknownToolWarnings(cfg Config) ([]string, error) {
+	if len(cfg.Tools) == 0 && cfg.Pin == "" {
+		return nil, nil
+	}
+	builtins, err := registry.New()
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool)
+	for _, tool := range builtins.Tools() {
+		known[tool.ID] = true
+	}
+	for _, tool := range cfg.CustomTools {
+		known[tool.ID] = true
+	}
+	var warnings []string
+	if cfg.Pin != "" && !known[cfg.Pin] {
+		warnings = append(warnings, fmt.Sprintf("unknown tool id: pin %q matches no built-in or custom tool, so it has no effect", cfg.Pin))
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.Tools)) {
+		if !known[id] {
+			warnings = append(warnings, fmt.Sprintf("unknown tool id: %s matches no built-in or custom tool, so its settings have no effect", toml.Key{"tools", id}))
+		}
+	}
+	return warnings, nil
 }
 
 // ValidateFeedbackURL bounds feedback targets and restricts them to absolute HTTP(S) URLs.

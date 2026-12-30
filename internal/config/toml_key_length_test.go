@@ -101,8 +101,10 @@ buttons = []
 			if err != nil {
 				t.Fatalf("LoadPathUnsettled() = %.200v, want a successful load", err)
 			}
-			if len(cfg.Warnings) != 0 {
-				t.Fatalf("%d warnings, first %.200q; the document should use only documented settings", len(cfg.Warnings), cfg.Warnings[0])
+			for _, warning := range cfg.Warnings {
+				if !strings.HasPrefix(warning, "unknown tool id: ") { // the ids here are made up
+					t.Fatalf("warning %.200q; the document should use only documented settings", warning)
+				}
 			}
 		})
 	}
