@@ -84,7 +84,8 @@ symlink resolves to the executable doing the check. A copy of termp installed el
 therefore does not recognize such a daemon. On Linux `/proc/<pid>/exe` follows the rename,
 so the recorded path with `.upgrading` on its folder is accepted under the same start-time
 condition. This evidence is weaker than an exact path, so it never stands alone: a record
-marked `start_time_unavailable` is refused after a Homebrew upgrade. That is a known limit.
+marked `start_time_unavailable` is refused after a Homebrew upgrade. That is a known limit;
+on macOS a daemon started through its real versioned path is still matched exactly.
 The flag is written only when the daemon could not read its own start time while writing
 its PID file (a failed `kern.proc.pid` sysctl on macOS, a failed `/proc/<pid>/stat` read on
 Linux). `TestDaemonSurvivesHomebrewUpgrade` runs real binaries through that upgrade order,
