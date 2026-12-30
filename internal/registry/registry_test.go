@@ -962,6 +962,11 @@ func TestMatchProcessIgnoresArgumentsInJoinedTitle(t *testing.T) {
 		{"python3.12", python, "/Users/me/agy demo/bin/python /Users/me/agy demo/bin/pgcli postgres://db.example/task", "pgcli"},
 		{"python3.12", python, "/Users/me/python demo/bin/python /Users/me/.local/bin/pgcli mydb", "pgcli"},
 
+		{"python3.12", python, pgcli + "-h/run/claude", "pgcli"},
+		{"python3.12", python, pgcli + "--pgclirc conf/claude", "pgcli"},
+		{"python3.12", python, "/Users/me/bin/Code -old/bin/python /Users/me/bin/Code -old/bin/pgcli postgres://db.example/task", "pgcli"},
+		{"python3.12", python, "/w/py -old/bin/python /w/py -old/bin/pgcli mydb", "pgcli"},
+
 		// Any other program that joins its arguments into its title.
 		{"python3.12", python, "/usr/bin/python3 /srv/app.py /srv/task", ""},
 		{"python3.12", python, "/usr/bin/python3 /usr/bin/dbtool /srv/task", "dbtool"},
@@ -976,6 +981,13 @@ func TestMatchProcessIgnoresArgumentsInJoinedTitle(t *testing.T) {
 	for _, tool := range reg.Tools() {
 		if tool.Match.Name != "" {
 			tests = append(tests, testCase{"python3.12", python, pgcli + "postgres://me@db.example/" + tool.Match.Name, "pgcli"})
+		}
+	}
+
+	// A folder in the script's path can look like an argument.
+	for _, folder := range []string{"Code -old", "Code (v=2)", "Code v=2", "Work -2024", "Code - old", "pi -old", "Code -old stuff", "bin/Code -old", "bin/Code -old stuff"} {
+		for _, args := range []string{"mydb", "-h /run/task claude", "postgres://db.example/task"} {
+			tests = append(tests, testCase{"python3.12", python, "/usr/bin/python3 /w/" + folder + "/venv/bin/pgcli " + args, "pgcli"})
 		}
 	}
 
@@ -1013,6 +1025,8 @@ func TestMatchProcessKeepsUntouchedArgvWithTitleLikePath(t *testing.T) {
 		{"server", "/w/task -old/bin/server", []string{"/w/task -old/bin/server"}, ""},
 		{"vim.basic", "/usr/bin/vim.basic", []string{"/w/task -old/bin/vim"}, "vim"},
 		{"vim.basic", "/usr/bin/vim.basic", []string{"/w/node -old/bin/vim"}, "vim"},
+		{"codex.basic", "/usr/bin/codex.basic", []string{"/w/Code -old/bin/codex"}, "codex-cli"},
+		{"t", "/w/task -old/bin/t", []string{"/w/task -old/bin/t"}, ""},
 	} {
 		tool, ok := reg.MatchProcess(ProcessInfo{
 			Name: tt.name, Exe: tt.exe, Argv0: tt.argv[0], Argv: tt.argv, Cmdline: strings.Join(tt.argv, " "),
