@@ -201,6 +201,11 @@ home. Full uninstall also removes the daemon log's rotation lock and three retai
 generations. Autostart removal deletes the scheduled task regardless of whether it
 targets the launcher or the daemon, so the task is never left behind.
 
+The plan shown before the confirmation takes its completion paths from
+`completioninstall.UninstallPaths`, the same list the removal uses, so a copy at the fixed
+path earlier versions used is named before it is removed (#787,
+`TestUninstallAllPlanListsEveryRemovedCompletion`).
+
 Automatic updates are asynchronous and non-interactive; the no-sudo rule is absolute for
 them (an unattended update must never invoke `sudo`), so the destination-writability
 preflight below is narrowly fail-*closed*, not fail-open. Unix generic installs preflight
