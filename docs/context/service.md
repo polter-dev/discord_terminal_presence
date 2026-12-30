@@ -270,11 +270,17 @@ same executable still replaces the definition, preserving the reconciliation
 behavior used to apply updated service settings.
 
 Linux and macOS apply the same ownership contract to the executable parsed from
-the systemd unit's `ExecStart` or the launchd plist's first `ProgramArguments`
-entry. Unix paths are cleaned and existing symlinks are resolved before
-comparison. Status surfaces a definition targeting a different absolute
-executable as foreign; non-forced mutations refuse it, while forced install and
-uninstall may take it over or remove it. An unparseable definition, a definition
+the systemd unit's `ExecStart` or the launchd plist. In a plist that is the job's
+`Program` key, or the first `ProgramArguments` entry when there is no `Program`,
+as launchd itself chooses; only the job's own keys are read, so an environment
+variable called `Program` does not count. Absolute Unix paths are cleaned and existing
+symlinks are resolved before comparison. A relative target is found through the service
+manager's search path, so it never proves ownership and needs `--force`, even
+when it is a hand-edited `termp` (#729); no release has written one. Status
+surfaces a definition targeting a different executable as foreign; non-forced
+mutations refuse it, while forced install and uninstall may take it over or
+remove it. `TestUnixOwnDefinitionsStayOwned` holds the definitions v0.1.0 to
+v0.1.4 wrote. An unparseable definition, a definition
 that cannot be read, or a running executable that could not itself be resolved
 (`ResolveExecutable` failing and `NewManager` storing `""`) are all the same
 case: ownership cannot be verified. Each sets `ForeignTask` with an actionable
