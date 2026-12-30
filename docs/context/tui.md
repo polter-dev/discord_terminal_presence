@@ -96,7 +96,7 @@ row more than the choices and Apply need, it shows the rows around the cursor an
 rest (`↑ 1 more · ↓ 2 more`), so Up/Down bring every row into view. The error replaces the key
 hint before any row goes, so an error never hides a row that shows without it. Below 3 rows (key
 hint or error, one row, the count) the screen says the terminal is too short and every key but
-quit is ignored (`tooShort`). The row under the cursor must be visible at every other height
+quit is ignored (`tooSmall`). The row under the cursor must be visible at every other height
 (#813). The key hint goes through `fitHint` (#807).
 
 A `ConfirmDialog` has no too-short state: `ConfirmDialog.fit` keeps the question and both answers
@@ -127,9 +127,14 @@ row, new shells complain once `termp uninstall` has removed the file (#783).
 `completionCommand` finds the command by the shape of `completioninstall.Note`: its last line,
 or the backticked text of a single-line note. Its last space must stay a harmless one.
 
-The setup table must fit the terminal, or its rightmost column, State, is clipped. Each
-choice has a `short` label, used for that row alone when `labelFits` says the full one
-leaves no room for State. The short completion label omits the target path, so the
+The State column of the setup table is never cut (#851): Space must not change a setting whose
+On/Off is off the screen. Each choice has a `short` label, used for that row alone when
+`labelFits` says the full one leaves no room for State. When the short one does not fit either,
+its end becomes `…`; only the table's right border may go off the edge. Below 29 columns
+(`stateColumns` plus "Show working dir…") that privacy choice would no longer be recognisable, so
+the screen says the terminal is too narrow, with any error under it, and every key but quit is
+ignored, as when it is too short (`tooSmall`). A new choice needs a short label that differs from
+the others in its first 16 columns. The short completion label omits the target path, so the
 "Apply these settings?" screen then shows it above the question when that choice is On, as far
 as the height allows.
 Rows stay one line high, so a narrow terminal costs no table height (#774).
