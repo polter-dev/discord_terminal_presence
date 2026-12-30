@@ -164,7 +164,9 @@ termp completion fish > ~/.config/fish/completions/termp.fish
 
 Bash loads that file by itself only through the bash-completion 2 package, which
 macOS's built-in bash 3.2 cannot use. Without that package, also add this line to
-`~/.bash_profile` (macOS) or `~/.bashrc` (Linux), then open a new terminal:
+`~/.bashrc` on Linux, or on macOS to the first of `~/.bash_profile`,
+`~/.bash_login` and `~/.profile` that exists (`~/.bash_profile` if none), then
+open a new terminal:
 
 ```sh
 source ~/.local/share/bash-completion/completions/termp 2>/dev/null

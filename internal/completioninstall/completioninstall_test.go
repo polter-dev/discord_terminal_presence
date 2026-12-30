@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -256,6 +257,58 @@ func TestBashNoteLineLoadsInstalledCompletion(t *testing.T) {
 	}
 	if got := loginShell("true"); got != "" {
 		t.Fatalf("new login bash after uninstall printed %q", got)
+	}
+}
+
+// Login bash reads only the first of these files that exists, so a user who
+// follows the note must not end up hiding the one that holds their settings (#782).
+func TestBashNoteKeepsExistingStartupFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("setup installs bash completion for Unix login shells")
+	}
+	note := Note("bash")
+	named := regexp.MustCompile(`~/\.(bash_profile|bash_login|profile)\b`).FindAllString(note, -1)
+	if len(named) == 0 {
+		t.Fatalf("note names no login startup file: %q", note)
+	}
+	line := note[strings.LastIndex(note, "\n")+1:]
+	for _, existing := range []string{".bash_profile", ".bash_login", ".profile"} {
+		t.Run(existing, func(t *testing.T) {
+			home := t.TempDir()
+			if _, err := Install("bash", "complete -W start termp\n", func() (string, error) { return home, nil }); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(home, existing), []byte("export MARKER=kept\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// Follow the note: the first file it names that exists, else create the first.
+			target := filepath.Join(home, strings.TrimPrefix(named[0], "~/"))
+			for _, name := range named {
+				path := filepath.Join(home, strings.TrimPrefix(name, "~/"))
+				if _, err := os.Stat(path); err == nil {
+					target = path
+					break
+				}
+			}
+			file, err := os.OpenFile(target, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.WriteString(line + "\n"); err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := exec.Command("/bin/bash", "-l", "-c", `echo "marker=$MARKER"; complete -p termp`)
+			cmd.Env = append(os.Environ(), "HOME="+home, "MARKER=")
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "marker=kept") {
+				t.Fatalf("note %q followed into %s: user settings or completion lost: %v\n%s", note, filepath.Base(target), err, out)
+			}
+		})
 	}
 }
 
