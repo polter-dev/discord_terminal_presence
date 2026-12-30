@@ -255,6 +255,9 @@ func (m SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.step == 0 && m.tooShort() {
+			return m, nil // no choice is on screen, so no key may act on one (#813)
+		}
 		switch msg.String() {
 		case "up", "k":
 			if m.step == 0 {
@@ -318,13 +321,14 @@ func (m SetupModel) View() string {
 			label = "Applying…"
 		}
 		b.WriteString(m.actionButton(label, m.setupActionFocused()).String())
+		banner := ""
 		if m.err != nil {
-			banner := renderTerminalLines(m.styles.error.Width(m.width), "setup failed: "+m.err.Error())
+			banner = renderTerminalLines(m.styles.error.Width(m.width), "setup failed: "+m.err.Error())
 			b.WriteString("\n\n")
 			b.WriteString(banner)
-			if m.height > 0 && lipgloss.Height(b.String()) > m.height {
-				return m.fitView(m.tightErrorView(banner))
-			}
+		}
+		if m.height > 0 && lipgloss.Height(b.String()) > m.height {
+			return m.fitView(m.tightView(label, banner))
 		}
 	case 1:
 		if i := m.completionChoice; i >= 0 && m.choices[i].value && !m.labelFits(m.choices[i].label) {
@@ -366,15 +370,25 @@ func (m SetupModel) keyHint() string {
 		"↑/↓ · space · enter apply · q quit"))
 }
 
-// tightErrorView is the choices screen when the whole error does not fit under it. The
-// keys act on the choices, so they stay and the error is cut to the height left (#776).
-func (m SetupModel) tightErrorView(banner string) string {
+// tooShort reports whether the choices screen has no room for one choice, the line that
+// counts the rows out of view, and the key hint or the error.
+func (m SetupModel) tooShort() bool {
+	return m.height > 0 && m.height < 3
+}
+
+// tightView is the choices screen when the whole one is taller than the terminal. The keys
+// act on the choices, so the row under the cursor always stays, and the error (banner, or
+// "") is cut to the height left (#776, #813).
+func (m SetupModel) tightView(label, banner string) string {
 	const notice = "full error printed on exit"
 	table := m.choicesTable(true)
-	button := m.actionButton("Apply", m.setupActionFocused()).UnsetBorderStyle().String()
+	button := m.actionButton(label, m.setupActionFocused()).UnsetBorderStyle().String()
 	view := table + "\n" + m.keyHint() + "\n" + button
-	lines := strings.Split(banner, "\n")
 	room := m.height - lipgloss.Height(view)
+	var lines []string
+	if banner != "" {
+		lines = strings.Split(banner, "\n")
+	}
 	if len(lines) > max(room, 1) {
 		if room > 1 {
 			// The first lines name what failed; later ones are advice or rollback errors.
@@ -383,10 +397,39 @@ func (m SetupModel) tightErrorView(banner string) string {
 			lines = []string{m.styles.error.Render("setup failed: " + notice)}
 		}
 	}
-	if room < 1 {
+	switch {
+	case m.tooShort():
+		return strings.Join(append([]string{"terminal too short for setup"}, lines...), "\n")
+	case room < 0:
+		return m.choicesWindow(table, button, lines)
+	case room == 0 && banner != "":
 		return lines[0] + "\n" + table + "\n" + button
 	}
-	return view + "\n" + strings.Join(lines, "\n")
+	return strings.Join(append([]string{view}, lines...), "\n")
+}
+
+// choicesWindow drops the table's frame and header, then shows the rows (Apply is the last)
+// that fit around the cursor and counts the others. The error replaces the key hint before
+// any row goes, so the same rows show with and without an error.
+func (m SetupModel) choicesWindow(table, button string, head []string) string {
+	rows := append(strings.Split(table, "\n")[3:3+len(m.choices)], button)
+	if len(head) == 0 || len(head)+1+len(rows) <= m.height {
+		head = append(head, m.keyHint())
+	}
+	if m.height > len(rows) {
+		return strings.Join(append(head, rows...), "\n")
+	}
+	visible := m.height - 2 // the head and the count
+	top := min(max(m.cursor-visible/2, 0), len(rows)-visible)
+	var more []string
+	if top > 0 {
+		more = append(more, fmt.Sprintf("↑ %d more", top))
+	}
+	if below := len(rows) - top - visible; below > 0 {
+		more = append(more, fmt.Sprintf("↓ %d more", below))
+	}
+	rows = append(rows[top:top+visible], m.styles.muted.Render(strings.Join(more, " · ")))
+	return strings.Join(append(head, rows...), "\n")
 }
 
 func (m SetupModel) fitView(view string) string {

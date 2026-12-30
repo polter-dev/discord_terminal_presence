@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -742,7 +743,8 @@ func TestSetupKeepsStateColumnWithinTerminal(t *testing.T) {
 
 // The keys still act on the choices after a failed apply, so the error must never push
 // them or the key hint off the screen, however long it is (#776). 10 rows is the lowest
-// height that shows every choice and Apply under an error.
+// height that shows them in the framed table under an error; for lower ones see
+// TestSetupShortTerminalKeepsTheCursorRowVisible.
 func TestSetupErrorNeverHidesTheChoices(t *testing.T) {
 	const notice = "full error printed on exit"
 	for name, failure := range map[string]string{
@@ -785,6 +787,101 @@ func TestSetupErrorNeverHidesTheChoices(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// The keys act on the row under the cursor, so it is on screen at every height, or setup says
+// that the terminal is too short and the keys do nothing (#813).
+func TestSetupShortTerminalKeepsTheCursorRowVisible(t *testing.T) {
+	const tooShort = "terminal too short for setup"
+	rowLabels := []string{"Start ", "(Automatically i|I)nstall updates", "Show ", "Install (zsh|shell) completion"}
+	moreRows := regexp.MustCompile(`[↑↓] (\d+) more`)
+	resize := func(model tea.Model, width, height int) tea.Model {
+		updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: height})
+		return updated
+	}
+	for _, choices := range []int{3, 4} {
+		labels := append(append([]string(nil), rowLabels[:choices]...), "Apply")
+		model := NewSetupModel(config.Default(), nil, nil, nil, nil)
+		if choices == 4 {
+			model = model.WithCompletion("zsh", "/Users/someone/.zsh/completions/_termp", "", func() ([]string, error) { return nil, nil })
+		}
+		failed, _ := model.Update(setupApplyResultMsg{err: errors.New("launchctl load failed: " + strings.Repeat("Input/output error\n", 9) + "end")})
+		for width := 40; width <= 120; width += 16 {
+			for height := 1; height <= 40; height++ {
+				shown := map[int]int{} // choices on screen without an error, by cursor
+				for _, start := range []tea.Model{model, failed} {
+					current := resize(start, width, height)
+					for cursor, label := range labels {
+						view := current.View()
+						hasError := start.(SetupModel).err != nil
+						where := fmt.Sprintf("%d choices at %dx%d, cursor %d, error %v", choices, width, height, cursor, hasError)
+						if lipgloss.Height(view) > height || lipgloss.Width(view) > width {
+							t.Fatalf("%s: view is %dx%d:\n%s", where, lipgloss.Width(view), lipgloss.Height(view), view)
+						}
+						if strings.Contains(view, tooShort) {
+							if height >= 3 {
+								t.Fatalf("%s: there is room for a choice:\n%s", where, view)
+							}
+							for _, key := range []tea.KeyMsg{{Type: tea.KeySpace}, {Type: tea.KeyRight}, {Type: tea.KeyEnter}, {Type: tea.KeyDown}, {Type: tea.KeyUp}} {
+								updated, cmd := current.Update(key)
+								if cmd != nil || resize(updated, 120, 40).View() != resize(current, 120, 40).View() {
+									t.Fatalf("%s: %q changed the model behind the too-short message", where, key)
+								}
+							}
+							break // Down is ignored too
+						}
+						if !regexp.MustCompile("› " + label).MatchString(view) {
+							t.Fatalf("%s: the row under the cursor is not visible:\n%s", where, view)
+						}
+						states := strings.Count(view, "○ Off") + strings.Count(view, "● On")
+						rows := states
+						if strings.Contains(view, "  Apply") || strings.Contains(view, "› Apply") {
+							rows++
+						}
+						for _, more := range moreRows.FindAllStringSubmatch(view, -1) {
+							hidden, _ := strconv.Atoi(more[1])
+							rows += hidden
+						}
+						if rows != len(labels) {
+							t.Fatalf("%s: %d of %d rows are visible or counted:\n%s", where, rows, len(labels), view)
+						}
+						if hasError {
+							if states < shown[cursor] || !strings.Contains(view, "setup failed: ") {
+								t.Fatalf("%s: the error hid a choice, or is not visible:\n%s", where, view)
+							}
+						} else {
+							shown[cursor] = states
+							if height < choices+8 && !strings.Contains(view, "q quit") {
+								t.Fatalf("%s: key hint is not visible:\n%s", where, view)
+							}
+						}
+						if updated, _ := current.Update(tea.KeyMsg{Type: tea.KeySpace}); updated.View() == view {
+							t.Fatalf("%s: space changed nothing on screen:\n%s", where, view)
+						}
+						current, _ = current.Update(tea.KeyMsg{Type: tea.KeyDown})
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSetupResizeKeepsTheCursorOnItsChoice(t *testing.T) {
+	var model tea.Model = NewSetupModel(config.Default(), nil, nil, nil, nil)
+	unsized := model.View()
+	model, _ = model.Update(tea.WindowSizeMsg{})
+	if model.View() != unsized || !strings.Contains(unsized, "Apply") {
+		t.Fatalf("a zero size changed the first frame:\n%s", model.View())
+	}
+	for range 2 {
+		model, _ = model.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	for _, height := range []int{24, 13, 7, 3, 1, 3, 4, 9, 24} {
+		model, _ = model.Update(tea.WindowSizeMsg{Width: 80, Height: height})
+		if visible := strings.Contains(model.View(), "› Show your working directory"); visible != (height >= 3) {
+			t.Fatalf("%d rows: cursor row visible = %v:\n%s", height, visible, model.View())
 		}
 	}
 }

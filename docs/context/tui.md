@@ -87,11 +87,17 @@ The setup error banner and the applied summary wrap to the terminal width too (#
 summary skips setup's `MaxHeight` clip, because its last lines say what to do next
 (`termp start`); in a terminal too short for it, Bubble Tea drops the top lines. The error
 must never do that: the keys still act on the choices, so a pushed-off row could be changed
-unseen (#776). When the whole error does not fit, `tightErrorView` drops the title, blank
-lines and button border, keeps the choices, key hint and Apply, and shows the first error
-lines plus a notice that the full error is printed on exit (`termp setup` returns `Err`). With no
-row to spare, one error line replaces the key hint; heights that cut the choices without an
-error still do. The key hint goes through `fitHint` (#807).
+unseen (#776). Whenever the choices screen is taller than the terminal, with or without an
+error, `tightView` drops the title, blank lines and button border, keeps the choices, key hint
+and Apply, and shows the first error lines plus a notice that the full error is printed on exit
+(`termp setup` returns `Err`). With no row to spare, one error line replaces the key hint.
+When the framed table does not fit either, `choicesWindow` drops the frame and header. Below one
+row more than the choices and Apply need, it shows the rows around the cursor and counts the
+rest (`↑ 1 more · ↓ 2 more`), so Up/Down bring every row into view. The error replaces the key
+hint before any row goes, so an error never hides a row that shows without it. Below 3 rows (key
+hint or error, one row, the count) the screen says the terminal is too short and every key but
+quit is ignored (`tooShort`). The row under the cursor must be visible at every other height
+(#813). The key hint goes through `fitHint` (#807).
 The summary's completion result and the setup error go through `renderTerminalLines`, which
 sanitizes and renders each line on its own, because `renderTerminalText` strips newlines and
 would join the activation note to the installed path (#772) and one joined error to the next
