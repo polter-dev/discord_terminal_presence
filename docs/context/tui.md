@@ -65,7 +65,15 @@ edit clears it. Separately, `WithNotice` renders a persistent warning banner (us
 the command recovered from an unloadable config and opened against fail-closed defaults),
 sized into the height budget alongside the save/status line.
 
-`RenderCard` does no I/O and never renders a raw asset URL. Watch stores already-resolved
+`RenderCard` does no I/O and never renders a raw asset URL. The card title is the large
+image text, then `activity.Name`, then "unknown tool". The middle step matters with
+`display.tool_name = false`: presence clears the large image and publishes `AppName`
+("Terminal Presence") as the name, so the preview shows that same header (#698). The
+"recent detections" list is local to the terminal, is not part of the Discord payload, and
+is filled by `cmd/termp` from the detection, so it still names the tool with that setting
+off.
+
+Watch stores already-resolved
 activities, caps recent featured-tool changes at five, and renders a persistent warning
 banner when its caller supplies one, sanitized through `terminaltext.SanitizeSingleLine`
 so an embedded line break renders as a visible separator instead of a raw newline. Setup

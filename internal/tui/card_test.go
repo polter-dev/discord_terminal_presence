@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/polter-dev/discord_terminal_presence/internal/detector"
 	"github.com/polter-dev/discord_terminal_presence/internal/presence"
+	"github.com/polter-dev/discord_terminal_presence/internal/registry"
 )
 
 func TestRenderCard(t *testing.T) {
@@ -151,6 +153,31 @@ func TestRenderCard(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The activity comes from the real presence mapping so the preview cannot drift
+// from the header Discord receives when display.tool_name is off (#698).
+func TestRenderCardToolNameOffShowsPublishedName(t *testing.T) {
+	options := presence.DefaultDisplayOptions()
+	options.ToolName = false
+	options.FallbackMessage = "Working on something"
+	activity, ok := presence.ActivityFromDetection(detector.Detection{
+		Tool:   registry.Tool{ID: "secret", DisplayName: "Secret Tool", ImageKey: "secret_key"},
+		Others: []registry.Tool{{ID: "other", DisplayName: "Other Tool", ImageKey: "other_key"}},
+	}, options)
+	if !ok {
+		t.Fatal("ActivityFromDetection() returned no activity")
+	}
+
+	got := RenderCard(CardState{Activity: &activity}, DefaultCardStyles())
+	if !strings.Contains(got, presence.AppName) {
+		t.Errorf("RenderCard() missing published name %q:\n%s", presence.AppName, got)
+	}
+	for _, unwanted := range []string{"unknown tool", "Secret Tool", "secret_key", "Other Tool", "other_key", "image"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("RenderCard() contains %q:\n%s", unwanted, got)
+		}
 	}
 }
 
