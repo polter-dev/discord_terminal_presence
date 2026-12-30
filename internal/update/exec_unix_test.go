@@ -135,6 +135,8 @@ func TestUpdateWithServicePath(t *testing.T) {
 while [ "$1" != -o ]; do shift; done
 echo 'echo "installer BINDIR=$BINDIR"' >"$2"
 `)
+			// A real go in /usr/bin would leave a telemetry process writing to HOME.
+			write("stubs/go", "#!/bin/sh\nexit 1\n")
 			if tt.ownBrew {
 				write("prefix/bin/brew", "#!/bin/sh\necho owner \"$@\"\n")
 			}
