@@ -385,7 +385,7 @@ func ValidateCustomTool(tool CustomTool) error {
 // rewriting a URL is worse than refusing it.
 func ValidateHTTPURL(value string) error {
 	parsed, err := url.ParseRequestURI(value)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return errors.New("invalid URL")
 	}
 	if _, _, found := firstDisallowedRune(value); found {
