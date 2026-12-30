@@ -18,7 +18,7 @@ by stopping the pending loosening retry without resolving it (#553). `ValidateFe
 
 **Key files:** `internal/config/config.go` contains the schema, validation, platform-aware
 paths, annotated sample, initialization, load, and atomic save. `internal/config/manager.go`
-contains polling-based reload and config-directory setup.
+contains event-driven reload with a one-second file check (#770) and config-directory setup.
 
 **Invariants / gotchas:** A missing config loads defaults; invalid values return errors
 or documented warnings rather than silently changing privacy behavior. An existing
@@ -800,9 +800,7 @@ and accepts events named after either the link or the resolved target. Without t
 write-through save stopped hot reload on Linux. (On main, the rename over the link had
 fired an event there.) It also fixes the older Linux gap where editing the dotfiles file
 directly never reloaded. If adding the target directory fails, that failure is reported on
-the watcher-error channel and the link's directory is still watched, as before. The target
-is resolved once per Watch, so pointing the link at a different directory goes unseen
-until the watch restarts. `TestWatchReloadsAfterSaveThroughSymlinkedConfig` fails on Linux
+the watcher-error channel and the link's directory is still watched, as before. `TestWatchReloadsAfterSaveThroughSymlinkedConfig` fails on Linux
 without this change. It passes either way on macOS, so only the ubuntu CI job proves it.
 
 Since #689, when the link **dangles** at the start of Watch (`EvalSymlinks` returns
@@ -810,8 +808,8 @@ not-exist), the target comes from `danglingTarget`, the same helper `Save` uses,
 Save or editor that first creates the target reloads, and so do later edits. Before, only
 the link's directory was watched and the daemon ignored the config until restart. A plain
 missing config is not a link, so `danglingTarget` errors and only its own directory is
-watched, as before. A target whose directory does not exist yet is still not watched
-(`Save` refuses that case too); creating it later needs a restart.
+watched, as before. A target whose directory does not exist yet cannot be watched
+(`Save` refuses that case too); the check below (#770) sees it once it is created.
 `TestWatchReloadsAfterSaveThroughDanglingSymlink` (Unix-only) fails without this on macOS.
 
 Since #732, Watch also accepts events named `<link's directory>/<target's base name>`. When
@@ -824,6 +822,22 @@ unrelated file in the link's directory with the target's base name causes a redu
 reload, which is harmless. `TestWatchReloadsForEveryConfigLayout` (Unix-only) runs save by
 rename, edit in place, and delete and recreate for each layout. Its root is canonical on
 purpose, since macOS's `/var` link hides the bug.
+
+Since #770, Watch also `Stat`s the config path every `configCheckInterval` (1 s), because
+events miss a change of *which file* the path resolves to. On macOS, fsnotify's kqueue
+backend opens the link's old target and never reports a name it has already seen, so a
+replaced `config.toml` link gave no event; and on every OS a moved folder link or middle
+link lies outside the watched directories. When the file's identity or modification time
+differs from the last one handled, Watch opens a fresh fsnotify watcher (so names and
+directories match the new layout and edits of the old file are ignored) and reloads once.
+Matching events record the `Stat` before they reload, so an ordinary edit is not normally
+reloaded again by the check; they reopen the watcher only if the target path changed. An
+edit is still seen by event within milliseconds, a repoint within about one second. A path
+that does not `Stat` (missing, dangling, a link loop) is skipped by the check, so a vanished
+config keeps its old, event-driven behavior: where an event arrives, the reload yields the
+missing-file defaults through the loosening horizon; where none does (a removed or
+newly dangling link on macOS), the last config stays until the path resolves again.
+`TestWatchFollowsRepointedConfig` and `TestWatchSurvivesSelfLinkedConfig` run on all OSes.
 
 Until #573, `privacyPosture` covered only `enabled`, `show_directory`,
 `directory_basename_only`, and the directory allowlist. `display.collection` and
