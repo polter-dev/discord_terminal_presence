@@ -865,6 +865,19 @@ of a delete, which in a daemon could hit an unrelated file. So after a repoint t
 events, finds edits of the new file (within about 1 s). An edit of the old file may still
 cause a reload through the old watch; it loads the file the path leads to now, so nothing changes.
 
+Since #806, Watch adds each folder through `addDir`. On macOS the library opens every entry of a
+watched folder, following links and without a non-blocking flag. One link to a named pipe in it
+(`config.toml` itself or any other) blocked `Add`, and so `Watch` and a daemon's start and stop,
+forever; a link to a socket made `Add` fail. `config.toml -> /dev/zero` would have had it open
+everything in `/dev`. So on macOS a folder holding a link to anything but a file or folder, or
+holding a device, is not added, and the one-second check alone finds changes there: edits load
+within about 1 s, and a deleted config keeps the last config, as in the known gaps below. This
+lasts until Watch starts again. Linux (inotify) and Windows open only the folder, so nothing
+changes there. Remaining gap: a link to a pipe created in an already watched folder still blocks
+the library's own event goroutine on macOS; the check keeps working and stopping is not affected.
+`TestWatchStartsOnNonRegularTarget` (Unix-only) covers a pipe, device, folder, socket and an
+unrelated link to a pipe; the pipe and socket cases fail without this on macOS only.
+
 When the file vanishes while a loosening change of it is held, the reload keeps the last
 config and drops the hold but keeps its snapshot (`firstSeen` zero), so later events for the
 same disappearance do the same (#805). When the file is back it is loaded, with a fresh horizon
