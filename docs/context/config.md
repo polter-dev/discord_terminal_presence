@@ -678,6 +678,13 @@ and appends a `Config.Warnings` entry noting it allows every directory and can b
 config that immediately warns; existing on-disk configs keep the active line and now load
 with a warning instead of failing.
 
+An id under `[tools.<id>]`, or a `pin`, that matches no built-in or `custom_tools` id adds one
+`Config.Warnings` entry (#786, `unknownToolWarnings`, called last in `validate`). `Tools` is a
+map, so `meta.Undecoded()` never reports a wrong id. The comparison is exact and
+case-sensitive because `Resolve` and the detector's pin lookup are. It must stay a warning: an
+error turns presence off, and a section left over from a removed tool is harmless. The setting
+is not applied to a guessed tool.
+
 A **per-tool** override with zero entries is not warned on at all: `docs/product/config-schema.md`
 already documents an explicit, present-but-empty per-tool `directory_allowlist` as the way
 to opt that one tool out of a restrictive global allowlist, and `Config.Resolve` implements

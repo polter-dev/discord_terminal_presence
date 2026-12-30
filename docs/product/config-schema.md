@@ -12,7 +12,8 @@ Missing config files still use enabled first-run defaults. Startup load failures
 surfaced through stderr, daemon logs, `termp status`, and the watch warning banner.
 Hot-reload failures are surfaced through the daemon log, status, and the live watch
 banner; status reports that last-good behavior remains active instead of claiming
-presence is off. Unknown keys produce warnings instead of aborting the load.
+presence is off. Unknown keys and unknown tool IDs produce warnings instead
+of aborting the load.
 
 Generate the current fully commented schema with:
 
@@ -117,6 +118,11 @@ or built-in value (unlike the top-level allowlist, a present-but-empty per-tool
 `directory_allowlist = []` is valid: it deliberately opts that tool out of the global
 allowlist). A blank entry within a per-tool allowlist (e.g. `[""]`) is still a validation
 error, same as at the top level.
+
+`<id>` must be the exact, case-sensitive ID of a built-in tool or a `custom_tools` entry, not
+its command name: Claude Code is `claude-code`, not `claude`. `termp status` shows the ID of
+the detected tool. A section whose ID matches no tool has no effect and produces one warning
+that names it, as does an unknown `pin`; the rest of the config still applies.
 
 ## Custom tools (`[[custom_tools]]`)
 

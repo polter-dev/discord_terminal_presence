@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1579,6 +1580,60 @@ future_key = true
 	}
 	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "future_key") {
 		t.Fatalf("warnings = %#v", cfg.Warnings)
+	}
+}
+
+// TestUnknownToolIDWarns is the regression for #786: an id that matches no tool
+// was accepted in silence, so a tool the user meant to hide stayed visible.
+func TestUnknownToolIDWarns(t *testing.T) {
+	const custom = "[[custom_tools]]\nid = %q\ndisplay_name = \"My Tool\"\nmatch = { name = \"mytool\" }\nimage_key = \"k\"\n"
+	const section = "unknown tool id: %s matches no built-in or custom tool, so its settings have no effect"
+	const pin = "unknown tool id: pin %q matches no built-in or custom tool, so it has no effect"
+	for _, tt := range []struct {
+		name string
+		doc  string
+		want []string
+	}{
+		{"command name instead of id", "[tools.claude]\nenabled = false\nshow_directory = false\n", []string{fmt.Sprintf(section, "tools.claude")}},
+		{"ids are case-sensitive", "[tools.Claude-Code]\nenabled = false\n", []string{fmt.Sprintf(section, "tools.Claude-Code")}},
+		{"one warning per id, in a stable order", "[tools.zz]\nenabled = false\n[tools.vim]\nenabled = false\n[tools.\"a b\"]\nenabled = false\n",
+			[]string{fmt.Sprintf(section, `tools."a b"`), fmt.Sprintf(section, "tools.zz")}},
+		{"unknown pin", "pin = \"claude\"\n", []string{fmt.Sprintf(pin, "claude")}},
+		{"empty pin", "pin = \"\"\n", nil},
+		{"custom id differing by case", "[tools.MyTool]\nenabled = false\n" + fmt.Sprintf(custom, "mytool"), []string{fmt.Sprintf(section, "tools.MyTool")}},
+		{"custom id", "pin = \"mytool\"\n[tools.mytool]\nenabled = false\n" + fmt.Sprintf(custom, "mytool"), nil},
+		{"custom id with dots and spaces", "pin = \"my.tool v2 \"\n[tools.\"my.tool v2 \"]\nenabled = false\n" + fmt.Sprintf(custom, "my.tool v2 "), nil},
+		{"custom tool replacing a built-in", "[tools.vim]\nenabled = false\n" + fmt.Sprintf(custom, "vim"), nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			writeConfig(t, path, tt.doc)
+			cfg, err := LoadPathUnsettled(path)
+			if err != nil {
+				t.Fatalf("LoadPathUnsettled() = %v, want an unknown id to stay a warning", err)
+			}
+			if !cfg.Enabled {
+				t.Fatal("an unknown tool id turned presence off")
+			}
+			if !slices.Equal(cfg.Warnings, tt.want) {
+				t.Fatalf("warnings = %#v, want %#v", cfg.Warnings, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuiltInToolIDsDoNotWarn(t *testing.T) {
+	reg, err := registry.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range reg.Tools() {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		writeConfig(t, path, fmt.Sprintf("pin = %q\n[tools.%s]\nenabled = false\n", tool.ID, tool.ID))
+		cfg, err := LoadPathUnsettled(path)
+		if err != nil || len(cfg.Warnings) != 0 {
+			t.Errorf("%s: warnings = %#v, err = %v, want none", tool.ID, cfg.Warnings, err)
+		}
 	}
 }
 
