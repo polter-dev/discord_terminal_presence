@@ -130,7 +130,7 @@ func NewSetupModel(cfg config.Config, save SetupSaveFunc, install SetupInstallFu
 
 // WithCompletion adds an explicit, default-off completion installation choice.
 // path is displayed before install is called: in the choice, or in the confirmation
-// when the terminal is too narrow for it there.
+// when the terminal is too narrow for it there, as far as its height allows.
 func (m SetupModel) WithCompletion(shell, path, note string, install SetupCompletionInstallFunc) SetupModel {
 	if shell == "" || path == "" || install == nil {
 		return m
@@ -304,7 +304,7 @@ func (m SetupModel) View() string {
 	}
 	if m.exitConfirm != nil {
 		b.WriteString(m.exitConfirm.View())
-		return m.fitView(b.String())
+		return m.fitView(m.exitConfirm.fit(b.String(), "", m.height))
 	}
 	switch m.step {
 	case 0:
@@ -331,12 +331,15 @@ func (m SetupModel) View() string {
 			return m.fitView(m.tightView(label, banner))
 		}
 	case 1:
+		detail := ""
 		if i := m.completionChoice; i >= 0 && m.choices[i].value && !m.labelFits(m.choices[i].label) {
 			// Break only at the edge: Style.Width would also break the path at hyphens.
-			b.WriteString(ansi.Hardwrap(terminaltext.Sanitize("Completion file: "+m.completionPath), m.width, true))
+			detail = ansi.Hardwrap(terminaltext.Sanitize("Completion file: "+m.completionPath), m.width, true)
+			b.WriteString(detail)
 			b.WriteString("\n\n")
 		}
 		b.WriteString(m.applyConfirm.View())
+		return m.fitView(m.applyConfirm.fit(b.String(), detail, m.height))
 	case 2:
 		summary := m.summary()
 		wrapped := lipgloss.NewStyle().Width(m.width).Render(summary)

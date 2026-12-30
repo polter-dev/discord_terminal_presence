@@ -98,6 +98,17 @@ hint before any row goes, so an error never hides a row that shows without it. B
 hint or error, one row, the count) the screen says the terminal is too short and every key but
 quit is ignored (`tooShort`). The row under the cursor must be visible at every other height
 (#813). The key hint goes through `fitHint` (#807).
+
+A `ConfirmDialog` has no too-short state: `ConfirmDialog.fit` keeps the question and both answers
+on screen at every height, because Enter acts on them (#850). When the whole screen is taller than
+the terminal it drops the title and the blank rows around the dialog, then the button borders
+(answers on one line, `› ` on the selected one), then the key hint at 2 rows; at 1 row question
+and answers share the line. That line is exactly 40 columns for the longest question, "Are you
+sure you want to exit?", so a longer one needs another layout. The completion path comes last: it
+takes only the rows left, ends in `…` when cut, and is gone at 3 rows or less. Every screen that
+shows a dialog must pass its view through `fit`; setup and settings do. The `termp uninstall
+--all` prompt in `cmd/termp` does not track the terminal height and does not.
+
 The summary's completion result and the setup error go through `renderTerminalLines`, which
 sanitizes and renders each line on its own, because `renderTerminalText` strips newlines and
 would join the activation note to the installed path (#772) and one joined error to the next
@@ -119,7 +130,8 @@ or the backticked text of a single-line note. Its last space must stay a harmles
 The setup table must fit the terminal, or its rightmost column, State, is clipped. Each
 choice has a `short` label, used for that row alone when `labelFits` says the full one
 leaves no room for State. The short completion label omits the target path, so the
-"Apply these settings?" screen then shows it above the question when that choice is On.
+"Apply these settings?" screen then shows it above the question when that choice is On, as far
+as the height allows.
 Rows stay one line high, so a narrow terminal costs no table height (#774).
 
 `RenderCard` does no I/O and never renders a raw asset URL. `imageNameFromURL` sanitizes the

@@ -355,7 +355,7 @@ func (m Model) View() string {
 	b.WriteString("\n\n")
 	if m.confirm != nil {
 		b.WriteString(m.confirm.View())
-		view := b.String()
+		view := m.confirm.fit(b.String(), "", m.height)
 		if m.width > 0 {
 			return truncateBlock(view, m.width)
 		}
