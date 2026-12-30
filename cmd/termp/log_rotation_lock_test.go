@@ -50,7 +50,8 @@ func requireLockRefused(t *testing.T, path string, err error) {
 func symlinkOrSkip(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
-		if runtime.GOOS == "windows" {
+		// CI's Windows runner may create symlinks, so there a skip would hide lost coverage.
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
 			t.Skipf("creating a symlink on Windows needs elevated privileges or developer mode: %v", err)
 		}
 		t.Fatal(err)
