@@ -288,18 +288,21 @@ func (m SetupModel) View() string {
 			b.WriteByte('\n')
 		} else {
 			b.WriteString("\n\n")
-			b.WriteString(m.styles.muted.Render("↑/↓ move · space toggle · enter to apply · q quit"))
+			b.WriteString(m.keyHint())
 			b.WriteString("\n\n")
 		}
 		label := "Apply"
 		if m.applying {
 			label = "Applying…"
 		}
-		b.WriteString(m.actionButton(label, m.setupActionFocused()))
+		b.WriteString(m.actionButton(label, m.setupActionFocused()).String())
 		if m.err != nil {
+			banner := renderTerminalLines(m.styles.error.Width(m.width), "setup failed: "+m.err.Error())
 			b.WriteString("\n\n")
-			b.WriteString(renderTerminalLines(m.styles.error.Width(m.width), "setup failed: "+m.err.Error()))
-			m.height = 0 // keep the end of a tall error: Bubble Tea drops top lines instead
+			b.WriteString(banner)
+			if m.height > 0 && lipgloss.Height(b.String()) > m.height {
+				return m.fitView(m.tightErrorView(banner))
+			}
 		}
 	case 1:
 		if i := m.completionChoice; i >= 0 && m.choices[i].value && !m.labelFits(m.choices[i].label) {
@@ -310,9 +313,38 @@ func (m SetupModel) View() string {
 		b.WriteString(m.applyConfirm.View())
 	case 2:
 		b.WriteString(lipgloss.NewStyle().Width(m.width).Render(m.summary()))
-		m.height = 0 // as above, for the closing guidance
+		m.height = 0 // keep the closing guidance: Bubble Tea drops top lines instead
 	}
 	return m.fitView(b.String())
+}
+
+func (m SetupModel) keyHint() string {
+	return m.styles.muted.Render(fitHint(m.width,
+		"↑/↓ move · space toggle · enter to apply · q quit",
+		"↑/↓ · space · enter apply · q quit"))
+}
+
+// tightErrorView is the choices screen when the whole error does not fit under it. The
+// keys act on the choices, so they stay and the error is cut to the height left (#776).
+func (m SetupModel) tightErrorView(banner string) string {
+	const notice = "full error printed on exit"
+	table := m.choicesTable(true)
+	button := m.actionButton("Apply", m.setupActionFocused()).UnsetBorderStyle().String()
+	view := table + "\n" + m.keyHint() + "\n" + button
+	lines := strings.Split(banner, "\n")
+	room := m.height - lipgloss.Height(view)
+	if len(lines) > max(room, 1) {
+		if room > 1 {
+			// The first lines name what failed; later ones are advice or rollback errors.
+			lines = append(lines[:room-1], m.styles.error.Render("… "+notice))
+		} else {
+			lines = []string{m.styles.error.Render("setup failed: " + notice)}
+		}
+	}
+	if room < 1 {
+		return lines[0] + "\n" + table + "\n" + button
+	}
+	return view + "\n" + strings.Join(lines, "\n")
 }
 
 func (m SetupModel) fitView(view string) string {
@@ -387,12 +419,12 @@ func (m SetupModel) choicesTable(interactive bool) string {
 		String()
 }
 
-func (m SetupModel) actionButton(label string, focused bool) string {
+func (m SetupModel) actionButton(label string, focused bool) lipgloss.Style {
 	buttonLabel := "  " + label
 	if focused {
 		buttonLabel = "› " + label
 	}
-	return accentButtonStyle(focused, m.cfg.UI.AccentColor).Render(buttonLabel)
+	return accentButtonStyle(focused, m.cfg.UI.AccentColor).SetString(buttonLabel)
 }
 
 func (m SetupModel) startApply() (tea.Model, tea.Cmd) {

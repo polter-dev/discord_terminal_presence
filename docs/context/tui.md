@@ -83,9 +83,15 @@ The `Feedback: <url>` fallback status is not word-wrapped: that would break the 
 hyphens and pad the gap with spaces. When it is too long the URL moves to its own line and
 breaks only at the terminal edge, so it can still be copied (#738).
 
-The setup error banner and the applied summary wrap to the terminal width too, and skip
-setup's `MaxHeight` clip, because their last lines say what to do next (`--force`,
-`termp start`). In a terminal too short for them, Bubble Tea drops the top lines (#738).
+The setup error banner and the applied summary wrap to the terminal width too (#738). The
+summary skips setup's `MaxHeight` clip, because its last lines say what to do next
+(`termp start`); in a terminal too short for it, Bubble Tea drops the top lines. The error
+must never do that: the keys still act on the choices, so a pushed-off row could be changed
+unseen (#776). When the whole error does not fit, `tightErrorView` drops the title, blank
+lines and button border, keeps the choices, key hint and Apply, and shows the first error
+lines plus a notice that the full error is printed on exit (`termp setup` returns `Err`). With no
+row to spare, one error line replaces the key hint; heights that cut the choices without an
+error still do. The key hint goes through `fitHint` (#807).
 The summary's completion result and the setup error go through `renderTerminalLines`, which
 sanitizes and renders each line on its own, because `renderTerminalText` strips newlines and
 would join the activation note to the installed path (#772) and one joined error to the next
