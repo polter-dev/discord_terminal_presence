@@ -1,0 +1,32 @@
+# Throwaway probe. Never merge.
+name: Probe Windows detached start
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe Windows detached start
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Open the log twice with the real function and with explicit flags
+        run: go test ./cmd/termp -run "^TestProbeLogSharing$" -v -count=1
+
+      - name: Run the real detached start
+        if: always()
+        shell: pwsh
+        run: ./.github/scripts/probe-windows-detached-start.ps1
