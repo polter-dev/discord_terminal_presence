@@ -8,6 +8,7 @@ package config
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -233,6 +234,102 @@ func TestWatchLoadsConfigOnceReadable(t *testing.T) {
 				t.Fatal(err)
 			}
 			awaitEnabled(t, manager, false, "chmod made the config readable")
+		})
+	}
+}
+
+// #806: a watch that starts while a link in the config folder leads to a pipe,
+// device, socket or folder neither blocks nor fails, and loads the next good config.
+func TestWatchStartsOnNonRegularTarget(t *testing.T) {
+	for _, tc := range []struct{ name, target, linkName string }{
+		{"pipe", "pipe", "config.toml"},
+		{"device", "/dev/zero", "config.toml"},
+		{"folder", "folder", "config.toml"},
+		{"socket", "socket", "config.toml"},
+		{"another link leads to a pipe", "pipe", "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			other, err := os.MkdirTemp("", "t") // t.TempDir is too long for a socket path on macOS
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(other) })
+			path, private, target := filepath.Join(dir, "config.toml"), filepath.Join(other, "private.toml"), tc.target
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(other, target)
+			}
+			if err := os.WriteFile(private, []byte("enabled = false\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			switch tc.target {
+			case "pipe":
+				if err := syscall.Mkfifo(target, 0o600); err != nil {
+					t.Skipf("named pipes unavailable here: %v", err)
+				}
+			case "folder":
+				if err := os.Mkdir(target, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "socket":
+				l, err := net.Listen("unix", target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { l.Close() })
+			}
+			symlinkOrSkip(t, target, filepath.Join(dir, tc.linkName))
+			nonRegular := tc.linkName == "config.toml"
+			if !nonRegular {
+				if err := os.WriteFile(path, []byte("enabled = true\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			manager := NewManagerPath(path)
+			defer manager.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			started := make(chan error, 1)
+			go func() { started <- manager.Watch(ctx) }()
+			select {
+			case err := <-started:
+				if err != nil {
+					t.Fatalf("Watch() = %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				if tc.target == "pipe" { // opening the other end lets the blocked open return
+					end, err := os.OpenFile(target, os.O_RDWR|syscall.O_NONBLOCK, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer end.Close()
+					cancel()
+					select {
+					case <-started:
+					case <-time.After(5 * time.Second):
+						t.Error("Watch is still blocked after the pipe was opened")
+					}
+				}
+				t.Fatal("Watch did not return within 5s")
+			}
+			if _, err := manager.Current(); (err != nil) != nonRegular {
+				t.Errorf("config error = %v, want one: %v", err, nonRegular)
+			}
+			if n := reloadsUntilQuiet(t, manager); n != 0 {
+				t.Errorf("%d more reports for a config that did not change", n)
+			}
+			next := filepath.Join(other, "next")
+			symlinkOrSkip(t, private, next)
+			if err := os.Rename(next, path); err != nil {
+				t.Fatal(err)
+			}
+			awaitEnabled(t, manager, false, "repointing to a good file")
+			if err := os.WriteFile(private, []byte("enabled = true\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			awaitEnabled(t, manager, true, "editing the good file")
 		})
 	}
 }

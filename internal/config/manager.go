@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -365,7 +366,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 		return err
 	}
 	dir := filepath.Dir(m.path)
-	if err := watcher.Add(dir); err != nil {
+	if err := addDir(watcher, dir); err != nil {
 		_ = watcher.Close()
 		return err
 	}
@@ -380,7 +381,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 	if err == nil && resolved != target {
 		target = resolved
 		if targetDir := filepath.Dir(target); targetDir != dir {
-			if err := watcher.Add(targetDir); err != nil {
+			if err := addDir(watcher, targetDir); err != nil {
 				m.reportWatchFailure(err) // keep watching the link's directory as before
 			}
 		}
@@ -423,6 +424,26 @@ func (m *Manager) Watch(ctx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+// addDir watches dir for events. On macOS the library opens every entry of dir, following
+// links, and waits forever on a pipe (#806), so a folder with a link to anything but a file or
+// folder, or with a device in it, is left to the check in Watch.
+// shortcut: a link to a pipe made after this look still blocks the library, until it opens files without waiting.
+func addDir(watcher *fsnotify.Watcher, dir string) error {
+	if runtime.GOOS == "darwin" {
+		entries, _ := os.ReadDir(dir) // Add reports an unreadable folder
+		for _, entry := range entries {
+			if entry.Type()&(os.ModeSymlink|os.ModeDevice) == 0 {
+				continue // the library skips a plain pipe or socket itself
+			}
+			info, err := os.Stat(filepath.Join(dir, entry.Name()))
+			if err == nil && !info.Mode().IsRegular() && !info.IsDir() {
+				return nil
+			}
+		}
+	}
+	return watcher.Add(dir)
 }
 
 // fileChanged reports whether path now leads to something the last reload did not read.
