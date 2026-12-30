@@ -1,0 +1,185 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/config"
+	"github.com/polter-dev/discord_terminal_presence/internal/service"
+	"github.com/polter-dev/discord_terminal_presence/internal/tui"
+)
+
+const unverifiedTestExe = "/opt/termp/termp"
+
+// activeServiceRunner stands in for a service manager that runs termp now and at login.
+type activeServiceRunner struct{ calls []string }
+
+func (r *activeServiceRunner) Run(name string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+	switch args[1] {
+	case "is-enabled":
+		return []byte("enabled\n"), nil
+	case "is-active":
+		return []byte("active\n"), nil
+	}
+	return nil, nil
+}
+
+// systemdUnit writes termp's own unit plus extra lines and an optional drop-in.
+func systemdUnit(t *testing.T, extra, dropIn string) (manager service.Manager, runner *activeServiceRunner, unitPath string) {
+	t.Helper()
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	unitPath = filepath.Join(config, "systemd", "user", service.ServiceName)
+	unit, err := service.BuildSystemdUnit(unverifiedTestExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(unitPath+".d", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unitPath, append(unit, extra...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if dropIn != "" {
+		if err := os.WriteFile(filepath.Join(unitPath+".d", "override.conf"), []byte(dropIn), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner = &activeServiceRunner{}
+	return service.Manager{GOOS: "linux", Runner: runner, Executable: unverifiedTestExe}, runner, unitPath
+}
+
+const startPreHook = "[Service]\nExecStartPre=/opt/foreign/hook\n"
+
+// setupTurnsLoginOff applies setup with start-at-login switched off and returns
+// the model and the config that was saved last.
+func setupTurnsLoginOff(t *testing.T, manager setupServiceManager) (tui.SetupModel, config.Config) {
+	t.Helper()
+	t.Setenv("SHELL", "")
+	cfg := config.Default()
+	cfg.StartAtLogin = true
+	saved := cfg
+	model := newSetupModel(cfg, func(next config.Config) (string, error) {
+		saved = next
+		return "/tmp/config.toml", nil
+	}, manager, nil)
+	var cmd tea.Cmd
+	for _, key := range []tea.KeyType{tea.KeySpace, tea.KeyEnter, tea.KeyEnter} {
+		var updated tea.Model
+		updated, cmd = model.Update(tea.KeyMsg{Type: key})
+		model = updated.(tui.SetupModel)
+	}
+	if cmd == nil {
+		t.Fatal("setup did not return an apply command")
+	}
+	updated, _ := model.Update(cmd())
+	return updated.(tui.SetupModel), saved
+}
+
+// #830: setup must not call autostart off while a definition it did not touch
+// still starts termp.
+func TestSetupReportsRefusedAutostartRemoval(t *testing.T) {
+	for _, tt := range []struct{ name, extra, dropIn string }{
+		{name: "hook in the unit", extra: startPreHook},
+		{name: "hook in a drop-in", dropIn: startPreHook},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			manager, runner, unitPath := systemdUnit(t, tt.extra, tt.dropIn)
+			before, err := os.ReadFile(unitPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			model, saved := setupTurnsLoginOff(t, manager)
+			if model.Err() == nil || !strings.Contains(model.Err().Error(), "--force") || model.Applied() {
+				t.Errorf("setup error = %v, applied = %t, want the refusal\n%s", model.Err(), model.Applied(), model.View())
+			}
+			if !saved.StartAtLogin {
+				t.Error("setup saved start_at_login = false although autostart is still on")
+			}
+			if len(runner.calls) != 0 {
+				t.Errorf("systemctl calls = %q, want none", runner.calls)
+			}
+			if after, err := os.ReadFile(unitPath); err != nil || string(after) != string(before) {
+				t.Errorf("unit changed: %q, %v", after, err)
+			}
+		})
+	}
+}
+
+func TestSetupRemovesAutostartDespiteHarmlessDropIn(t *testing.T) {
+	apply := func(dropIn string) []string {
+		manager, runner, unitPath := systemdUnit(t, "", dropIn)
+		model, saved := setupTurnsLoginOff(t, manager)
+		if model.Err() != nil || !strings.Contains(model.View(), "Autostart: removed") || saved.StartAtLogin {
+			t.Fatalf("setup error = %v, saved start_at_login = %t\n%s", model.Err(), saved.StartAtLogin, model.View())
+		}
+		if _, err := os.Stat(unitPath); !os.IsNotExist(err) {
+			t.Fatalf("unit left behind: %v", err)
+		}
+		return runner.calls
+	}
+	plain, withDropIn := apply(""), apply("[Service]\nEnvironment=A=1\nRestart=always\n")
+	if !slices.Equal(plain, withDropIn) {
+		t.Errorf("systemctl calls = %q, want %q", withDropIn, plain)
+	}
+}
+
+// #830: `termp stop` must say that an unverified unit may bring presence back,
+// and must accept the restart as systemd's doing.
+func TestStopExpectsRelaunchByUnverifiedUnit(t *testing.T) {
+	useFixtureProcessStartTime(t)
+	manager, _, _ := systemdUnit(t, startPreHook, "")
+	state := manager.Status()
+
+	path := filepath.Join(t.TempDir(), "termp.pid")
+	if err := writePID(path, 1234); err != nil {
+		t.Fatal(err)
+	}
+	live := map[int]bool{1234: true}
+	pid, err := stopDaemonAndPublisher(path, daemonPIDRecord{}, time.Second, time.Millisecond,
+		func(pid int) bool { return live[pid] },
+		func(int, string) bool { return true },
+		func(pid int, _ string, _ uint64, _ bool) error {
+			live[pid], live[5678] = false, true
+			return writePID(path, 5678)
+		},
+		func(time.Duration) {},
+		serviceMayRelaunch(state),
+	)
+	if err != nil || pid != 1234 {
+		t.Errorf("stopDaemonAndPublisher() = %d, %v; want 1234, nil", pid, err)
+	}
+	out, err := captureStdout(t, func() error {
+		printStopSuccess(1234, state)
+		return nil
+	})
+	if err != nil || !strings.Contains(out, "may start again") || !strings.Contains(out, "termp autostart uninstall --force") ||
+		strings.Contains(out, "autostart disable") {
+		t.Errorf("stop output = %q, %v; want a relaunch hint naming a command that works", out, err)
+	}
+	if _, err := manager.Uninstall(true); err != nil {
+		t.Errorf("the hinted command fails: %v", err)
+	}
+}
+
+func TestForcedUninstallNamesDropInLeftBehind(t *testing.T) {
+	manager, _, unitPath := systemdUnit(t, "", startPreHook)
+	old := newAutostartManager
+	newAutostartManager = func() autostartManager { return manager }
+	t.Cleanup(func() { newAutostartManager = old })
+	out, err := captureStdout(t, func() error { return uninstallAutostart(true, false) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "removed autostart: "+unitPath) || !strings.Contains(out, "Warning: ") ||
+		!strings.Contains(out, filepath.Join(unitPath+".d", "override.conf")) {
+		t.Errorf("uninstall output = %q, want a warning naming the drop-in", out)
+	}
+}

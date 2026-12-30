@@ -618,7 +618,9 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 		return err
 	}
 	autostartInstalled := func() (bool, error) {
-		return manager.Status().Installed, nil
+		// A definition termp cannot verify still counts, so removing it is refused out loud (#830).
+		state := manager.Status()
+		return state.Installed || state.ForeignTask, nil
 	}
 	model := tui.NewSetupModel(cfg, save, installAutostart, uninstallAutostart, validatedExe, autostartInstalled)
 	shell := completioninstall.DetectShell(os.Getenv("SHELL"))
@@ -1806,6 +1808,10 @@ func printStopSuccess(pid int, state service.State) {
 		fmt.Println("Autostart is on — run \"termp autostart disable\" to pause it (or \"termp autostart uninstall\" to remove autostart, not the binary).")
 		return
 	}
+	if state.ForeignTask {
+		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")
+		return
+	}
 	if serviceRelaunchUnknown(state) {
 		fmt.Println("Autostart is installed but its state could not be read, so the daemon may start again; run \"termp autostart disable\" to be sure it stays stopped.")
 	}
@@ -1814,9 +1820,10 @@ func printStopSuccess(pid int, state service.State) {
 // serviceMayRelaunch reports whether autostart could bring the daemon back,
 // including the case where the bounded service-manager probe never returned a
 // definite answer. It is the tolerance used while stopping, so an indeterminate
-// probe does not turn an observed relaunch into a bookkeeping error.
+// probe does not turn an observed relaunch into a bookkeeping error. A definition
+// that is not verified as termp's own may bring it back too (#830).
 func serviceMayRelaunch(state service.State) bool {
-	return serviceWillRelaunch(state) || serviceRelaunchUnknown(state)
+	return serviceWillRelaunch(state) || serviceRelaunchUnknown(state) || state.ForeignTask
 }
 
 // serviceRelaunchUnknown reports whether the service manager left the autostart

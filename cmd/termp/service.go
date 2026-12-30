@@ -249,6 +249,9 @@ func uninstallAutostart(force, stopAfter bool) error {
 		path = preState.Path
 	}
 	fmt.Printf("removed autostart: %s (binary was not removed)\n", terminaltext.SanitizeSingleLine(path))
+	if state.Message != "" && !state.ForeignTask {
+		fmt.Printf("Warning: %s\n", terminaltext.SanitizeSingleLine(state.Message))
+	}
 	return nil
 }
 

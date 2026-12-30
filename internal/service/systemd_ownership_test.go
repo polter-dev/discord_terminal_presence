@@ -18,7 +18,8 @@ func TestSystemdOwnershipFollowsWhatSystemdRuns(t *testing.T) {
 	const own = "ExecStart=" + systemdTestExe + " start --foreground\n"
 	const foreign = "ExecStart=/opt/foreign/daemon\n"
 	for _, unit := range []struct {
-		name, content, dropIn string
+		name, content string
+		dropIns       []string // name, content pairs
 	}{
 		{name: "case 1 reset then foreign command", content: "[Service]\n" + own + "ExecStart=\n" + foreign},
 		{name: "case 2 several commands", content: "[Service]\nType=oneshot\n" + own + foreign},
@@ -28,8 +29,16 @@ func TestSystemdOwnershipFollowsWhatSystemdRuns(t *testing.T) {
 		{name: "case 4 continued description", content: "[Service]\nDescription=foreign \\\n" + own + foreign},
 		{name: "case 4 continuation around a comment", content: "[Service]\nDescription=foreign \\\n# comment \\\n" + own + foreign},
 		{name: "case 4 continuation to the end of the file", content: "[Service]\nDescription=foreign \\\n" + own},
-		{name: "case 5 drop-in replaces the command", content: ownSystemdUnit, dropIn: "[Service]\nExecStart=\n" + foreign},
-		{name: "case 5 drop-in adds a setting", content: ownSystemdUnit, dropIn: "[Service]\nNice=5\n"},
+		{name: "case 5 drop-in replaces the command", content: ownSystemdUnit, dropIns: []string{"override.conf", "[Service]\nExecStart=\n" + foreign}},
+		{name: "case 5 drop-in adds a command", content: ownSystemdUnit, dropIns: []string{"a.conf", "[Service]\nType=oneshot\n" + foreign}},
+		{name: "case 5 drop-in only resets", content: ownSystemdUnit, dropIns: []string{"a.conf", "[Service]\nExecStart=\n"}},
+		{name: "case 5 last drop-in by name wins", content: ownSystemdUnit, dropIns: []string{
+			"20.conf", "[Service]\nExecStart=\n" + foreign, "10.conf", "[Service]\nExecStart=\n" + own}},
+		{name: "case 5 drop-in adds a hook", content: ownSystemdUnit, dropIns: []string{"a.conf", "[Service]\nExecStartPre=/opt/foreign/hook\n"}},
+		{name: "case 5 drop-in is not modelled", content: ownSystemdUnit, dropIns: []string{"a.conf", ".include /opt/foreign/a.conf\n"}},
+		{name: "case 5 hidden drop-in", content: ownSystemdUnit, dropIns: []string{".a.conf", "[Service]\nNice=5\n"}},
+		{name: "case 5 drop-in redirects a foreign unit to termp", content: "[Service]\n" + foreign, dropIns: []string{"a.conf", "[Service]\nExecStart=\n" + own}},
+		{name: "masked by an empty unit", content: "", dropIns: []string{"a.conf", "[Service]\n" + own}},
 		{name: "case 6 ExecStartPre", content: "[Service]\nExecStartPre=/opt/foreign/hook\n" + own},
 		{name: "case 6 ExecStartPost", content: "[Service]\n" + own + "ExecStartPost=/opt/foreign/hook\n"},
 		{name: "misspelled section", content: "[ Service ]\n" + own},
@@ -37,20 +46,17 @@ func TestSystemdOwnershipFollowsWhatSystemdRuns(t *testing.T) {
 		{name: "included file", content: "[Service]\n" + own + ".include /opt/foreign/a=b.conf\n"},
 		{name: "shell command", content: "[Service]\nExecStart=|" + systemdTestExe + " start\n"},
 		{name: "empty first word", content: "[Service]\nExecStart=\"\" " + systemdTestExe + "\n"},
+		{name: "byte-order mark inside the file", content: "[Service]\n" + own + "\ufeffExecStartPre=/opt/foreign/hook\n"},
+		{name: "invalid UTF-8", content: "[Service]\n" + own + "[Inst\xffall]\nExecStart=\n" + foreign},
+		{name: "over-long line", content: "[Service]\n" + own + "Environment=" + strings.Repeat("a", 1<<20) + "\n"},
 		{name: "bare carriage return", content: "[Service]\n" + own + "Nice=5\rExecStart=\n"},
 	} {
-		for action, run := range map[string]func(Manager) (State, error){
-			"install":            func(m Manager) (State, error) { return m.Install(systemdTestExe, false) },
-			"install definition": func(m Manager) (State, error) { return m.InstallDefinition(systemdTestExe, false) },
-			"uninstall":          func(m Manager) (State, error) { return m.Uninstall(false) },
-			"enable":             Manager.Enable,
-			"disable":            Manager.Disable,
-		} {
+		for action, run := range unforcedActions {
 			t.Run(unit.name+"/"+action, func(t *testing.T) {
 				path := writeDefinition(t, "linux", unit.content)
 				files := map[string]string{path: unit.content}
-				if unit.dropIn != "" {
-					files[writeDropIn(t, path, "override.conf", unit.dropIn)] = unit.dropIn
+				for i := 0; i < len(unit.dropIns); i += 2 {
+					files[writeDropIn(t, path, unit.dropIns[i], unit.dropIns[i+1])] = unit.dropIns[i+1]
 				}
 				runner := &recordingRunner{}
 				state, err := run(Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe})
@@ -112,9 +118,139 @@ func TestSystemdReleasedUnitsStayOwned(t *testing.T) {
 	}
 }
 
+var unforcedActions = map[string]func(Manager) (State, error){
+	"install":            func(m Manager) (State, error) { return m.Install(systemdTestExe, false) },
+	"install definition": func(m Manager) (State, error) { return m.InstallDefinition(systemdTestExe, false) },
+	"uninstall":          func(m Manager) (State, error) { return m.Uninstall(false) },
+	"enable":             Manager.Enable,
+	"disable":            Manager.Disable,
+}
+
+// A drop-in that leaves termp as the only command must not cost the user
+// unforced control, and must be left alone.
+func TestSystemdHarmlessDropInsStayOwned(t *testing.T) {
+	const own = "[Service]\nExecStart=\nExecStart=" + systemdTestExe + " start --foreground\n"
+	for name, dropIns := range map[string][]string{
+		"environment":             {"override.conf", "[Service]\nEnvironment=DISCORD_IPC_PATH=/run/user/1000/app\n"},
+		"restart":                 {"override.conf", "[Service]\nRestart=always\nRestartSec=5\n"},
+		"unit section only":       {"override.conf", "[Unit]\nAfter=graphical-session.target\n"},
+		"empty file":              {"override.conf", ""},
+		"comments only":           {"override.conf", "### Editing\n; note \\\n"},
+		"own command again":       {"override.conf", own},
+		"foreign then own":        {"10.conf", "[Service]\nExecStart=\nExecStart=/opt/foreign/daemon\n", "20.conf", own},
+		"section is per file":     {"10.conf", "[Service]\nNice=5\n", "20.conf", "ExecStart=/opt/foreign/daemon\n"},
+		"continuation is by file": {"10.conf", "[Service]\nNice=5 \\", "20.conf", "[Service]\nNice=6\n"},
+	} {
+		for action, run := range unforcedActions {
+			t.Run(name+"/"+action, func(t *testing.T) {
+				writeDefinition(t, "linux", ownSystemdUnit)
+				plain := activeSystemdRunner()
+				if _, err := run(Manager{GOOS: "linux", Runner: plain, Executable: systemdTestExe}); err != nil {
+					t.Fatal(err)
+				}
+
+				path := writeDefinition(t, "linux", ownSystemdUnit)
+				files := map[string]string{}
+				for i := 0; i < len(dropIns); i += 2 {
+					files[writeDropIn(t, path, dropIns[i], dropIns[i+1])] = dropIns[i+1]
+				}
+				runner := activeSystemdRunner()
+				manager := Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}
+				if state, err := run(manager); err != nil || state.ForeignTask {
+					t.Fatalf("state = %+v, error = %v, want no --force needed", state, err)
+				}
+				if strings.Join(runner.calls, "\n") != strings.Join(plain.calls, "\n") {
+					t.Errorf("systemctl calls = %q, want the same as without a drop-in: %q", runner.calls, plain.calls)
+				}
+				for file, want := range files {
+					if got, err := os.ReadFile(file); err != nil || string(got) != want {
+						t.Errorf("%s changed: %q, %v", filepath.Base(file), got, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestSystemdNonRegularDropInsAreUnknown(t *testing.T) {
+	for name, create := range map[string]func(t *testing.T, path string){
+		"folder": func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"dangling link": func(t *testing.T, path string) {
+			requireSymlink(t)
+			if err := os.Symlink(path+".missing", path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"unreadable": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("[Service]\nNice=5\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			makeUnreadable(t, path)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeDefinition(t, "linux", ownSystemdUnit)
+			if err := os.Mkdir(path+".d", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			dropIn := filepath.Join(path+".d", "a.conf")
+			create(t, dropIn)
+			state := (Manager{GOOS: "linux", Runner: &recordingRunner{}, Executable: systemdTestExe}).Status()
+			if !state.ForeignTask || !strings.Contains(state.Message, dropIn) {
+				t.Errorf("Status() = %+v, want unknown ownership naming %s", state, dropIn)
+			}
+		})
+	}
+}
+
+// The advice has to work: --force on install leaves a drop-in in place, and
+// disable and enable have no --force.
+func TestSystemdRefusalAdviceWorks(t *testing.T) {
+	const hook = "[Service]\nExecStartPre=/opt/foreign/hook\n"
+	for name, run := range unforcedActions {
+		t.Run("drop-in/"+name, func(t *testing.T) {
+			path := writeDefinition(t, "linux", ownSystemdUnit)
+			harmless := writeDropIn(t, path, "10.conf", "[Service]\nNice=5\n")
+			dropIn := writeDropIn(t, path, "20.conf", hook)
+			manager := Manager{GOOS: "linux", Runner: activeSystemdRunner(), Executable: systemdTestExe}
+			_, err := run(manager)
+			if err == nil || !strings.Contains(err.Error(), dropIn) || strings.Contains(err.Error(), harmless) ||
+				!strings.HasSuffix(err.Error(), "remove them or run `termp autostart uninstall --force`") {
+				t.Fatalf("error = %v, want it to name only %s and end with advice that works", err, dropIn)
+			}
+			if err := os.Remove(dropIn); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := run(manager); err != nil {
+				t.Errorf("after removing the named file: %v", err)
+			}
+		})
+	}
+	for _, name := range []string{"enable", "disable"} {
+		t.Run("hook in the unit/"+name, func(t *testing.T) {
+			writeDefinition(t, "linux", ownSystemdUnit+hook)
+			manager := Manager{GOOS: "linux", Runner: activeSystemdRunner(), Executable: systemdTestExe}
+			_, err := unforcedActions[name](manager)
+			if err == nil || !strings.HasSuffix(err.Error(), "run `termp autostart install --force` to take it over or `termp autostart uninstall --force` to remove it") {
+				t.Fatalf("error = %v, want full commands that accept --force", err)
+			}
+			if _, err := manager.Install(systemdTestExe, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := unforcedActions[name](manager); err != nil {
+				t.Errorf("after install --force: %v", err)
+			}
+		})
+	}
+}
+
 func TestSystemdForceStillTakesOverUnitWithDropIn(t *testing.T) {
 	path := writeDefinition(t, "linux", "[Service]\nExecStart=/opt/foreign/daemon\n")
-	const override = "[Service]\nNice=5\n"
+	const override = "[Service]\nExecStartPre=/opt/foreign/hook\n"
 	dropIn := writeDropIn(t, path, "override.conf", override)
 	manager := Manager{GOOS: "linux", Runner: &recordingRunner{}, Executable: systemdTestExe}
 
@@ -128,8 +264,12 @@ func TestSystemdForceStillTakesOverUnitWithDropIn(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != ownSystemdUnit {
 		t.Errorf("unit after Install(force) = %q, %v", got, err)
 	}
-	if _, err := manager.Uninstall(true); err != nil {
+	state, err = manager.Uninstall(true)
+	if err != nil {
 		t.Fatalf("Uninstall(force) error = %v", err)
+	}
+	if state.ForeignTask || !strings.Contains(state.Message, dropIn) {
+		t.Errorf("Uninstall(force) state = %+v, want it to name the drop-in left in place", state)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("Uninstall(force) left the unit: %v", err)
@@ -137,6 +277,14 @@ func TestSystemdForceStillTakesOverUnitWithDropIn(t *testing.T) {
 	if got, err := os.ReadFile(dropIn); err != nil || string(got) != override {
 		t.Errorf("drop-in = %q, %v; want it untouched", got, err)
 	}
+}
+
+// recordingRunner answers like a running unit.
+func activeSystemdRunner() *recordingRunner {
+	return &recordingRunner{out: map[string]string{
+		"systemctl --user is-enabled " + ServiceName: "enabled\n",
+		"systemctl --user is-active " + ServiceName:  "active\n",
+	}}
 }
 
 func releasedUnit(command string) string {

@@ -115,7 +115,10 @@ hint (#515). A probe that fails or times out leaves the platform "unknown" senti
 is neither "will relaunch" nor "will not": for an installed service that is not explicitly
 disabled, stop tolerates a relaunched PID-file owner instead of reporting the
 changed-ownership bookkeeping error, and then says so in one line rather than claiming a
-clean stop (#534). Known loaded and disabled states are unchanged.
+clean stop (#534). Known loaded and disabled states are unchanged. A foreign or unverified
+definition (`ForeignTask`, on any OS) also counts as able to relaunch; its hint names
+`termp autostart status` and `termp autostart uninstall --force`, since disable refuses there
+(#830).
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
 Windows uses a current-user PID-addressed named pipe and verifies the server process.
@@ -191,6 +194,10 @@ equivalent) before autostart is registered; a refusal is wrapped as
 `tui.SetupSkipAutostartError`, so setup saves the config, skips autostart, and after the
 TUI exits prints the same refusal `termp autostart install` gives on stderr as a warning
 without failing (#664). A failure to resolve the executable at all still fails setup.
+Its "is autostart installed" answer is `Installed || ForeignTask` on every OS (#830): with
+start-at-login off, a definition termp cannot verify makes setup try the removal, show the
+service layer's refusal and restore the saved config, instead of saying "already disabled"
+while it still runs. The user has to deal with that definition before setup can apply.
 After the screen closes, setup also prints `SetupModel.WideCompletionNote` to stdout, so a
 completion line wider than the terminal can be copied whole (#783).
 

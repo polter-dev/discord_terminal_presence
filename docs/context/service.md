@@ -304,18 +304,28 @@ sets `ForeignTask`; the previous separate `status.Message != ""` check in
 blocked turning presence off while still permitting the task to be deleted or
 rewritten unforced.
 On Linux the target is the only command systemd would run, not the first `ExecStart=` line
-(#830). `systemdUnitExecutable` follows systemd's own parser for: trailing-backslash
+(#830). `systemdExecutable` follows systemd's own parser for: trailing-backslash
 continuation (an odd count), `#` and `;` comments including inside a continuation, exact
 section names (only `[Service]` counts, and it may repeat), an empty `ExecStart=` that resets
 the list, the `@ - : + !` prefixes, quotes, and the `\\`, `\'`, `\"` and `%%` escapes. Everything
 else means unknown ownership and needs `--force`: no command or more than one left (including
 ` ; ` on one line), other escapes and `%` specifiers, a line without `=`, `.include`, a
-malformed section header, a bare carriage return, any other non-empty `Exec*=` setting (a
-user's `ExecStartPre=` hook would be lost in a rewrite), and any `.conf` file in
-`termp.service.d/` beside the unit, since termp never writes drop-ins. The systemd 256 `|` shell
+malformed section header, a bare carriage return, NUL, byte-order mark or invalid UTF-8, a
+line of 1 MiB or more, an empty unit file (it masks the unit), and any other non-empty
+`Exec*=` setting (a user's `ExecStartPre=` hook would be lost in a rewrite). The systemd 256 `|` shell
 prefix is not stripped, so such a target is foreign. Other `[Service]` settings, `RootDirectory=`
-included, do not affect ownership. Forced actions leave drop-ins in place, so status stays
-unverified after a forced install until the user removes them. Drop-ins elsewhere
+included, do not affect ownership.
+The unit file must be termp's own by itself. Then the `.conf` files in `termp.service.d/`
+beside it are applied through the same reading, in file-name order as systemd does, each with
+its own sections and continuations. The unit stays owned, with no `--force` needed, when termp
+is still the only command: `Environment=`, `Restart=`, a `[Unit]`-only, empty or comment-only
+file is harmless. A drop-in that changes the command or sets another `Exec*=`, and one that is
+hidden, not a regular file (links are followed) or unreadable, makes ownership unknown. The
+refusal names each such file and says to remove it or run `termp autostart uninstall --force`,
+because `install --force` leaves drop-ins in place. `linuxRefusal` also gives `Disable` and
+`Enable`, which have no `--force`, full commands that do. No action changes a drop-in; an
+uninstall that leaves any behind names them in `State.Message`, which the CLI prints.
+Drop-ins elsewhere
 (`/etc/systemd/user`, `/run`, `/usr/lib`, `~/.local/share/systemd/user`, `service.d/`) are not
 seen; `systemctl --user cat` would show them but needs a live user manager, and is not called.
 `TestSystemdReleasedUnitsStayOwned` holds every escaping the released template produced.
