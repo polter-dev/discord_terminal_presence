@@ -1096,6 +1096,11 @@ func shellOptions(t *testing.T, shell, script, before, after string) []string {
 	return strings.Fields(string(out))
 }
 
+// without returns the words that are not in remove.
+func without(words, remove []string) []string {
+	return slices.DeleteFunc(slices.Clone(words), func(word string) bool { return slices.Contains(remove, word) })
+}
+
 func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 	const (
 		first          = "bash zsh fish uninstall -v --verbose -h --help"
@@ -1158,7 +1163,8 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 				slices.Sort(want)
 				t.Logf("termp %s [TAB] %s: offers %q", tt.before, tt.after, offered)
 				if !slices.Equal(offered, want) {
-					t.Errorf("termp %s [TAB] %s: offers %q, want %q", tt.before, tt.after, offered, want)
+					t.Errorf("termp %s [TAB] %s: offers unexpected %q, does not offer %q", tt.before, tt.after,
+						without(offered, want), without(want, offered))
 				}
 			}
 		})
