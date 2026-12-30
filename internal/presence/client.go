@@ -21,6 +21,8 @@ const (
 	maxPayload              = 16 << 20
 	defaultIOTimeout        = 5 * time.Second
 	statusIOTimeout         = 2 * time.Second
+	// maxReplyFrames bounds how many frames one request reads to find its reply.
+	maxReplyFrames = 16
 )
 
 // Client is the Discord IPC boundary. Tests should inject a fake implementation.
@@ -155,16 +157,9 @@ func (c *RichClient) SetActivity(activity Activity) error {
 		return fmt.Errorf("presence: send SET_ACTIVITY: %w", err)
 	}
 
-	frame, err := c.readFrame(c.conn)
+	response, err := c.readReply(c.conn, nonce)
 	if err != nil {
-		return fmt.Errorf("presence: read SET_ACTIVITY response: %w", err)
-	}
-	if frame.opcode != opcodeFrame {
-		return fmt.Errorf("presence: unexpected SET_ACTIVITY response opcode %d", frame.opcode)
-	}
-	response, err := parseResponse(frame.payload)
-	if err != nil {
-		return fmt.Errorf("presence: decode SET_ACTIVITY response: %w", err)
+		return err
 	}
 	if err := response.discordError(); err != nil {
 		retainConnection = isPermanentActivityError(err)
@@ -220,6 +215,48 @@ func (c *RichClient) readFrame(conn net.Conn) (ipcFrame, error) {
 		return ipcFrame{}, err
 	}
 	return frame, nil
+}
+
+// readReply reads the SET_ACTIVITY reply that echoes nonce, skipping other frames.
+// Discord puts a nonce only on command responses, never on subscribed events, so
+// anything else says nothing about this activity. One deadline covers every frame.
+func (c *RichClient) readReply(conn net.Conn, nonce string) (ipcResponse, error) {
+	stopDeadline, err := c.armDeadline(conn.SetReadDeadline)
+	if err != nil {
+		return ipcResponse{}, fmt.Errorf("presence: read SET_ACTIVITY response: set read deadline: %w", err)
+	}
+	defer func() { _ = stopDeadline() }()
+
+	// Decoded apart from ipcResponse so a skipped event's data can have any shape.
+	var envelope struct {
+		Command string `json:"cmd"`
+		Nonce   string `json:"nonce"`
+	}
+	for range maxReplyFrames {
+		frame, err := readFrame(conn)
+		if err != nil {
+			if ctxErr := c.context().Err(); ctxErr != nil {
+				err = ctxErr
+			}
+			return ipcResponse{}, fmt.Errorf("presence: read SET_ACTIVITY response: %w", err)
+		}
+		if frame.opcode != opcodeFrame {
+			return ipcResponse{}, fmt.Errorf("presence: unexpected SET_ACTIVITY response opcode %d", frame.opcode)
+		}
+		envelope.Command, envelope.Nonce = "", ""
+		if err := json.Unmarshal(frame.payload, &envelope); err != nil {
+			return ipcResponse{}, fmt.Errorf("presence: decode SET_ACTIVITY response: %w", err)
+		}
+		if envelope.Nonce != nonce {
+			continue
+		}
+		response, err := parseResponse(frame.payload)
+		if err != nil {
+			return ipcResponse{}, fmt.Errorf("presence: decode SET_ACTIVITY response: %w", err)
+		}
+		return response, nil
+	}
+	return ipcResponse{}, fmt.Errorf("presence: no SET_ACTIVITY response in %d frames (last cmd %.32q)", maxReplyFrames, envelope.Command)
 }
 
 func (c *RichClient) armDeadline(setDeadline func(time.Time) error) (func() error, error) {
