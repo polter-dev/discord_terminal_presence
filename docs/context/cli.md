@@ -366,10 +366,13 @@ detected or the featured tool's ID changes, whichever comes first.
   printing `termp <version>` first**, and must keep accepting the daemon's own `start`
   flags, or older daemons cannot move onto it.
 - *Loop guard:* `installedReleases` seeds the per-process install dedupe from the recorded
-  attempt, so a release whose installer exited 0 is never installed again by a later daemon,
-  even if the binary did not change (`Unapplied`). An installer that *failed* is still
-  retried on the next daemon start. A failed confirmation or exec is not retried in that
-  process. The reason goes to the daemon log and `update-check.json`
+  attempt, so a release confirmed on disk is never installed again by a later daemon. An
+  installer that *failed*, or that exited 0 while the binary on disk stayed old or could not
+  be checked (`Unapplied` without `Confirmed`, #760), is tried again at the next daemon
+  start, once per start. A restart needs `checkNextDaemon` to have seen the release on disk,
+  so such an install never causes one, and the success recorded before every restart is
+  what the new process seeds its guard from. A failed confirmation or exec is not retried
+  in that process. The reason goes to the daemon log and `update-check.json`
   (`automatic_update.error`). `termp status` shows it only while the binary on disk is
   still older than the target; once the target is on disk (always so after a failed exec)
   it says only that the daemon is still on the previous version and to stop and start it.
@@ -790,9 +793,9 @@ daemon's checker and reports "no update" for a target this process already acted
 a daemon with `auto_update` on does not re-run `brew upgrade` (or re-download and re-run
 the generic installer) every 6h. It would, otherwise: the running process keeps reporting
 its own old version until it restarts, so the same target looks new on every tick. The
-dedupe is per target and seeded from disk with a release whose installer already succeeded
-(#686), so a release published mid-session is still installed and a failed install is still
-retried at the next daemon start, exactly as before the ticker existed. It suppresses only the install: the cache write already
+dedupe is per target and seeded from disk with a release already confirmed there (#686), so
+a release published mid-session is still installed, and a failed or unconfirmed (#760)
+install is retried at the next daemon start. It suppresses only the install: the cache write already
 happened inside `Refresh`, and stale-record retirement still sees the version through
 `Result.Latest`.
 

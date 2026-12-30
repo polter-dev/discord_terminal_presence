@@ -116,7 +116,7 @@ func (r *updateRestart) approve(ctx context.Context, currentConfig func() (confi
 	}
 	if _, err := checkNextDaemon(ctx, target); err != nil {
 		if ctx.Err() == nil {
-			recordUnappliedUpdate(target, err)
+			recordUnappliedUpdate(target, err, false)
 			r.arm("")
 		}
 		return false
@@ -135,6 +135,9 @@ var nextDaemonVersion = func(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, nextDaemonVersionTimeout)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, path, "--version").Output()
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err() // instead of "signal: killed"
+	}
 	if err != nil {
 		return "", fmt.Errorf("run %s --version: %w", path, err)
 	}
@@ -163,9 +166,9 @@ func checkNextDaemon(ctx context.Context, target string) (string, error) {
 func confirmAutomaticUpdate(ctx context.Context, previous, target string) bool {
 	installed, err := checkNextDaemon(ctx, target)
 	if err != nil {
-		if ctx.Err() == nil {
-			recordUnappliedUpdate(target, err)
-		}
+		// Also on shutdown: the success recorded before this check would
+		// stop the next daemon from installing.
+		recordUnappliedUpdate(target, err, false)
 		return false
 	}
 	recordLastUpdate(previous, installed)
@@ -188,23 +191,29 @@ func recordLastUpdate(previous, installed string) {
 	}
 }
 
-type unappliedUpdateError struct{ error }
+type unappliedUpdateError struct {
+	error
+	confirmed bool
+}
 
-func (unappliedUpdateError) AutomaticUpdateUnapplied() bool { return true }
+func (e unappliedUpdateError) AutomaticUpdateUnapplied() bool { return e.confirmed }
 
-func recordUnappliedUpdate(target string, err error) {
+// recordUnappliedUpdate records why an installer that exited 0 did not lead to
+// an update. confirmed reports whether the release was seen on disk.
+func recordUnappliedUpdate(target string, err error, confirmed bool) {
 	log.Print(terminaltext.SanitizeSingleLine(fmt.Sprintf("automatic update to %s not applied: %v", target, err)))
-	if recordErr := updatepkg.RecordAutomaticUpdateAttempt(updatepkg.DefaultCachePath(), target, time.Now(), unappliedUpdateError{err}); recordErr != nil {
+	if recordErr := updatepkg.RecordAutomaticUpdateAttempt(updatepkg.DefaultCachePath(), target, time.Now(), unappliedUpdateError{err, confirmed}); recordErr != nil {
 		debugf("automatic update failure could not be recorded: %v", recordErr)
 	}
 }
 
 // installedReleases seeds installOncePerTarget from disk, so the guard survives
-// a restart: a release whose installer already succeeded is not installed again
-// even when this daemon still reports an older version.
+// a restart: a release that is already on disk is not installed again, even when
+// this daemon still reports an older version. One that was not confirmed on disk
+// is retried like a failed install (issue #760).
 func installedReleases(statePath string) map[string]bool {
 	installed := map[string]bool{}
-	if attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath); ok && (attempt.Error == "" || attempt.Unapplied) {
+	if attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath); ok && (attempt.Error == "" || attempt.Confirmed) {
 		installed[attempt.Target] = true
 	}
 	return installed

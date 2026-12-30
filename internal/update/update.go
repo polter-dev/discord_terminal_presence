@@ -547,9 +547,11 @@ type AutomaticUpdateAttempt struct {
 	Error       string    `json:"error,omitempty"`
 	Skipped     bool      `json:"skipped,omitempty"`
 	// Unapplied marks an Error raised after the installer itself succeeded:
-	// the daemon did not move onto the release, but running the installer
-	// again would change nothing.
+	// the daemon did not move onto the release.
 	Unapplied bool `json:"unapplied,omitempty"`
+	// Confirmed marks an Unapplied release that was seen on disk, so running
+	// the installer again would change nothing.
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 // ReadAutomaticUpdateAttempt reads the last automatic install attempt from the
@@ -606,10 +608,10 @@ func RecordAutomaticUpdateAttempt(path, target string, attemptedAt time.Time, up
 			attempt.Skipped = skip.AutomaticUpdateSkipped()
 		}
 		var unapplied interface {
-			AutomaticUpdateUnapplied() bool
+			AutomaticUpdateUnapplied() (confirmed bool)
 		}
 		if errors.As(updateErr, &unapplied) {
-			attempt.Unapplied = unapplied.AutomaticUpdateUnapplied()
+			attempt.Unapplied, attempt.Confirmed = true, unapplied.AutomaticUpdateUnapplied()
 		}
 	}
 	return cacheTransaction(path, func(entry cacheEntry) (cacheEntry, bool) {
