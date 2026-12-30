@@ -711,7 +711,9 @@ const (
 	// standaloneLoadSettleTimeout bounds loads that cannot retain last-good
 	// state. It permits another chance beyond the ordinary ~300ms settle
 	// budget without making read-only commands wait for the 3s loosening
-	// horizon when another process keeps rewriting the file.
+	// horizon when another process keeps rewriting the file. It applies only
+	// once the file has been seen to change: a slow or paused termp is not
+	// evidence of a write (#815).
 	standaloneLoadSettleTimeout = 500 * time.Millisecond
 )
 
@@ -953,17 +955,19 @@ func checkTOMLCost(data []byte) error {
 // either a success or a failure.
 func settledConfigSnapshot(path string, accepted fileSnapshot, snapshot func(string) fileSnapshot) (fileSnapshot, bool) {
 	return settledConfigSnapshotUntilWith(
-		path, accepted, time.Time{}, snapshot, time.Now, time.Sleep,
+		path, accepted, time.Time{}, false, snapshot, time.Now, time.Sleep,
 	)
 }
 
 // settledConfigSnapshotUntilWith applies the normal settle rules but also stops
-// at deadline when it is non-zero. On an unsettled result it returns the newest
-// snapshot observed so read-only callers can make bounded forward progress.
+// at a non-zero deadline once the file has been seen to change, here or earlier
+// in the load (changed). On an unsettled result it returns the newest snapshot
+// observed so read-only callers can make bounded forward progress.
 func settledConfigSnapshotUntilWith(
 	path string,
 	accepted fileSnapshot,
 	deadline time.Time,
+	changed bool,
 	snapshot func(string) fileSnapshot,
 	now func() time.Time,
 	sleep func(time.Duration),
@@ -981,7 +985,7 @@ func settledConfigSnapshotUntilWith(
 	provisional := provisionalConfigSnapshot(candidate, accepted)
 	for i := 0; i < reloadSettleAttempts; i++ {
 		delay := reloadSettleInterval
-		if !deadline.IsZero() {
+		if changed && !deadline.IsZero() {
 			remaining := deadline.Sub(now())
 			if remaining <= 0 {
 				return candidate, false
@@ -1000,7 +1004,7 @@ func settledConfigSnapshotUntilWith(
 		if provisional {
 			return next, false
 		}
-		candidate = next
+		candidate, changed = next, true
 		provisional = provisionalConfigSnapshot(candidate, accepted)
 		stableReads = 0
 	}
@@ -1023,9 +1027,10 @@ func boundedSettledConfigSnapshotWith(
 	knownAccepted fileSnapshot,
 ) (fileSnapshot, bool) {
 	deadline := now().Add(standaloneLoadSettleTimeout)
+	changed := knownAccepted.exists // the caller passes this only after seeing the file change
 	for {
 		snap, ok := settledConfigSnapshotUntilWith(
-			path, knownAccepted, deadline, snapshot, now, sleep,
+			path, knownAccepted, deadline, changed, snapshot, now, sleep,
 		)
 		if ok {
 			return snap, true
@@ -1033,6 +1038,7 @@ func boundedSettledConfigSnapshotWith(
 		if !now().Before(deadline) {
 			return snap, false
 		}
+		changed = true // an unchanged file always settles
 	}
 }
 
@@ -1054,6 +1060,12 @@ func settledConfigSnapshotForLoadWith(
 	}
 	if !ambiguousBlankConfigSnapshot(snap) {
 		return snap, nil
+	}
+
+	// A pause during the settle must not use up the horizon, so the settle
+	// counts for at most its own limit.
+	if latest := now().Add(-standaloneLoadSettleTimeout); started.Before(latest) {
+		started = latest
 	}
 
 	// The file was observed to exist (blank) at least once during this load.

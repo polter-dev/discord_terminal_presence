@@ -128,7 +128,23 @@ no divergence beyond the known bypass the fix and its regression tests already c
 If a provisional candidate changes during that budget, `Manager.Reload` leaves last-good
 and `LastError` untouched and relies on the save's completion to fire another fsnotify
 event. Standalone loads and manager construction have no last-good value to retain, so
-they retry only within a named 500ms standalone settle bound. At the bound,
+they retry only within a named 500ms standalone settle bound.
+
+Since #815 that bound applies only once the file has been seen to change: **a standalone load
+is unsettled only if two of its reads differed and the file then did not hold still for its
+required reads before the 500ms limit; a file that never differed is read until it has them
+all, however long termp was paused.** Until then the limit also ended loads of unchanged files, so
+about 0.2s of delay (a busy machine, a slow disk) made an empty or broken config "being
+written" and hid the TOML error. Neither number changed. Time spent paused is deliberately
+not counted as quiet, because a pause of the whole machine also stops the writer, so all 20
+equal reads 15ms apart are still needed. The cost is that such a load takes the usual 300ms
+plus the delay instead of stopping at 500ms. In the whole-document loader the first settle
+counts for at most 500ms of the three-second blank horizon, so a pause cannot use it up, and
+a settle that starts after the horizon loop saw a change has the bound from its start.
+`TestLoadPathUnchangedConfigSettlesDespitePause` and
+`TestLoadPathChangingConfigStaysUnsettledDespitePause` cover both sides with a virtual clock.
+
+At the bound,
 `LoadReadOnly`/`LoadPathReadOnly` carry on with the newest snapshot and say so through
 their `settled` result (#552), manager construction carries on but fails closed on the
 same verdict (#548), while destructive `Load`/`LoadPath` return the distinguishable
