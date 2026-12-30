@@ -203,13 +203,34 @@ func TestUninstallAllAggregatesEveryFailure(t *testing.T) {
 }
 
 func TestDetectShell(t *testing.T) {
-	for input, want := range map[string]string{
-		"/bin/bash":              "bash",
-		"/usr/local/bin/zsh":     "zsh",
-		"/opt/homebrew/bin/fish": "fish",
-		"":                       "bash",
-		"/bin/unknown":           "bash",
-	} {
+	tests := map[string]string{
+		"/bin/bash":                             "bash",
+		"/usr/local/bin/zsh":                    "zsh",
+		"/opt/homebrew/bin/fish":                "fish",
+		"bash":                                  "bash",
+		"-bash":                                 "bash",
+		"/bin/rbash":                            "bash",
+		"/usr/local/bin/bash-5.2":               "bash",
+		"C:/Program Files/Git/usr/bin/bash.exe": "bash",
+		"BASH.EXE":                              "bash",
+		"-zsh":                                  "zsh",
+		"/bin/zsh-5.9":                          "zsh",
+
+		"":                              "",
+		"/":                             "",
+		"/bin/sh":                       "",
+		"/bin/tcsh":                     "",
+		"/opt/homebrew/bin/nu":          "",
+		"/usr/local/bin/elvish":         "",
+		"/usr/local/bin/pwsh":           "",
+		"/usr/bin/bash-language-server": "",
+		"/opt/bash/bin/nu":              "",
+	}
+	if runtime.GOOS == "windows" {
+		tests[`C:\Program Files\Git\usr\bin\bash.exe`] = "bash"
+		tests[`C:\Program Files\PowerShell\7\pwsh.exe`] = ""
+	}
+	for input, want := range tests {
 		if got := DetectShell(input); got != want {
 			t.Errorf("DetectShell(%q) = %q, want %q", input, got, want)
 		}

@@ -13,19 +13,18 @@ import (
 // HomeDirFunc resolves the home directory used for an installation.
 type HomeDirFunc func() (string, error)
 
-// DetectShell returns a supported shell name from a SHELL environment value.
-// Bash is the conservative fallback when SHELL is empty or unsupported.
+// shellName matches the file name of a supported shell, including the forms a user of it
+// may have: -bash, rbash, bash-5.2 and, in Git Bash, bash.exe.
+var shellName = regexp.MustCompile(`(?i)^-?r?(bash|zsh|fish)(-?[0-9.]+)?(\.exe)?$`)
+
+// DetectShell returns a supported shell name from a SHELL environment value, or ""
+// when SHELL is empty or names no supported shell.
 func DetectShell(shellEnv string) string {
-	switch filepath.Base(shellEnv) {
-	case "bash":
-		return "bash"
-	case "zsh":
-		return "zsh"
-	case "fish":
-		return "fish"
-	default:
-		return "bash"
+	match := shellName.FindStringSubmatch(filepath.Base(shellEnv))
+	if match == nil {
+		return ""
 	}
+	return strings.ToLower(match[1])
 }
 
 // TargetPath returns the completion file that Install writes: the one the shell looks for.

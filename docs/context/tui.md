@@ -84,6 +84,7 @@ setup's `MaxHeight` clip, because their last lines say what to do next (`--force
 `termp start`). In a terminal too short for them, Bubble Tea drops the top lines (#738).
 The summary renders the completion result line by line, because `renderTerminalText` strips
 newlines and would join the activation note to the installed path (#772).
+Without `WithCompletion` the summary has no completion line at all (#788).
 
 The setup table must fit the terminal, or its rightmost column, State, is clipped. Each
 choice has a `short` label, used for that row alone when `labelFits` says the full one
