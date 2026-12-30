@@ -15,7 +15,12 @@ path resolution, atomic install, uninstall, and activation notes.
 **Invariants / gotchas:** Install refuses to replace non-regular files and writes through
 a temporary file plus rename. Missing files are successful no-ops on uninstall.
 `UninstallAll` always attempts bash, zsh, and fish; it returns every successfully removed
-path and an `errors.Join` aggregate labeled by shell for all failures.
+path and an `errors.Join` aggregate labeled by shell for all failures. Callers print the
+removed paths before they handle the error, or those removals go unreported (#794). A path
+below something that is not a folder (`ENOTDIR`, for example `XDG_DATA_HOME` set to a regular
+file) cannot hold a file and counts as missing; every other error is a failure. A link at the
+path is removed itself, never what it points to. A folder at the path is a failure, even an
+empty one, which `os.Remove` alone would delete.
 
 `DetectShell` must not fall back to a shell: `termp setup`, its only caller, leaves the
 completion choice out when it returns `""`, and offered bash to nushell, tcsh and PowerShell

@@ -685,15 +685,14 @@ func completionUninstall(args []string) error {
 	} else {
 		paths, err = completioninstall.Uninstall(fs.Arg(0), os.UserHomeDir)
 	}
+	for _, path := range paths {
+		fmt.Printf("Removed shell completion: %s\n", path)
+	}
 	if err != nil {
 		return err
 	}
 	if len(paths) == 0 {
 		fmt.Println("No shell completion was installed.")
-		return nil
-	}
-	for _, path := range paths {
-		fmt.Printf("Removed shell completion: %s\n", path)
 	}
 	return nil
 }

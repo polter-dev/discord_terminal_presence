@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 // HomeDirFunc resolves the home directory used for an installation.
@@ -128,8 +129,9 @@ func UninstallPaths(shell string, homeDir HomeDirFunc) ([]string, error) {
 }
 
 // Uninstall removes the completion file managed by Install and one at the path
-// earlier versions used. Absent files are ignored. It returns every path removed,
-// also when it returns an error.
+// earlier versions used. Absent files are ignored, and so is a path below something that
+// is not a folder, which cannot hold one. It returns every path removed, also when it
+// returns an error.
 func Uninstall(shell string, homeDir HomeDirFunc) ([]string, error) {
 	candidates, err := UninstallPaths(shell, homeDir)
 	if err != nil {
@@ -138,9 +140,16 @@ func Uninstall(shell string, homeDir HomeDirFunc) ([]string, error) {
 	var removed []string
 	var removeErrors []error
 	for _, candidate := range candidates {
-		if err := os.Remove(candidate); err == nil {
+		var err error
+		// os.Remove also deletes an empty folder, and Install never makes one here.
+		if info, statErr := os.Lstat(candidate); statErr == nil && info.IsDir() {
+			err = errors.New("it is a folder, not a file")
+		} else {
+			err = os.Remove(candidate)
+		}
+		if err == nil {
 			removed = append(removed, candidate)
-		} else if !errors.Is(err, os.ErrNotExist) {
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			removeErrors = append(removeErrors, fmt.Errorf("remove completion file %s: %w", candidate, err))
 		}
 	}
