@@ -935,6 +935,60 @@ func TestEmbeddedCatalogApprovedToolLaunchShapes(t *testing.T) {
 	}
 }
 
+// TestMatchProcessIgnoresArgumentsInJoinedTitle covers #690: setproctitle leaves
+// the whole command line in argv0, where an argument must not name the program.
+func TestMatchProcessIgnoresArgumentsInJoinedTitle(t *testing.T) {
+	const python = "/usr/bin/python3.12"
+	const pgcli = "/usr/bin/python3 /usr/bin/pgcli "
+	reg, err := NewWithCustom(CustomTool{
+		ID: "dbtool", DisplayName: "DB tool", Match: CustomMatch{Name: "dbtool"}, Exclude: "^daemon$", Priority: 99,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type testCase struct{ name, exe, title, want string }
+	tests := []testCase{
+		{"", python, pgcli + "postgres://me@db.example/sh", "pgcli"},
+		// macOS takes a long name from the end of argv0.
+		{"sh", "/opt/python3.14-custom", pgcli + "postgres://me@db.example/sh", "pgcli"},
+		{"task", "/opt/python3.14-custom", pgcli + "postgres://me@db.example/task", "pgcli"},
+		{"python3.12", python, pgcli + "claude", "pgcli"},
+		{"python3.12", python, pgcli + "mydb claude", "pgcli"},
+		{"python3.12", python, pgcli + "-h /run/task claude", "pgcli"},
+		{"python3.12", python, pgcli + "host=/run/task dbname=claude", "pgcli"},
+		{"python3.12", python, "/usr/bin/python3 -m pgcli -d claude", "pgcli"},
+		{"python3.12", python, "/usr/bin/python3 venv/bin/pgcli postgres://db.example/claude", "pgcli"},
+		{"python3.12", python, "/Users/me/agy demo/bin/python /Users/me/agy demo/bin/pgcli postgres://db.example/task", "pgcli"},
+		{"python3.12", python, "/Users/me/python demo/bin/python /Users/me/.local/bin/pgcli mydb", "pgcli"},
+
+		// Any other program that joins its arguments into its title.
+		{"python3.12", python, "/usr/bin/python3 /srv/app.py /srv/task", ""},
+		{"python3.12", python, "/usr/bin/python3 /usr/bin/dbtool /srv/task", "dbtool"},
+		{"python3.12", python, "/usr/bin/python3 /usr/bin/dbtool daemon", ""},
+		{"nginx", "/usr/sbin/nginx", "nginx: master process /usr/sbin/nginx -c /srv/task", ""},
+
+		// A path with spaces is not a title.
+		{"", "", "/Users/me/My Tools/task", "taskwarrior"},
+		{"", "", "/Users/me/node - old/task", "taskwarrior"},
+		{"", "", `C:\Program Files\Tools\task.exe`, "taskwarrior"},
+	}
+	for _, tool := range reg.Tools() {
+		if tool.Match.Name != "" {
+			tests = append(tests, testCase{"python3.12", python, pgcli + "postgres://me@db.example/" + tool.Match.Name, "pgcli"})
+		}
+	}
+
+	for _, tt := range tests {
+		tool, ok := reg.MatchProcess(ProcessInfo{
+			Name: tt.name, Exe: tt.exe, Argv0: tt.title, Argv: []string{tt.title, "", ""}, Cmdline: tt.title,
+		})
+		if tool.ID != tt.want {
+			t.Errorf("name %q title %q: got (%q, %v), want %q", tt.name, tt.title, tool.ID, ok, tt.want)
+		}
+	}
+}
+
 // TestMatchProcessKeepsSpacedArgv0Whole covers #687: the detector joins argv
 // into Cmdline without quotes, so its first word can be part of a directory name.
 func TestMatchProcessKeepsSpacedArgv0Whole(t *testing.T) {

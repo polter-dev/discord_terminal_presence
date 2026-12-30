@@ -509,7 +509,51 @@ func (t Tool) matchesProcess(identity processIdentity) bool {
 	return true
 }
 
+// titleArgument finds the first word of a joined command line that is clearly
+// an argument: an absolute path, a flag, a URI or a key=value pair. Other words
+// may belong to a directory name with spaces.
+var titleArgument = regexp.MustCompile(`\s+(?:/|-\S|\S*(?:://|=))`)
+
+// splitProcessTitle undoes setproctitle, which joins argv into argv0. Without
+// this, the last path segment of an argument is read as the program's name (#690).
+func splitProcessTitle(process ProcessInfo) ProcessInfo {
+	title := strings.TrimSpace(process.Argv0)
+	loc := titleArgument.FindStringIndex(title)
+	if loc == nil {
+		return process
+	}
+	program, rest := title[:loc[0]], title[loc[0]:]
+	if normalizeName(process.Name) == normalizeName(title) {
+		process.Name = program // macOS takes a long name from argv0.
+	}
+	process.Argv0 = program
+	process.Argv = append([]string{program}, strings.Fields(rest)...)
+
+	flags, ok := toolInterpreterFlags(program)
+	if !ok {
+		return process
+	}
+	index := flags.entrypointIndex(process.Argv)
+	if index == 0 {
+		return process
+	}
+	// The script's path can contain spaces too: it ends at the first space
+	// after its last slash.
+	tail := strings.Join(process.Argv[index:], " ")
+	end := len(tail)
+	if loc := titleArgument.FindStringIndex(tail); loc != nil {
+		end = loc[0]
+	}
+	slash := strings.LastIndex(tail[:end], "/") + 1
+	if space := strings.Index(tail[slash:end], " "); space >= 0 {
+		end = slash + space
+	}
+	process.Argv = append(append(process.Argv[:index:index], tail[:end]), strings.Fields(tail[end:])...)
+	return process
+}
+
 func processIdentityForMatch(process ProcessInfo) processIdentity {
+	process = splitProcessTitle(process)
 	if isShellInterpreterProcess(process) {
 		return processIdentity{shellInterpreter: true}
 	}

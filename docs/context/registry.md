@@ -49,6 +49,15 @@ the catalog intentionally avoids ubiquitous names such as shells, `ssh`, `node`,
 `python`, and plain `git`. Wrapper patterns must stay narrow enough to identify known
 tool entrypoints without turning a runtime process into a false positive.
 
+A program that calls `setproctitle` leaves its whole command line in argv0 and blanks the other
+entries, so a database called `task` at the end of a pgcli URI named the process (#690).
+`splitProcessTitle` runs first and turns such a title back into argv, for every program: the
+program ends before the first word that is an absolute path, a flag, a URI or `key=value`. Under a
+language runtime the script path then ends at the first space after its last slash. Later words
+are not surfaces, so a custom regex cannot match an argument through the title either. A joined
+title with none of those words, such as `python3 venv/bin/pgcli claude`, cannot be told apart from
+a path with spaces and is still matched whole.
+
 `MatchProcess` derives shell-interpreter status, identity surfaces, and the immediate
 subcommand once per process before walking the tool catalog (#588). This is per-call work,
 not stored state or a cache. Identity values within the cap must remain raw at that
@@ -74,8 +83,8 @@ an exact name misses. npm shims on Windows run the package script itself, so Pi,
 Qwen Code also match their package path; Qwen's standalone archive runs
 `qwen-code/lib/cli-entry.js` under a bundled Node. Cline's npm postinstall caches the native
 binary as `bin/.cline`, and only that process does the work, so the dotted name must match. On
-Unix pgcli calls `setproctitle`, which joins its argv into one string; its regex therefore
-accepts whitespace around the script path. The rest, `mycli` included, need only the name.
+Unix pgcli calls `setproctitle`, which joins its argv into one string (see `splitProcessTitle`
+above). The rest, `mycli` included, need only the name.
 Oh My Pi, Droid, superfile, dua, nvtop, macmon, lnav, Crush and Fresh have no icon in either
 source. Simple Icons has `pi` (#000000), but dark marks on transparent disappear on Discord's dark
 card, so it is not used (#511); its `fresh` is another project's brand. All ten use the generic
