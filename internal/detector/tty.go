@@ -167,7 +167,11 @@ func (p *lazyTmuxPanes) Detached(tty string) (bool, bool) {
 func queryTmuxPanes() TmuxPaneSnapshot {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxQueryTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "tmux", "list-panes", "-a", "-F", "#{pane_tty}\t#{session_attached}").Output()
+	cmd := exec.CommandContext(ctx, "tmux", "list-panes", "-a", "-F", "#{pane_tty}\t#{session_attached}")
+	// The tmux client hands its stdout to the server, so a stuck server keeps
+	// the pipe open after the client is killed (#727).
+	cmd.WaitDelay = tmuxQueryTimeout
+	output, err := cmd.Output()
 	if err != nil {
 		return &tmuxPanes{err: err}
 	}

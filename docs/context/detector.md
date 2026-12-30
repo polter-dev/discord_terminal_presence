@@ -143,7 +143,11 @@ limit or `Cmdline` leaves the key.
 Tmux pane discovery is a lazy per-scan snapshot (#596): constructing an enricher does
 not spawn `tmux`; the first `Detached` lookup queries once and all later lookups in that
 scan reuse the result. Scans with no matched tools never query tmux, and a missing tmux
-binary remains an unknown snapshot that fails open exactly as before.
+binary remains an unknown snapshot that fails open exactly as before. The query has a
+250ms deadline plus an equal `WaitDelay` (#727), so it costs a scan at most about 500ms.
+The deadline alone was not enough: the tmux client passes its stdout to the server, so a
+server that has stopped responding keeps the pipe open after the client is killed, and the
+scan blocked until the server recovered. A timed-out query is an unknown snapshot too.
 
 When one tool has multiple eligible processes, the selector keeps the current
 representative unless the same challenger has a clear per-process CPU or recent
