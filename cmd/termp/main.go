@@ -1588,9 +1588,10 @@ func debugDetectionDirectory(cfg config.Config, detection detector.Detection) st
 
 // displayPaths returns the working directory and the home directory to hand to
 // presence.DirectoryDisplay, or an empty cwd when the directory must stay
-// hidden. Both are spelled by config.ResolveLinks, the allowlist's own link
-// resolution, so a directory the allowlist places in "~" cannot be displayed
-// under the account name because $HOME traverses a link (#734).
+// hidden. The scan reports cwd as the kernel's physical path, so home is
+// resolved to match it; otherwise a $HOME that traverses a link is not
+// recognized and the account name is published (#734). cwd itself is never
+// resolved: that could show a location the allowlist check did not approve.
 func displayPaths(resolved config.ResolvedTool, cwd string) (string, string) {
 	if !resolved.DirectoryAllowed(cwd) {
 		return "", ""
@@ -1598,7 +1599,7 @@ func displayPaths(resolved config.ResolvedTool, cwd string) (string, string) {
 	home, err := os.UserHomeDir()
 	if runtime.GOOS == "windows" {
 		// Windows reports cwd as the process spelled it, links included, so
-		// both sides are compared as given.
+		// home is compared as given too.
 		return cwd, home
 	}
 	if err == nil {
@@ -1607,12 +1608,6 @@ func displayPaths(resolved config.ResolvedTool, cwd string) (string, string) {
 	if err != nil {
 		// Home unknown: any component could be the account name.
 		return "", ""
-	}
-	if physical, err := config.ResolveLinks(cwd); err == nil {
-		cwd = physical
-	} else if parent, err := config.ResolveLinks(filepath.Dir(cwd)); err == nil {
-		// A deleted project directly in home must still render as "~/name".
-		cwd = filepath.Join(parent, filepath.Base(cwd))
 	}
 	return cwd, home
 }

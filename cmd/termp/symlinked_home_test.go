@@ -90,7 +90,6 @@ func TestSymlinkedHomeRendersTilde(t *testing.T) {
 	mkdir(t, real+"2", "myproject")
 	parentLink := filepath.Join(symlink(t, filepath.Join(root, "var", "home"), filepath.Join(root, "home")), linkedHomeAccount)
 	homeLink := symlink(t, real, filepath.Join(root, "home-link"))
-	otherLink := symlink(t, real, filepath.Join(root, "other-link"))
 
 	homes := map[string]string{
 		"no links":         real,
@@ -109,9 +108,6 @@ func TestSymlinkedHomeRendersTilde(t *testing.T) {
 		{real + "/myproject", "myproject", "~/myproject"},
 		{real + "/myproject/src", "src", "myproject/src"},
 		{real + "/deleted-project", "deleted-project", "~/deleted-project"},
-		{otherLink, "~", "~"},
-		{otherLink + "/myproject", "myproject", "~/myproject"},
-		{otherLink + "/deleted-project", "deleted-project", "~/deleted-project"},
 		{real + "2", linkedHomeAccount + "2", "home/" + linkedHomeAccount + "2"},
 		{real + "2/myproject", "myproject", linkedHomeAccount + "2/myproject"},
 	}
@@ -143,6 +139,45 @@ func TestSymlinkedHomeRendersTilde(t *testing.T) {
 				t.Errorf("allowlist ~ matches physical home = %v, want %v", !want, want)
 			}
 		})
+	}
+}
+
+// TestDisplayKeepsWorkingDirectorySpelling: the display must not follow a link
+// in cwd, or it would name a location the allowlist check did not approve.
+// The scan reports physical paths, so these inputs only guard displayPaths.
+func TestDisplayKeepsWorkingDirectorySpelling(t *testing.T) {
+	requireUnixHome(t)
+	root := physicalTempDir(t)
+	home := mkdir(t, root, linkedHomeAccount)
+	srv := mkdir(t, root, "srv")
+	inLink := symlink(t, mkdir(t, home, "secret-project"), filepath.Join(srv, "in-link"))
+	outLink := symlink(t, mkdir(t, srv, "outside"), filepath.Join(home, "out-link"))
+	setHome(t, home)
+	// macOS resolves both sides of the allowlist check; Linux compares literally.
+	inTilde, outTilde := "srv/in-link", ""
+	if runtime.GOOS != "darwin" {
+		inTilde, outTilde = "", "~/out-link"
+	}
+	for _, tt := range []struct {
+		cwd       string
+		allowlist []string
+		want      string
+	}{
+		{inLink, nil, "srv/in-link"},
+		{inLink, []string{"~"}, inTilde},
+		{inLink, []string{inLink}, "srv/in-link"},
+		{outLink, nil, "~/out-link"},
+		{outLink, []string{"~"}, outTilde},
+		{outLink, []string{outLink}, "~/out-link"},
+	} {
+		if got := publishedDirectory(t, tt.allowlist, tt.cwd, false); got != tt.want {
+			t.Errorf("cwd %q, allowlist %q: published %q, want %q", tt.cwd, tt.allowlist, got, tt.want)
+		}
+		if want := filepath.Base(tt.want); tt.want != "" {
+			if got := publishedDirectory(t, tt.allowlist, tt.cwd, true); got != want {
+				t.Errorf("cwd %q, allowlist %q, basename_only: published %q, want %q", tt.cwd, tt.allowlist, got, want)
+			}
+		}
 	}
 }
 
@@ -192,7 +227,7 @@ func TestRootHome(t *testing.T) {
 }
 
 // BenchmarkBuildActivityDirectory measures the per-publish cost of resolving
-// home and the working directory.
+// home.
 func BenchmarkBuildActivityDirectory(b *testing.B) {
 	home := b.TempDir()
 	b.Setenv("HOME", home)

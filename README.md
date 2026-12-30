@@ -224,9 +224,13 @@ which shows the last two path segments, so a project stored directly in your
 home folder would otherwise appear as `<your account name>/myproject`. This
 works on macOS and Linux when your home folder is reached through a symbolic
 link, and if `termp` cannot find your home folder there it shows no directory at
-all. The match can still miss on an unusual setup, such as a case-insensitive
-volume on Linux or a redirected home folder on Windows, in which case it falls
-back to showing the account name.
+all. On a Linux system whose home folder is behind a link (`/home` pointing to
+`/var/home`, as on Fedora Silverblue), write the physical path in
+`directory_allowlist`, for example `/var/home/alice` instead of `~`, because
+entries are compared literally there and `~` matches no directory. The `~`
+rendering can still miss on an unusual setup, such as a case-insensitive volume
+on Linux or a redirected home folder on Windows, in which case it falls back to
+showing the account name.
 
 By default, `termp status` and `termp version` make an anonymous,
 unauthenticated request to GitHub Releases at most once every 24 hours to look

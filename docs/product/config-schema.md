@@ -79,8 +79,10 @@ accent produces a warning and falls back to purple.
 | `directory_allowlist` | string[] | unset | Allowed path prefixes; unset allows any path after opt-in |
 | `directory_basename_only` | bool | `true` | Show only the final path component; false shows at most the last two components. Either way, the home directory itself normally renders as `~` rather than the account name (falls back on an unusual volume, or a redirected home on Windows). A home reached through a symbolic link is recognized on macOS and Linux; if home cannot be resolved there, no directory is shown |
 
-Allowlist entries expand `~` and are compared by path components, not raw string prefix. An
-absent `directory_allowlist` key means "no restriction configured" (any path is allowed once
+Allowlist entries expand `~` and are compared by path components, not raw string prefix.
+On a Linux system whose home is behind a link (`/home -> /var/home`), write the physical
+path (`/var/home/alice`) instead of `~`: links are not resolved there, so `~` and `~/...`
+entries match nothing. An absent `directory_allowlist` key means "no restriction configured" (any path is allowed once
 `show_directory` is on). A blank entry anywhere in a top-level or per-tool allowlist (e.g.
 `[""]`, `[" "]`) is always a validation error (#449): no generated config has ever contained
 one, so it is always a typo, and silently dropping it (the old behavior) could turn a

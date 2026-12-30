@@ -592,7 +592,7 @@ where it previously matched — Windows has always behaved that way, and
 `TestDirectoryAllowlistUnresolvableCwdFailsClosed` pins it deliberately. Resolution was
 *not* extended to Linux/BSD: nothing reported a miss there, and it would add filesystem
 access to a comparison that does none today. The resolution step is the exported
-`ResolveLinks`, which `cmd/termp`'s home display shares so the two agree about links (#734).
+`ResolveLinks`, which `cmd/termp`'s home display shares to resolve home (#734).
 
 Cost of the added filesystem access, by call site: `DirectoryAllowed` runs once per emitted
 detection change or config reload in the daemon loop (`cmd/termp/main.go` `buildActivity` /

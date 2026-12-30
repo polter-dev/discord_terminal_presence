@@ -52,7 +52,8 @@ func TestHomeDirectoryWiringRendersTildeNotAccountName(t *testing.T) {
 	// hardcoded native-path rows live in internal/presence's per-GOOS tests
 	// (activity_windows_test.go, activity_darwin_test.go); this test's job is
 	// the env-to-production wiring, not path lexing.
-	home := filepath.Join(t.TempDir(), accountName)
+	// It is the physical spelling, which is what a process scan reports.
+	home := filepath.Join(physicalTempDir(t), accountName)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}

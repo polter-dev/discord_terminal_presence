@@ -2048,7 +2048,7 @@ func canonicalPrivacyPathOn(goos, path string) string {
 }
 
 // ResolveLinks returns the physical spelling of path. The allowlist and the
-// "~" shown for home both use it, so they cannot disagree about links (#734).
+// "~" shown for home both use it, so they resolve a linked home alike (#734).
 func ResolveLinks(path string) (string, error) {
 	return filepath.EvalSymlinks(filepath.Clean(path))
 }
