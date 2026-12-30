@@ -966,6 +966,66 @@ func TestMatchProcessKeepsSpacedArgv0Whole(t *testing.T) {
 	}
 }
 
+// TestEmbeddedCatalogSpacedDirectoryNames covers #691: a tool name followed or
+// preceded by a space is part of a longer name, not the tool.
+func TestEmbeddedCatalogSpacedDirectoryNames(t *testing.T) {
+	reg, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(argv []string, want string) {
+		t.Helper()
+		tool, ok := reg.MatchProcess(ProcessInfo{
+			Name:    normalizeName(argv[0]),
+			Exe:     argv[0],
+			Argv0:   argv[0],
+			Argv:    argv,
+			Cmdline: strings.Join(argv, " "),
+		})
+		if tool.ID != want {
+			t.Errorf("argv %q: got (%q, %v), want %q", argv, tool.ID, ok, want)
+		}
+	}
+
+	for _, tt := range []struct {
+		command string
+		runtime string // empty for tools that are only ever native binaries
+		script  string
+		want    string
+	}{
+		{"claude", "node", "claude.js", "claude-code"},
+		{"gemini", "node", "gemini.js", "gemini-cli"},
+		{"codex", "node", "codex.js", "codex-cli"},
+		{"aider", "python3", "aider.py", "aider"},
+		{"ranger", "python3", "ranger.py", "ranger"},
+		{"glances", "python3", "glances.py", "glances"},
+		{"gtop", "node", "gtop.js", "gtop"},
+		{"bpytop", "python3", "bpytop.py", "bpytop"},
+		{"neomutt", "", "", "neomutt"},
+		{"mutt", "", "", "neomutt"},
+	} {
+		check([]string{"/Users/me/" + tt.command + " notes/my-server"}, "")
+		check([]string{"/Users/me/my " + tt.command}, "")
+		check([]string{`C:\Users\me\` + tt.command + ` notes\my-server.exe`}, "")
+		check([]string{"node", "/Users/me/" + tt.command + " notes/server.js"}, "")
+		check([]string{"python3", "/Users/me/" + tt.command + " notes/helper.py"}, "")
+		check([]string{"/Users/me/" + tt.command + " workspace/bin/nvim"}, "nvim")
+		check([]string{"postgres: me " + tt.command + " [local] idle"}, "")
+
+		// The shapes each tool really launches in still match.
+		check([]string{tt.command}, tt.want)
+		check([]string{"/opt/my tools/bin/" + tt.command, "--flag", "value"}, tt.want)
+		check([]string{`C:\Program Files\bin\` + tt.command + ".exe", "--flag"}, tt.want)
+		if tt.runtime == "" {
+			continue
+		}
+		check([]string{tt.runtime, "/opt/my tools/bin/" + tt.command, "--flag", "value"}, tt.want)
+		check([]string{tt.runtime, "/opt/my tools/lib/" + tt.script}, tt.want)
+		check([]string{`C:\Program Files\bin\` + tt.runtime + ".exe", `C:\my tools\` + tt.script, "--flag"}, tt.want)
+		check([]string{`C:\Program Files\bin\` + tt.runtime + ".exe", `C:\my tools\` + tt.command + ".exe"}, tt.want)
+	}
+}
+
 // TestEmbeddedCatalogSharedNameTools covers #681: tools whose command name
 // another program also uses. exe is the resolved path the OS reports, which is
 // the link target when the command is a symlink.

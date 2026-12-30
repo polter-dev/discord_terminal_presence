@@ -4,7 +4,7 @@
     "display_name": "Claude Code",
     "match": {
       "name": "claude",
-      "regex": "(^|\\s|/)(claude|claude\\.exe|claude\\.js)(\\.exe)?(\\s|$)|(^|/)@anthropic-ai/claude-code/|(^|/)claude/versions/"
+      "regex": "(^|/)(claude|claude\\.exe|claude\\.js)(\\.exe)?$|(^|/)@anthropic-ai/claude-code/|(^|/)claude/versions/"
     },
     "exclude": "^(bg-spare|bg-pty-host|daemon)$",
     "image_url": "https://termp.polter.sh/logos/claude-code.png",
@@ -17,7 +17,7 @@
     "display_name": "Gemini CLI",
     "match": {
       "name": "gemini",
-      "regex": "(^|\\s|/)(gemini|gemini\\.js)(\\.exe)?(\\s|$)|(^|/)@google/gemini-cli/"
+      "regex": "(^|/)(gemini|gemini\\.js)(\\.exe)?$|(^|/)@google/gemini-cli/"
     },
     "image_url": "https://termp.polter.sh/logos/gemini-cli.png",
     "icon_slug": "gemini-color",
@@ -39,7 +39,7 @@
     "display_name": "Codex CLI",
     "match": {
       "name": "codex",
-      "regex": "(^|\\s|/)(codex|codex\\.js)(\\.exe)?(\\s|$)|(^|/)@openai/codex/"
+      "regex": "(^|/)(codex|codex\\.js)(\\.exe)?$|(^|/)@openai/codex/"
     },
     "image_url": "https://termp.polter.sh/logos/codex-cli.png",
     "icon_slug": "openai",
@@ -184,7 +184,7 @@
     "display_name": "aider",
     "match": {
       "name": "aider",
-      "regex": "(^|\\s|/)(aider|aider\\.py)(\\.exe)?(\\s|$)"
+      "regex": "(^|/)(aider|aider\\.py)(\\.exe)?$"
     },
     "image_url": "https://termp.polter.sh/logos/aider.png",
     "icon_slug": "openai",
@@ -346,7 +346,7 @@
     "display_name": "ranger",
     "match": {
       "name": "ranger",
-      "regex": "(^|\\s|/)(ranger|ranger\\.py)(\\.exe)?(\\s|$)"
+      "regex": "(^|/)(ranger|ranger\\.py)(\\.exe)?$"
     },
     "priority": 55
   },
@@ -411,7 +411,7 @@
     "display_name": "Glances",
     "match": {
       "name": "glances",
-      "regex": "(^|\\s|/)(glances|glances\\.py)(\\.exe)?(\\s|$)"
+      "regex": "(^|/)(glances|glances\\.py)(\\.exe)?$"
     },
     "priority": 45
   },
@@ -428,7 +428,7 @@
     "display_name": "gtop",
     "match": {
       "name": "gtop",
-      "regex": "(^|\\s|/)(gtop|gtop\\.js)(\\.exe)?(\\s|$)"
+      "regex": "(^|/)(gtop|gtop\\.js)(\\.exe)?$"
     },
     "priority": 45
   },
@@ -437,7 +437,7 @@
     "display_name": "bpytop",
     "match": {
       "name": "bpytop",
-      "regex": "(^|\\s|/)(bpytop|bpytop\\.py)(\\.exe)?(\\s|$)"
+      "regex": "(^|/)(bpytop|bpytop\\.py)(\\.exe)?$"
     },
     "priority": 45
   },
@@ -550,7 +550,7 @@
     "display_name": "NeoMutt",
     "match": {
       "name": "neomutt",
-      "regex": "(^|/)(neomutt|mutt)(\\.exe)?(\\s|$)"
+      "regex": "(^|/)(neomutt|mutt)(\\.exe)?$"
     },
     "priority": 45
   },
