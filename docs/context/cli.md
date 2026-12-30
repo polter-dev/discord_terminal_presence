@@ -204,6 +204,12 @@ with `-v`, so the log shows which shells ran and what they offered. Windows skip
 three real shells. To run it locally with fish installed:
 `TERMP_REQUIRE_SHELL=fish go test ./cmd/termp -run TestCompletionOffersOnlyWordsTheCommandAccepts -v`.
 
+For the current session, bash users are told to run `eval "$(termp completion bash)"`, not
+`source <(termp completion bash)`: `source` silently loads nothing from a process
+substitution in macOS's bash 3.2 (#771). The zsh `source <(...)` form works.
+`TestDocumentedBashSessionCommandLoadsCompletion` takes the command from the usage text,
+the script header and the README and runs each in the host's `/bin/bash`.
+
 Plain `termp uninstall` remains the start-at-login removal alias and points users to
 `termp uninstall --all`. Full uninstall confirms unless `--yes` is supplied, stops and
 validates the daemon through the same process-image-aware stop path before deleting

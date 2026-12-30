@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -1036,17 +1037,24 @@ func findShell(t *testing.T, shell string) string {
 	return path
 }
 
-// realFishOptions builds termp and returns a function that loads its script into a real fish
-// and returns what fish offers after the words before the cursor.
-func realFishOptions(t *testing.T) func(before string) []string {
+// buildTermp builds termp into a folder of its own and returns that folder.
+func buildTermp(t *testing.T) string {
 	t.Helper()
-	fish := findShell(t, "fish")
 	bin := t.TempDir()
 	build := exec.Command("go", "build", "-o", filepath.Join(bin, "termp"), ".")
 	build.Env = append(hostEnviron, "GOFLAGS=-buildvcs=false")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build termp: %v\n%s", err, out)
 	}
+	return bin
+}
+
+// realFishOptions builds termp and returns a function that loads its script into a real fish
+// and returns what fish offers after the words before the cursor.
+func realFishOptions(t *testing.T) func(before string) []string {
+	t.Helper()
+	fish := findShell(t, "fish")
+	bin := buildTermp(t)
 	return func(before string) []string {
 		t.Helper()
 		line := strings.TrimSpace("termp "+before) + " "
@@ -1182,7 +1190,7 @@ func TestCompletionScriptsExplainInstallationAndCoverCLI(t *testing.T) {
 		{
 			shell: "bash",
 			header: "# termp bash completion.\n" +
-				"# Enable in the current session: source <(termp completion bash)\n" +
+				"# Enable in the current session: eval \"$(termp completion bash)\"\n" +
 				"# Or install permanently: termp completion bash > ~/.local/share/bash-completion/completions/termp\n",
 			marker: "_termp_complete()",
 			flags:  []string{"--verbose", "--version", "--help", "--force", "--once", "--foreground -f", "--detach -d"},
@@ -1227,6 +1235,53 @@ func TestCompletionScriptsExplainInstallationAndCoverCLI(t *testing.T) {
 				if !strings.Contains(script, want) {
 					t.Errorf("completion script missing %q", want)
 				}
+			}
+		})
+	}
+}
+
+// The command termp documents for the current session must register completion in the
+// host's bash, which on macOS is 3.2 (#771).
+func TestDocumentedBashSessionCommandLoadsCompletion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash is not a Windows shell")
+	}
+	bin := buildTermp(t)
+	env := []string{"PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + t.TempDir()}
+	termp := func(args ...string) string {
+		command := exec.Command(filepath.Join(bin, "termp"), args...)
+		command.Env = env
+		out, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("termp %q: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ name, text, pattern string }{
+		{"usage", termp("completion", "-h"), `(?m)^bash: (.+)$`},
+		{"script header", termp("completion", "bash"), `(?m)^# Enable in the current session: (.+)$`},
+		{"README", string(readme), "`([^`\n]+)` in bash"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			match := regexp.MustCompile(tt.pattern).FindStringSubmatch(tt.text)
+			if match == nil {
+				t.Fatalf("no command matches %q", tt.pattern)
+			}
+			// Never run other text a reworded document might put here.
+			switch match[1] {
+			case `eval "$(termp completion bash)"`, "source <(termp completion bash)":
+			default:
+				t.Fatalf("%s: refusing to run %q, which is not a known completion command", tt.name, match[1])
+			}
+			command := exec.Command("/bin/bash", "--noprofile", "--norc", "-c", match[1]+"\ncomplete -p termp")
+			command.Env = env
+			out, err := command.CombinedOutput()
+			if err != nil || string(out) != "complete -F _termp_complete termp\n" {
+				t.Errorf("%s registers no completion: %v\n%s", match[1], err, out)
 			}
 		})
 	}
