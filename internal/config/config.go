@@ -35,7 +35,8 @@ const (
 	// a syntactically valid ~58KB document nested ~15000 levels deep takes
 	// ~18s to decode with no deadline, hanging both the parsesAsTOML probe
 	// and the real decode path, including the live daemon's config-reload
-	// path (#497).
+	// path (#497). Dots in keys and table headers nest tables at the same
+	// cost, so they are held to the same limit, counted separately (#737).
 	maxTOMLNestingDepth = 100
 )
 
@@ -746,7 +747,7 @@ func provisionalConfigSnapshot(candidate, accepted fileSnapshot) bool {
 // wrong-typed values, and failed semantic validation are real config errors
 // that must still surface, not evidence of a write in flight.
 //
-// It rejects excessively deep bracket nesting before ever calling
+// It rejects excessively deep nesting before ever calling
 // toml.Decode: BurntSushi/toml v1.6.0 decodes deeply-nested inline
 // tables/arrays in O(n^2), so a syntactically valid but pathologically
 // nested document can hang the decoder well within the 1 MiB file-size cap
@@ -761,17 +762,18 @@ func parsesAsTOML(data []byte) bool {
 	return err == nil
 }
 
-// errConfigNestingTooDeep is returned when a config's inline table/array
+// errConfigNestingTooDeep is returned when a config's bracket or dotted-key
 // nesting exceeds maxTOMLNestingDepth, before any decode is attempted.
 var errConfigNestingTooDeep = errors.New("config nesting too deep")
 
 // tomlNestingTooDeep reports whether data's maximum inline-table/array
-// bracket nesting depth (`{`/`[`) exceeds maxTOMLNestingDepth. It is an O(n)
+// bracket nesting depth (`{`/`[`), or the number of dots along any one path of
+// nested keys (`a.b.c`), exceeds maxTOMLNestingDepth. It is an O(n)
 // byte scan, run before any TOML decode, so a pathologically nested but
 // syntactically valid document (#497) is rejected in linear time instead of
 // reaching BurntSushi/toml's O(n^2) decode path.
 //
-// Brackets inside TOML strings and comments do not count: the scan tracks
+// Brackets and dots inside TOML strings and comments do not count: the scan tracks
 // basic ("...", including escapes), literal ('...'), multiline-basic
 // ("""...""") and multiline-literal (delimited by three apostrophes) string
 // states, and a '#'
@@ -788,6 +790,10 @@ func tomlNestingTooDeep(data []byte) bool {
 
 	state := stateDefault
 	depth := 0
+	dots := 0
+	// dotsAt[d] is the dot count where the bracket at depth d opened. A comma or
+	// newline returns to it, so sibling keys and float values do not add up.
+	var dotsAt [maxTOMLNestingDepth + 1]int
 	n := len(data)
 	for i := 0; i < n; i++ {
 		c := data[i]
@@ -815,14 +821,24 @@ func tomlNestingTooDeep(data []byte) bool {
 				if depth > maxTOMLNestingDepth {
 					return true
 				}
+				dotsAt[depth] = dots
 			case '}', ']':
 				if depth > 0 {
+					dots = dotsAt[depth]
 					depth--
 				}
+			case '.':
+				dots++
+				if dots > maxTOMLNestingDepth {
+					return true
+				}
+			case ',', '\n':
+				dots = dotsAt[depth]
 			}
 		case stateComment:
 			if c == '\n' {
 				state = stateDefault
+				dots = dotsAt[depth]
 			}
 		case stateBasicString:
 			switch c {

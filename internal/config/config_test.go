@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -3874,6 +3875,69 @@ func TestDeeplyNestedInlineTableRejectedFast(t *testing.T) {
 	}
 	if !errors.Is(err, errConfigNestingTooDeep) {
 		t.Fatalf("LoadPathUnsettled() err = %v, want errConfigNestingTooDeep", err)
+	}
+}
+
+// TestDottedKeyNestingRejectedCheaply is the #737 regression: dots nest tables
+// just as brackets do, and the decoder's cost is quadratic in that depth too.
+// The sizes keep an unguarded decode under about 1 GB and a second or so.
+func TestDottedKeyNestingRejectedCheaply(t *testing.T) {
+	dotted := "a" + strings.Repeat(".a", 3999)
+	// Every key and bracket run here is within the limit; only the path is deep.
+	mixed := "x = " + strings.Repeat("{b=1,a"+strings.Repeat(".a", 99)+"=", 40) + "0" + strings.Repeat("}", 40)
+	for name, doc := range map[string]string{
+		"dotted key":                dotted + " = 1\n",
+		"dotted key with spaces":    strings.ReplaceAll(dotted, ".", " . ") + " = 1\n",
+		"dotted key, quoted parts":  strings.ReplaceAll(dotted, "a", `"a"`) + " = 1\n",
+		"dotted table header":       "[" + dotted + "]\n",
+		"dotted array header":       "[[" + dotted + "]]\n",
+		"dotted keys across tables": mixed + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			writeConfig(t, path, doc)
+
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := LoadPathUnsettled(path)
+			runtime.ReadMemStats(&after)
+
+			if allocated := (after.TotalAlloc - before.TotalAlloc) >> 20; allocated > 20 {
+				t.Errorf("loading a %d-byte config allocated %d MB, want at most 20 MB", len(doc), allocated)
+			}
+			if !errors.Is(err, errConfigNestingTooDeep) {
+				t.Errorf("LoadPathUnsettled() err = %v, want errConfigNestingTooDeep", err)
+			}
+		})
+	}
+}
+
+// TestDotsOutsideDeepKeysStillLoad proves the dot count is per path: a valid
+// config may hold any number of dots in values, comments, strings and
+// separate keys.
+func TestDotsOutsideDeepKeysStillLoad(t *testing.T) {
+	many := 3 * maxTOMLNestingDepth
+	var keys strings.Builder
+	for i := 0; i < many; i++ {
+		fmt.Fprintf(&keys, "tools.t%d.enabled = false # a.b.c\n", i)
+	}
+	for name, doc := range map[string]string{
+		"separate dotted keys":   keys.String(),
+		"separate table headers": strings.ReplaceAll(strings.ReplaceAll(keys.String(), "tools.", "[tools."), ".enabled", "]\nenabled"),
+		"float array":            "x = [" + strings.Repeat("1.5, ", many) + "]\n",
+		"multi-line float array": "x = [\n" + strings.Repeat("1.5, # a.b\n", many) + "]\n",
+		"inline table array":     "x = [" + strings.Repeat("{a.b = 1.5, c.d = 2.5}, ", many) + "]\n",
+		"strings and comments":   "# " + strings.Repeat(".", many) + "\ndetails_format = \"" + strings.Repeat(".", 100) + "\"\n\"" + strings.Repeat("a.", many) + "\" = 1\n",
+		"key at the limit":       "a" + strings.Repeat(".a", maxTOMLNestingDepth) + " = 1\n",
+		"float at bracket limit": "x = " + strings.Repeat("[", maxTOMLNestingDepth) + "1.5" + strings.Repeat("]", maxTOMLNestingDepth) + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			writeConfig(t, path, doc)
+			if _, err := LoadPathUnsettled(path); err != nil {
+				t.Fatalf("LoadPathUnsettled() = %v, want a successful load", err)
+			}
+		})
 	}
 }
 
