@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,7 +151,7 @@ func TestGenericCommandPinsInstallerAndVersionToReleaseTag(t *testing.T) {
 	if want := "raw.githubusercontent.com/polter-dev/discord_terminal_presence/" + tag + "/install.sh"; !strings.Contains(command, want) {
 		t.Fatalf("generic command = %q, want tagged installer URL containing %q", command, want)
 	}
-	if !strings.Contains(command, "curl --connect-timeout 10 --max-time 300 -fsSL") {
+	if !strings.Contains(command, "curl --proto '=https' --connect-timeout 10 --max-time 300 -fsSL") {
 		t.Fatalf("generic command = %q, want bounded curl transfer", command)
 	}
 	if !strings.Contains(command, "VERSION="+tag+" sh") {
@@ -208,7 +209,7 @@ func TestPerformGenericUpdateUsesResolvedReleaseTag(t *testing.T) {
 	}
 	download, install := runner.commands[0], runner.commands[1]
 	wantURL := "https://raw.githubusercontent.com/polter-dev/discord_terminal_presence/v2.3.4/install.sh"
-	wantDownloadArgs := []string{"--connect-timeout", "10", "--max-time", "300", "-fsSL", wantURL, "-o", download.Args[len(download.Args)-1]}
+	wantDownloadArgs := []string{"--proto", "=https", "--connect-timeout", "10", "--max-time", "300", "-fsSL", wantURL, "-o", download.Args[len(download.Args)-1]}
 	if download.Name != "curl" || !reflect.DeepEqual(download.Args, wantDownloadArgs) {
 		t.Fatalf("download command = %#v", download)
 	}
@@ -220,10 +221,10 @@ func TestPerformGenericUpdateUsesResolvedReleaseTag(t *testing.T) {
 	if install.Name != "sh" || len(install.Args) != 1 || !reflect.DeepEqual(install.Env, wantEnv) {
 		t.Fatalf("install command = %#v", install)
 	}
-	if install.Args[0] != download.Args[7] {
-		t.Fatalf("installer path = %q, downloaded path = %q", install.Args[0], download.Args[7])
+	if install.Args[0] != download.Args[9] {
+		t.Fatalf("installer path = %q, downloaded path = %q", install.Args[0], download.Args[9])
 	}
-	if _, err := os.Stat(download.Args[7]); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(download.Args[9]); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("temporary installer was not cleaned up: %v", err)
 	}
 }
@@ -1277,6 +1278,82 @@ func TestGitHubReleaseSourceOfflineResponses(t *testing.T) {
 				t.Fatalf("Latest() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestGitHubReleaseSourceFollowsOnlyHTTPSRedirects(t *testing.T) {
+	release := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"tag_name":"v9.9.9"}`)
+	})
+	secure := httptest.NewTLSServer(release)
+	defer secure.Close()
+	plain := httptest.NewServer(release)
+	defer plain.Close()
+
+	// The default client has no transport of its own, so it picks up this one.
+	original := http.DefaultTransport
+	http.DefaultTransport = secure.Client().Transport
+	defer func() { http.DefaultTransport = original }()
+
+	for _, tt := range []struct {
+		name, target, want string
+	}{
+		{name: "https", target: secure.URL, want: "v9.9.9"},
+		{name: "http", target: plain.URL},
+		{name: "loop"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, tt.target+"/latest", http.StatusFound)
+			}))
+			defer origin.Close()
+			got, err := GitHubReleaseSource{Endpoint: origin.URL}.Latest(context.Background(), "1.2.3")
+			if got != tt.want || (err == nil) != (tt.want != "") {
+				t.Fatalf("Latest() = (%q, %v), want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// The stub answers every download with a redirect to $REDIRECT_TARGET and, like
+// curl, refuses a plain HTTP target only when told to allow nothing but HTTPS.
+func TestGenericInstallerDownloadFollowsOnlyHTTPSRedirects(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the generic updater is not used on Windows")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(`#!/bin/sh
+case "$REDIRECT_TARGET $*" in
+	http://*" --proto =https "*) exit 1 ;;
+esac
+while [ "$1" != -o ]; do shift; done
+echo 'touch "$INSTALLER_RAN"' >"$2"
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", t.TempDir())
+
+	for name, update := range map[string]func() error{
+		"PerformUpdate": func() error {
+			return PerformUpdate(context.Background(), InstallGeneric, "v2.3.4", ExecRunner{}, nil, io.Discard, io.Discard)
+		},
+		"GenericCommand": func() error {
+			return exec.Command("sh", "-c", GenericCommand("v2.3.4")).Run()
+		},
+	} {
+		for target, wantRun := range map[string]bool{"https://cdn.invalid/": true, "http://cdn.invalid/": false} {
+			t.Run(name+" "+strings.TrimSuffix(target, "://cdn.invalid/"), func(t *testing.T) {
+				ran := filepath.Join(t.TempDir(), "ran")
+				t.Setenv("INSTALLER_RAN", ran)
+				t.Setenv("REDIRECT_TARGET", target)
+				err := update()
+				_, statErr := os.Stat(ran)
+				if (statErr == nil) != wantRun || (err == nil) != wantRun {
+					t.Fatalf("installer ran = %t, update error = %v, want run %t", statErr == nil, err, wantRun)
+				}
+			})
+		}
 	}
 }
 

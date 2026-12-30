@@ -131,7 +131,7 @@ func (s GitHubReleaseSource) Latest(ctx context.Context, version string) (string
 
 	client := s.Client
 	if client == nil {
-		client = &http.Client{Timeout: 2 * time.Second}
+		client = &http.Client{Timeout: 2 * time.Second, CheckRedirect: httpsRedirectsOnly}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -158,6 +158,18 @@ func (s GitHubReleaseSource) Latest(ctx context.Context, version string) (string
 		return "", errors.New("latest release has no tag_name")
 	}
 	return payload.TagName, nil
+}
+
+// httpsRedirectsOnly also restores the 10-redirect limit that setting
+// http.Client.CheckRedirect removes.
+func httpsRedirectsOnly(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing redirect to non-HTTPS URL %s", req.URL.Redacted())
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 func ensureJSONEOF(decoder *json.Decoder) error {
@@ -718,7 +730,7 @@ func GenericCommand(tag string) string {
 		return ""
 	}
 	return fmt.Sprintf(
-		`tmp=$(mktemp) && trap 'rm -f "$tmp"' EXIT HUP INT TERM && curl --connect-timeout `+curlConnectTimeout+` --max-time `+curlMaxTime+` -fsSL `+genericInstallerURL+` -o "$tmp" && test -s "$tmp" && TERMP_DOWNLOAD_CHANNEL=update VERSION=%s sh "$tmp"`,
+		`tmp=$(mktemp) && trap 'rm -f "$tmp"' EXIT HUP INT TERM && curl --proto '=https' --connect-timeout `+curlConnectTimeout+` --max-time `+curlMaxTime+` -fsSL `+genericInstallerURL+` -o "$tmp" && test -s "$tmp" && TERMP_DOWNLOAD_CHANNEL=update VERSION=%s sh "$tmp"`,
 		tag,
 		tag,
 	)
@@ -1094,6 +1106,7 @@ func curlDownloadCommand(url, destination string) Command {
 	return Command{
 		Name: "curl",
 		Args: []string{
+			"--proto", "=https", // also applies to redirects
 			"--connect-timeout", curlConnectTimeout,
 			"--max-time", curlMaxTime,
 			"-fsSL", url,

@@ -124,6 +124,62 @@ printf '%064d  %s\n' 0 "$1"
 	}
 }
 
+// The stub answers every download with a redirect to $REDIRECT_TARGET and, like
+// curl, refuses a plain HTTP target only when told to allow nothing but HTTPS.
+// The checksums come from the same target as the archive, so they match it.
+func TestInstallerDownloadsFollowOnlyHTTPSRedirects(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is not used on Windows")
+	}
+	for _, tt := range []struct {
+		name, target, version string
+		wantInstall           bool
+	}{
+		{name: "https", target: "https://cdn.invalid/", wantInstall: true},
+		{name: "https pinned", target: "https://cdn.invalid/", version: "v1.2.3", wantInstall: true},
+		{name: "http", target: "http://cdn.invalid/"},
+		{name: "http pinned", target: "http://cdn.invalid/", version: "v1.2.3"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			stubs, binDir := filepath.Join(root, "stubs"), filepath.Join(root, "bin")
+			for _, dir := range []string{stubs, binDir} {
+				if err := os.Mkdir(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeExecutable(t, stubs, "uname", "#!/bin/sh\n[ \"$1\" = -s ] && echo Linux || echo x86_64\n")
+			writeExecutable(t, stubs, "sha256sum", "#!/bin/sh\nprintf '%064d  %s\\n' 0 \"$1\"\n")
+			writeExecutable(t, stubs, "tar", "#!/bin/sh\ntouch \"$4/termp\"\n")
+			writeExecutable(t, stubs, "curl", `#!/bin/sh
+case "$REDIRECT_TARGET $*" in
+	http://*" --proto =https "*) exit 1 ;;
+esac
+while [ "$2" != -o ]; do shift; done
+case "$1" in
+	*/releases/latest) echo '"tag_name": "v1.2.3"' >"$3" ;;
+	*/checksums.txt) printf '%064d  termp_1.2.3_linux_amd64.tar.gz\n' 0 >"$3" ;;
+	*) echo archive >"$3" ;;
+esac
+`)
+			command := exec.Command("sh", "install.sh")
+			command.Env = append(os.Environ(),
+				"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"VERSION="+tt.version,
+				"BINDIR="+binDir,
+				"TMPDIR="+root,
+				"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
+				"REDIRECT_TARGET="+tt.target,
+			)
+			output, err := command.CombinedOutput()
+			_, statErr := os.Stat(filepath.Join(binDir, "termp"))
+			if (statErr == nil) != tt.wantInstall || (err == nil) != tt.wantInstall {
+				t.Fatalf("installed = %t, error = %v, want install %t:\n%s", statErr == nil, err, tt.wantInstall, output)
+			}
+		})
+	}
+}
+
 func TestInstallerWgetDownloadsAreBounded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is not used on Windows")
