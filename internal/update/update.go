@@ -210,7 +210,11 @@ type ExecRunner struct {
 }
 
 func (runner ExecRunner) Run(ctx context.Context, command Command, stdin io.Reader, stdout, stderr io.Writer) error {
-	cmd := exec.Command(command.Name, command.Args...)
+	name := command.Name
+	if name == "brew" {
+		name = brewExecutable()
+	}
+	cmd := exec.Command(name, command.Args...)
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -218,6 +222,25 @@ func (runner ExecRunner) Run(ctx context.Context, command Command, stdin io.Read
 		cmd.Env = mergedEnvironment(os.Environ(), command.Env)
 	}
 	return runUpdateCommand(ctx, cmd, runner.Interactive)
+}
+
+// brewExecutable falls back to the brew that owns the running executable: the
+// PATH launchd and systemd give a daemon has no Homebrew folder (#708).
+func brewExecutable() string {
+	if _, err := exec.LookPath("brew"); err == nil {
+		return "brew"
+	}
+	dir, err := GenericInstallDir()
+	if err != nil {
+		return "brew"
+	}
+	executable := filepath.Join(dir, "termp")
+	for prefix := dir; prefix != filepath.Dir(prefix); prefix = filepath.Dir(prefix) {
+		if isHomebrewInstall(executable, []string{prefix}) {
+			return filepath.Join(prefix, "bin", "brew")
+		}
+	}
+	return "brew"
 }
 
 func mergedEnvironment(base, overrides []string) []string {
