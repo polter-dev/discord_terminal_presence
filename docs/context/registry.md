@@ -23,7 +23,8 @@ wrapper classification, the promoted interpreter entrypoint, and the subcommand 
 The bound retains the exact prefix without splitting a UTF-8 rune; the detector delegates
 its eager field bounding to the same helper while preserving raw structured `Argv` for
 other consumers. Python and PyPy wrappers accept tightly anchored numeric version suffixes
-such as `python3.12`; interpreter-like prefixes such as `pythonish-tool` are not wrappers.
+such as `python3.12`, with a trailing `t` for free-threaded builds (`python3.14t`, #692);
+interpreter-like prefixes such as `pythonish-tool` are not wrappers.
 
 The entrypoint is the first argument after the runtime's own leading flags (#676): Gemini
 CLI relaunches itself as `node --max-old-space-size=N .../gemini`. `runtime_flags.go` lists,
@@ -31,7 +32,12 @@ per runtime, the flags that take a separate value (`-r module`, skipped with the
 the flags that mean there is no script (`-e code`, so nothing after them is a surface). An
 unlisted flag is taken to stand alone, so a missing value-taking flag would promote its value
 to entrypoint: add it to the table. Flags whose value is ambiguous end the search, because a
-miss is better than a false presence. Subcommands such as `deno run` and `bun run` are not
+miss is better than a false presence. Bun's `--config` is one, unless `=` attaches the value.
+A script or module can be attached to its short flag (`python -maider`, `php -f/x/tool`, #692), so
+`entrypoint` returns the text as well as the argv index. Node and Bun share a table with two
+differences: Node's `--check` only parses the script while Bun's still runs it, and in Node a
+single-dash word such as `-expose-gc` is one V8 flag, never bundled letters (`-pe` is the
+exception). `_` in a long flag's name is read as `-`, as Node does. Subcommands such as `deno run` and `bun run` are not
 flags and are still read as the entrypoint. The matcher reads at most `MaxMatchArgs` (8)
 argv entries, subcommand included; the detector's no-match memo keys on that constant.
 

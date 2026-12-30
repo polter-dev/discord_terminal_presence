@@ -14,17 +14,19 @@ const MaxMatchArgs = 8
 // script. Flags not listed stand alone. Short fields hold single letters.
 type runtimeFlags struct {
 	shortValue, shortNoScript string
-	shortScript               string // the next argument is the script or module
+	shortScript               string // the rest of the argument, or the next one, is the script or module
 	longValue, longNoScript   []string
 	longScript                string
+	longOptional              string // optional value: ends the search unless attached
+	v8Flags                   bool   // -word is one V8 flag, not bundled letters
 }
 
 var (
-	// Node and Bun share a list: a flag only one of them knows is an error in
-	// the other. From Node 22's option table and Bun's Arguments.rs. -c only
-	// checks syntax in Node and has an optional value in Bun, so it ends the
-	// search.
-	nodeFlags = runtimeFlags{
+	// Node and Bun share a list, apart from what nodeFlags adds: any other flag
+	// only one of them knows is an error in the other. From Node 22's option
+	// table and Bun's Arguments.rs. -c only checks syntax in Node and has an
+	// optional value in Bun, so it ends the search.
+	bunFlags = runtimeFlags{
 		shortValue: "rCdlFu", shortNoScript: "epc",
 		longValue: strings.Fields(`
 			--allow-fs-read --allow-fs-write --build-snapshot-config --conditions
@@ -53,8 +55,16 @@ var (
 			--trace-require-module --tsconfig-override --unhandled-rejections
 			--use-largepages --user-agent --v8-pool-size --watch-kill-signal
 			--watch-path`),
-		longNoScript: []string{"--config", "--eval", "--print", "--run"},
+		longNoScript: []string{"--eval", "--print", "--run"},
+		longOptional: "--config",
 	}
+	// Bun runs the script after --check; Node only parses it.
+	nodeFlags = func() runtimeFlags {
+		f := bunFlags
+		f.longNoScript = append([]string{"--check"}, f.longNoScript...)
+		f.v8Flags = true
+		return f
+	}()
 	denoFlags = runtimeFlags{
 		shortValue: "cL",
 		longValue: strings.Fields(`
@@ -85,7 +95,7 @@ var (
 )
 
 var toolInterpreters = map[string]runtimeFlags{
-	"bun":    nodeFlags,
+	"bun":    bunFlags,
 	"deno":   denoFlags,
 	"node":   nodeFlags,
 	"nodejs": nodeFlags,
@@ -94,7 +104,7 @@ var toolInterpreters = map[string]runtimeFlags{
 	"ruby":   rubyFlags,
 }
 
-var pythonInterpreterPattern = regexp.MustCompile(`^(python|pypy)(\d+(\.\d+)*)?$`)
+var pythonInterpreterPattern = regexp.MustCompile(`^(python|pypy)(\d+(\.\d+)*t?)?$`) // t: free-threaded build
 
 func toolInterpreterFlags(candidate string) (runtimeFlags, bool) {
 	name := strings.ToLower(normalizeName(candidate))
@@ -105,35 +115,45 @@ func toolInterpreterFlags(candidate string) (runtimeFlags, bool) {
 	return flags, ok
 }
 
-// entrypointIndex returns the index of the script or module argv runs, or 0
-// when it runs none, such as inline code. It only steps over leading flags, and
-// leaves room for the subcommand within MaxMatchArgs.
-func (f runtimeFlags) entrypointIndex(argv []string) int {
-	at := func(i int) int {
+// entrypoint returns the script or module argv runs and the index of the
+// argument that holds it, or 0 when it runs none, such as inline code. It only
+// steps over leading flags, and leaves room for the subcommand within
+// MaxMatchArgs.
+func (f runtimeFlags) entrypoint(argv []string) (string, int) {
+	at := func(i int) (string, int) {
 		if i < min(len(argv), MaxMatchArgs-1) {
-			return i
+			return BoundIdentityField(argv[i]), i
 		}
-		return 0
+		return "", 0
 	}
-	for i := 1; at(i) != 0; i++ {
-		arg := BoundIdentityField(argv[i])
+	for i := 1; ; i++ {
+		arg, index := at(i)
+		if index == 0 {
+			return "", 0
+		}
 		if arg == "--" {
 			return at(i + 1)
 		}
 		if len(arg) < 2 || arg[0] != '-' {
-			return i
+			return arg, i
 		}
 		if strings.HasPrefix(arg, "--") {
 			name, _, attached := strings.Cut(arg, "=")
+			name = strings.ReplaceAll(name, "_", "-") // Node accepts either
 			switch {
-			case slices.Contains(f.longNoScript, name), attached && name == f.longScript:
-				return 0
+			case slices.Contains(f.longNoScript, name),
+				attached && name == f.longScript,
+				!attached && name == f.longOptional:
+				return "", 0
 			case attached:
 			case name == f.longScript:
 				return at(i + 1)
 			case slices.Contains(f.longValue, name):
 				i++
 			}
+			continue
+		}
+		if f.v8Flags && len(arg) > 2 && arg != "-pe" { // Node's only bundle
 			continue
 		}
 		// Short flags can be bundled, as in python -Im module.
@@ -144,12 +164,12 @@ func (f runtimeFlags) entrypointIndex(argv []string) int {
 			case strings.ContainsRune("=.:/", letter): // attached value, as in -R=path
 				break letters
 			case strings.ContainsRune(f.shortNoScript, letter):
-				return 0
+				return "", 0
 			case strings.ContainsRune(f.shortScript, letter):
 				if last {
 					return at(i + 1)
 				}
-				return 0
+				return arg[j+2:], i // attached, as in python -mmodule
 			case strings.ContainsRune(f.shortValue, letter):
 				if last {
 					i++
@@ -158,5 +178,4 @@ func (f runtimeFlags) entrypointIndex(argv []string) int {
 			}
 		}
 	}
-	return 0
 }

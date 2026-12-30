@@ -72,3 +72,57 @@ func TestMatchProcessRuntimeFlagsBeforeEntrypoint(t *testing.T) {
 		}
 	}
 }
+
+// TestMatchProcessRuntimeFlagForms covers #692: spellings of runtime flags that
+// the runtimes accept and the parser misread.
+func TestMatchProcessRuntimeFlagForms(t *testing.T) {
+	reg, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		argv []string
+		want string
+	}{
+		// Python takes a module attached to -m, alone or at the end of a bundle.
+		{[]string{"python3", "-maider"}, "aider"},
+		{[]string{"python3", "-Imaider", "--model", "x"}, "aider"},
+		{[]string{"python3", "-mhttp.server", "aider"}, ""},
+		{[]string{"python3", "-mclaude", "chat"}, "claude-code"},
+		{[]string{"python3", "-mclaude", "daemon"}, ""},
+		{[]string{"/home/me/.hermes/hermes-agent/venv/bin/python", "-mpytest", "tests"}, ""},
+		{[]string{"php", "-f/opt/homebrew/bin/gemini"}, "gemini-cli"},
+
+		// Free-threaded Python has a t after its version.
+		{[]string{"python3.14t", "-m", "aider"}, "aider"},
+		{[]string{"python3t", "/usr/local/bin/pgcli"}, "pgcli"},
+		{[]string{`C:\Python314\python3.14t.exe`, "-maider"}, "aider"},
+		{[]string{"pythont", "/usr/bin/ranger"}, ""},
+
+		// An attached --config value leaves the script unambiguous; a separate one does not.
+		{[]string{"bun", "--config=bunfig.toml", "/home/me/.bun/bin/omp"}, "oh-my-pi"},
+		{[]string{"bun", "--config=/x/omp", "/srv/app.ts"}, ""},
+		{[]string{"bun", "--config", "/home/me/.bun/bin/omp"}, ""},
+
+		// Node only parses the script. Bun type checks it, then runs it.
+		{[]string{"bun", "--check", "/opt/homebrew/bin/gemini"}, "gemini-cli"},
+		{[]string{"node", "--check", "/opt/homebrew/bin/gemini"}, ""},
+		{[]string{"node", "-c", "/opt/homebrew/bin/gemini"}, ""},
+
+		// Node reads _ as - in a long flag's name.
+		{[]string{"node", "--input_type", "module", "/opt/homebrew/bin/gemini"}, "gemini-cli"},
+		{[]string{"node", "--env_file", "/x/gemini", "/srv/app.js"}, ""},
+
+		// Node has no short bundles but -pe: the rest are V8 flags. Bun has bundles.
+		{[]string{"node", "-expose-gc", "/opt/homebrew/bin/gemini"}, "gemini-cli"},
+		{[]string{"nodejs", "-prof", "/opt/homebrew/bin/gemini"}, "gemini-cli"},
+		{[]string{"node", "-pe", "1", "/opt/homebrew/bin/gemini"}, ""},
+		{[]string{"node", "-expose-gc", "-e", "1", "gemini"}, ""},
+		{[]string{"bun", "-be", "1", "/opt/homebrew/bin/gemini"}, ""},
+	} {
+		tool, ok := reg.MatchProcess(ProcessInfo{Name: tt.argv[0], Argv0: tt.argv[0], Argv: tt.argv, Cmdline: strings.Join(tt.argv, " ")})
+		if tool.ID != tt.want {
+			t.Errorf("argv %q: got (%q, %v), want %q", tt.argv, tool.ID, ok, tt.want)
+		}
+	}
+}

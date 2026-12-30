@@ -527,11 +527,12 @@ func processMatchIdentity(process ProcessInfo) ([]string, string) {
 
 	entrypointIndex := 0
 	if flags, ok := toolInterpreterFlags(BoundIdentityField(argv[0])); ok {
-		entrypointIndex = flags.entrypointIndex(argv)
+		var entrypoint string
+		entrypoint, entrypointIndex = flags.entrypoint(argv)
 		if entrypointIndex == 0 {
 			return identities, ""
 		}
-		identities = uniqueNonEmpty(append(identities, BoundIdentityField(argv[entrypointIndex]))...)
+		identities = uniqueNonEmpty(append(identities, entrypoint)...)
 	}
 
 	subcommandIndex := entrypointIndex + 1
