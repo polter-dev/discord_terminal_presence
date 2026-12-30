@@ -219,6 +219,62 @@ func TestModelAcceptsValidDurationEdit(t *testing.T) {
 	}
 }
 
+func TestModelCtrlCQuitsWhileEditingTextField(t *testing.T) {
+	// #694: ctrl+c must force-quit from every text field, dropping both the
+	// half-typed value and earlier unsaved changes without a save or a prompt.
+	saveCalls := 0
+	model := NewSettingsModel(config.Default(), nil, nil, func(config.Config) error {
+		saveCalls++
+		return nil
+	}, nil)
+	model.cfg.Enabled = !model.cfg.Enabled // unsaved change made before the edit
+	before := model.Config()
+
+	fields := 0
+	for i, category := range model.columns[0].rows {
+		if category.kind != rowCategory {
+			continue
+		}
+		start := model
+		start.columns = append([]settingsColumn(nil), model.columns...)
+		start.columns[0].cursor = i
+		updated, _ := start.Update(key("enter"))
+		opened := updated.(Model)
+		for j, field := range opened.columns[len(opened.columns)-1].rows {
+			if field.kind != rowText {
+				continue
+			}
+			fields++
+			t.Run(category.label+"/"+field.label, func(t *testing.T) {
+				editing := opened
+				editing.columns = append([]settingsColumn(nil), opened.columns...)
+				editing.columns[len(editing.columns)-1].cursor = j
+				updated, _ := editing.Update(key("enter"))
+				updated, _ = updated.(Model).Update(key("9"))
+				editing = updated.(Model)
+				if editing.editing < 0 {
+					t.Fatal("text field did not open for editing")
+				}
+
+				updated, cmd := editing.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+				got := updated.(Model)
+				if !got.quitting || cmd == nil {
+					t.Fatalf("ctrl+c while editing: quitting=%v, cmd==nil?=%v, editing=%d; want an immediate quit", got.quitting, cmd == nil, got.editing)
+				}
+				if _, ok := cmd().(tea.QuitMsg); !ok {
+					t.Fatal("ctrl+c while editing did not return tea.Quit")
+				}
+				if got.confirm != nil || saveCalls != 0 || !reflect.DeepEqual(got.Config(), before) {
+					t.Fatalf("ctrl+c while editing prompted, saved, or applied the edit: confirm=%v saves=%d", got.confirm != nil, saveCalls)
+				}
+			})
+		}
+	}
+	if fields == 0 {
+		t.Fatal("no text fields found")
+	}
+}
+
 func TestModelNavigationStaysInFocusedColumnAndBackClosesIt(t *testing.T) {
 	model := NewSettingsModel(config.Default(), nil, nil, nil, nil)
 	model = openCategory(t, model, "Global")
