@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -519,10 +520,21 @@ var titleArgument = regexp.MustCompile(`\s+(?:/|-\S|\S*(?:://|=))`)
 func splitProcessTitle(process ProcessInfo) ProcessInfo {
 	title := strings.TrimSpace(process.Argv0)
 	loc := titleArgument.FindStringIndex(title)
-	if loc == nil {
+	// A folder such as "Code -old" looks the same in an untouched argv0, but
+	// setproctitle blanks the other entries and the title starts with the program.
+	if loc == nil || (len(process.Argv) > 1 && strings.Join(process.Argv[1:], "") != "") {
 		return process
 	}
-	program, rest := title[:loc[0]], title[loc[0]:]
+	program := title[:loc[0]]
+	for !sameProgram(program, cmp.Or(process.Exe, process.Name)) {
+		// A relative script path has no mark, so it can still follow the program.
+		space := strings.LastIndex(program, " ")
+		if space < 0 {
+			return process
+		}
+		program = program[:space]
+	}
+	rest := title[len(program):]
 	if normalizeName(process.Name) == normalizeName(title) {
 		process.Name = program // macOS takes a long name from argv0.
 	}
@@ -550,6 +562,13 @@ func splitProcessTitle(process ProcessInfo) ProcessInfo {
 	}
 	process.Argv = append(append(process.Argv[:index:index], tail[:end]), strings.Fields(tail[end:])...)
 	return process
+}
+
+// sameProgram reports whether one program name starts with the other, as python
+// and python3.12 do, or "nginx: master process" and nginx.
+func sameProgram(a, b string) bool {
+	a, b = strings.ToLower(normalizeName(a)), strings.ToLower(normalizeName(b))
+	return a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
 }
 
 func processIdentityForMatch(process ProcessInfo) processIdentity {

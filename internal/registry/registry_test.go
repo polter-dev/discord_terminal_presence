@@ -989,6 +989,40 @@ func TestMatchProcessIgnoresArgumentsInJoinedTitle(t *testing.T) {
 	}
 }
 
+// TestMatchProcessKeepsUntouchedArgvWithTitleLikePath covers paths that look
+// like a joined title but belong to a process that never changed its title (#690).
+func TestMatchProcessKeepsUntouchedArgvWithTitleLikePath(t *testing.T) {
+	const python = "/opt/python/bin/python3.12"
+	reg, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name, exe string
+		argv      []string
+		want      string
+	}{
+		{"python3.12", python, []string{"/w/Code -old/venv/bin/python", "/w/Code -old/venv/bin/aider"}, "aider"},
+		{"python3.12", python, []string{"/w/Code (v=2)/venv/bin/python", "/w/Code (v=2)/venv/bin/aider"}, "aider"},
+		{"python3.12", python, []string{"/w/python -old/venv/bin/python", "/w/python -old/venv/bin/aider"}, "aider"},
+		{"python3.12", python, []string{"/w/task -old/venv/bin/python", "app.py"}, ""},
+
+		// Without arguments, only the executable tells a path from a title.
+		{"python3.12", python, []string{"/w/task -old/venv/bin/python"}, ""},
+		{"server", "/w/task -old/bin/server", []string{"/w/task -old/bin/server"}, ""},
+		{"vim.basic", "/usr/bin/vim.basic", []string{"/w/task -old/bin/vim"}, "vim"},
+		{"vim.basic", "/usr/bin/vim.basic", []string{"/w/node -old/bin/vim"}, "vim"},
+	} {
+		tool, ok := reg.MatchProcess(ProcessInfo{
+			Name: tt.name, Exe: tt.exe, Argv0: tt.argv[0], Argv: tt.argv, Cmdline: strings.Join(tt.argv, " "),
+		})
+		if tool.ID != tt.want {
+			t.Errorf("exe %q argv %q: got (%q, %v), want %q", tt.exe, tt.argv, tool.ID, ok, tt.want)
+		}
+	}
+}
+
 // TestMatchProcessKeepsSpacedArgv0Whole covers #687: the detector joins argv
 // into Cmdline without quotes, so its first word can be part of a directory name.
 func TestMatchProcessKeepsSpacedArgv0Whole(t *testing.T) {

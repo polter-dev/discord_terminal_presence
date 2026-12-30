@@ -51,12 +51,18 @@ tool entrypoints without turning a runtime process into a false positive.
 
 A program that calls `setproctitle` leaves its whole command line in argv0 and blanks the other
 entries, so a database called `task` at the end of a pgcli URI named the process (#690).
-`splitProcessTitle` runs first and turns such a title back into argv, for every program: the
+`splitProcessTitle` runs first and turns such a title back into argv, for every program. The
 program ends before the first word that is an absolute path, a flag, a URI or `key=value`. Under a
 language runtime the script path then ends at the first space after its last slash. Later words
-are not surfaces, so a custom regex cannot match an argument through the title either. A joined
-title with none of those words, such as `python3 venv/bin/pgcli claude`, cannot be told apart from
-a path with spaces and is still matched whole.
+are not surfaces, so a custom regex cannot match an argument through the title either.
+
+A folder such as `Code -old` or `Code (v=2)` puts the same marks in an untouched argv0. A title is
+therefore split only when every other argv entry is blank and the program's name and the
+executable's (or the process name, if the executable is unknown) start alike, as `python` and
+`python3.12` do. Limits: a title whose program is named unlike its executable, and one with none of
+those marks, such as `python3 venv/bin/pgcli claude`, are matched whole, as before #690. A process
+without arguments in a folder that starts like its own executable, such as `task -old/bin/t` running
+`t`, is still split and named after the folder.
 
 `MatchProcess` derives shell-interpreter status, identity surfaces, and the immediate
 subcommand once per process before walking the tool catalog (#588). This is per-call work,
