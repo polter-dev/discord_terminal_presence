@@ -84,6 +84,7 @@ INSTALLER
 				"DISCORD_IPC_PATH=" + filepath.Join(root, "no-discord"), "XDG_RUNTIME_DIR=" + mkdir("run"),
 				"XDG_CONFIG_HOME=" + filepath.Join(root, "config"), "XDG_CACHE_HOME=" + filepath.Join(root, "cache"),
 				"XDG_STATE_HOME=" + mkdir("state"), "XDG_DATA_HOME=" + mkdir("data"),
+				replacedPIDEnv + "=1", // stale, never the daemon's PID (issue #826)
 			}
 			command := func(args ...string) *exec.Cmd {
 				cmd := exec.Command(termp, args...)

@@ -450,7 +450,11 @@ detected or the featured tool's ID changes, whichever comes first.
 - *PID handling:* the PID file stays in place through the exec, so there is no gap for a
   concurrent `termp start` or `stop`. `TERMP_REPLACED_PID` tells the new process that a file
   naming its own PID is its own; it drops the file and writes a new one with a new
-  `started_at`. No executable path is compared. `discord.json` also survives and names the
+  `started_at`. No executable path is compared. The variable replaces any inherited one
+  (`replacementEnv`) and `dropReplacedPIDFile` unsets it on every start, so a stale value
+  cannot make the restarted daemon refuse itself and children never see it (#826). The file
+  must also name this process, so a stale value equal to a reused PID frees no live daemon's
+  file. `discord.json` also survives and names the
   same PID, so `knownDaemonRecord` ignores a state that names the current process.
 - *When it cannot go ahead* (exec fails, or another daemon owns the PID file): `start` calls
   `run` a second time on the old code, with restarts off for that process. Everything `run`
