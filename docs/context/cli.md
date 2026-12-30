@@ -176,7 +176,9 @@ without failing (#664). A failure to resolve the executable at all still fails s
 works on either side of it. The bash, zsh and fish scripts offer `-v`/`--verbose` only
 after commands that accept it, each from its own hand-written list;
 `TestFishCompletionOffersVerboseOnlyWhereAccepted` checks the fish list against what the
-commands actually parse (#696).
+commands actually parse (#696). After `termp completion`, and `termp completion
+uninstall`, all three scripts stop offering `-v`/`--verbose` once a shell name stands
+before the cursor, because the command rejects flags there; `-h`/`--help` stays (#710).
 
 Plain `termp uninstall` remains the start-at-login removal alias and points users to
 `termp uninstall --all`. Full uninstall confirms unless `--yes` is supplied, stops and
