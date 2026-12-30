@@ -180,11 +180,24 @@ commands actually parse (#696). After `termp completion`, and `termp completion
 uninstall`, all three scripts stop offering `-v`/`--verbose` once a shell name stands
 before the cursor, because the command rejects flags there; `-h`/`--help` stays (#710).
 The words follow the same rule: after a shell name nothing but `-h`/`--help` is offered,
-and after `uninstall` the shell names but not `uninstall` again (#773,
-`TestCompletionOffersOnlyWordsTheCommandAccepts`, which evaluates the fish conditions in Go
-because no CI job runs fish). A `-h`/`--help` already typed does not change the offers: the
-command then prints help and exits 0 whatever else is on the line. The fish script still
-offers `--all`, `--yes` and `--force` after `termp completion uninstall` (#711).
+and after `uninstall` the shell names but not `uninstall` again (#773). A `-h`/`--help`
+already typed does not change the offers: the command then prints help and exits 0 whatever
+else is on the line. The fish script still offers `--all`, `--yes` and `--force` after
+`termp completion uninstall` (#711).
+
+`TestCompletionOffersOnlyWordsTheCommandAccepts` holds one table of cursor positions (the
+top level, `uninstall`, `start` and the `completion` forms) and checks every script against
+it. Its `bash` and `zsh` subtests call the generated function in the real shell; zsh skips
+the top level, whose `_arguments` needs a live completion. Its `fish` subtest builds termp,
+runs `termp completion fish | source` in a real fish and asks `complete -C '<line>'` (#803);
+`fish_conditions` evaluates the same script in Go, so it also runs without fish. Words fish
+offers wrongly today are listed in `fishKnownFailures`; the test fails once one is no longer
+offered, so the fix for #711 removes that line. A shell that is not installed is skipped,
+unless `TERMP_REQUIRE_SHELL` names it: the Linux `Test` job in `ci.yml` installs the
+distribution's fish and sets that to `fish`. Each OS's `Test` job repeats this one test with
+`-v`, so the log shows which shells ran and what they offered. Windows skips all three real
+shells. To run it locally with fish installed:
+`TERMP_REQUIRE_SHELL=fish go test ./cmd/termp -run TestCompletionOffersOnlyWordsTheCommandAccepts -v`.
 
 Plain `termp uninstall` remains the start-at-login removal alias and points users to
 `termp uninstall --all`. Full uninstall confirms unless `--yes` is supplied, stops and

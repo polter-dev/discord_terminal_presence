@@ -21,6 +21,9 @@ jobs:
           - ubuntu-latest
           - windows-latest
           - macos-latest
+    env:
+      # Fails the completion tests, instead of skipping them, when fish is missing.
+      TERMP_REQUIRE_SHELL: ${{ matrix.os == 'ubuntu-latest' && 'fish' || '' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -37,8 +40,19 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Install fish
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fish
+          fish --version
+
       - name: Test
         run: go test ./... -count=1
+
+      # Verbose, so the log shows which shells ran and what each one offered.
+      - name: Completion in real shells
+        run: go test ./cmd/termp -run '^TestCompletionOffersOnlyWordsTheCommandAccepts$' -v -count=1
 
   race:
     name: Race detector
