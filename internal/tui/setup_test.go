@@ -266,6 +266,23 @@ func TestSetupCompletionChoiceIsExplicitDefaultOffAndInstallsOnConfirm(t *testin
 	}
 }
 
+// The activation note holds a line to copy, so it must not be joined to the
+// installed path or to the note's other lines (#772).
+func TestSetupSummaryKeepsCompletionNoteOnItsOwnLines(t *testing.T) {
+	model := NewSetupModel(config.Default(), nil, nil, nil, nil).WithCompletion(
+		"bash", "/tmp/termp", "Add this line:\nsource /tmp/termp",
+		func() ([]string, error) { return []string{"/tmp/termp"}, nil },
+	)
+	model.choices[model.completionChoice].value = true
+	_, cmd := model.startApply()
+	updated, _ := model.Update(cmd())
+
+	want := "Completion: installed: /tmp/termp\nAdd this line:\nsource /tmp/termp\n"
+	if got := updated.(SetupModel).summary(); !strings.Contains(got, want) {
+		t.Fatalf("setup summary does not contain %q:\n%s", want, got)
+	}
+}
+
 func TestSetupCompletionFailureReportsPartialSuccessAndAdoptsPersistedConfig(t *testing.T) {
 	original := config.Default()
 	var persisted config.Config
@@ -428,7 +445,8 @@ func TestSetupViewSanitizesExternallyDerivedOutput(t *testing.T) {
 	for _, want := range []string{
 		"Config: /tmp/config.toml",
 		"Autostart: installed",
-		"Completion: installed: /tmp/completionrestart shell",
+		"Completion: installed: /tmp/completion",
+		"\nrestart shell",
 	} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("setup summary missing sanitized output %q:\n%s", want, view)

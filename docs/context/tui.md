@@ -82,6 +82,8 @@ breaks only at the terminal edge, so it can still be copied (#738).
 The setup error banner and the applied summary wrap to the terminal width too, and skip
 setup's `MaxHeight` clip, because their last lines say what to do next (`--force`,
 `termp start`). In a terminal too short for them, Bubble Tea drops the top lines (#738).
+The summary renders the completion result line by line, because `renderTerminalText` strips
+newlines and would join the activation note to the installed path (#772).
 
 `RenderCard` does no I/O and never renders a raw asset URL. The card title is the large
 image text, then `activity.Name`, then "unknown tool". The middle step matters with

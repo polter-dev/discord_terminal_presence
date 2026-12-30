@@ -2,8 +2,10 @@ package completioninstall
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -217,8 +219,43 @@ func TestZshNoteDoesNotModifyRCFile(t *testing.T) {
 	if got := Note("zsh"); got != "If needed, add `fpath=(~/.zsh/completions $fpath)` to ~/.zshrc before compinit." {
 		t.Fatalf("Note(zsh) = %q", got)
 	}
-	if got := Note("bash"); got != "" {
-		t.Fatalf("Note(bash) = %q, want empty", got)
+}
+
+// The line setup tells a bash user to add has to load the installed file in
+// whatever bash the host ships (3.2 on macOS, 5 on Linux), and has to stay
+// silent once termp uninstall has removed that file (#772).
+func TestBashNoteLineLoadsInstalledCompletion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("setup installs bash completion for Unix login shells")
+	}
+	home := t.TempDir()
+	homeDir := func() (string, error) { return home, nil }
+	if _, err := Install("bash", "complete -W start termp\n", homeDir); err != nil {
+		t.Fatal(err)
+	}
+	note := Note("bash")
+	line := note[strings.LastIndex(note, "\n")+1:]
+	if err := os.WriteFile(filepath.Join(home, ".bash_profile"), []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loginShell := func(command string) string {
+		cmd := exec.Command("/bin/bash", "-l", "-c", command)
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("note %q: new login bash: %v\n%s", note, err, out)
+		}
+		return string(out)
+	}
+
+	if got := loginShell("complete -p termp"); !strings.Contains(got, "termp") {
+		t.Fatalf("complete -p termp = %q", got)
+	}
+	if _, err := Uninstall("bash", homeDir); err != nil {
+		t.Fatal(err)
+	}
+	if got := loginShell("true"); got != "" {
+		t.Fatalf("new login bash after uninstall printed %q", got)
 	}
 }
 

@@ -127,7 +127,15 @@ func UninstallAll(homeDir HomeDirFunc) ([]string, error) {
 
 // Note returns shell-specific activation guidance. No shell rc file is edited.
 func Note(shell string) string {
-	if shell == "zsh" {
+	switch shell {
+	case "bash":
+		// The line to add stands alone and fits 80 columns, so it can be copied whole.
+		// 2>/dev/null keeps new shells quiet after termp uninstall removes the file.
+		return "Bash loads this file by itself only through the bash-completion 2 package.\n" +
+			"macOS's built-in bash cannot use that package. Without it, add this line to\n" +
+			"~/.bash_profile (macOS) or ~/.bashrc (Linux), then open a new terminal:\n" +
+			"source ~/.local/share/bash-completion/completions/termp 2>/dev/null"
+	case "zsh":
 		return "If needed, add `fpath=(~/.zsh/completions $fpath)` to ~/.zshrc before compinit."
 	}
 	return ""

@@ -521,8 +521,11 @@ func (m SetupModel) summary() string {
 	b.WriteString(renderTerminalText(lipgloss.NewStyle(), "Autostart: "+m.autostart))
 	b.WriteByte('\n')
 	if m.completion != "" {
-		b.WriteString(renderTerminalText(lipgloss.NewStyle(), "Completion: "+m.completion))
-		b.WriteByte('\n')
+		// Rendering strips newlines, so the activation note is rendered line by line.
+		for _, line := range strings.Split("Completion: "+m.completion, "\n") {
+			b.WriteString(renderTerminalText(lipgloss.NewStyle(), line))
+			b.WriteByte('\n')
+		}
 	}
 	b.WriteString("Run now: termp start\n\n")
 	b.WriteString("You can disable autostart later with `termp uninstall`; re-run setup or edit config to change these choices.\n")
