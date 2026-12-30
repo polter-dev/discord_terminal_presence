@@ -184,13 +184,15 @@ and after `uninstall` the shell names but not `uninstall` again (#773). A `-h`/`
 already typed does not change the offers: the command then prints help and exits 0 whatever
 else is on the line. The fish script offers `--all`, `--yes` and `--force` after `termp
 uninstall` and `termp autostart uninstall`, which run the same action, but not after `termp
-completion uninstall` (#711).
+completion uninstall` (#711). After an `autostart` action, bash and zsh offer that action's
+own flags and no action word; like `completion`, they look only at the words before the
+cursor (#816).
 
 `TestCompletionOffersOnlyWordsTheCommandAccepts` holds one table of cursor positions
-(the top level, `uninstall`, `autostart uninstall`, `start` and the `completion` forms)
+(the top level, `uninstall`, `start` and the `autostart` and `completion` forms)
 and checks every script against it. Its `bash` and `zsh` subtests call the generated
 function in the real shell; zsh skips the top level, whose `_arguments` needs a live
-completion, and both skip `autostart uninstall`, whose flags their scripts do not offer.
+completion.
 Its `fish` subtest builds termp, runs `termp completion fish | source` in a real fish
 and asks `complete -C '<line>'` (#803); `fish_conditions` evaluates the same script in
 Go, so it also runs without fish. A shell that is not installed is skipped, unless
