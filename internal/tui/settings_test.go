@@ -612,6 +612,35 @@ func TestModelPinSearchRanksMatchTiers(t *testing.T) {
 	})
 }
 
+// #739: the typo limit counted UTF-8 bytes, so a two-character query was allowed enough
+// edits to match any short name.
+func TestModelPinSearchTypoLimitCountsCharacters(t *testing.T) {
+	builtins, err := registry.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := append(builtins.Tools(), registry.Tool{ID: "custom", DisplayName: "日本語"})
+
+	for _, tc := range []struct {
+		name, query string
+		want        []string
+	}{
+		{"two characters, no match", "設定", []string{}},
+		{"three characters, exact", "日本語", []string{"custom"}},
+		{"three characters, one typo", "日本吾", []string{"custom"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := NewSettingsModel(config.Default(), tools, nil, nil, nil)
+			model = openCategory(t, model, "Pin Specific Tool")
+			updated, _ := model.Update(key("enter"))
+			model = typeSearch(t, updated.(Model), tc.query)
+			if got := resultIDs(model); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("search %q results = %v, want %v", tc.query, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestModelViewNeverExceedsNarrowTerminalWidth(t *testing.T) {
 	tools := []registry.Tool{
 		{ID: "claude-code", DisplayName: "Claude Code", Match: registry.MatchSpec{Name: "claude"}},

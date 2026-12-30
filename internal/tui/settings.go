@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -915,11 +916,12 @@ func fuzzyScore(query, candidate string) (int, bool) {
 		return 3000 + gaps, true
 	}
 	distance := levenshteinDistance(query, candidate)
+	queryLength := utf8.RuneCountInString(query) // levenshteinDistance counts runes too
 	maxDistance := 1
-	if len(query) >= 5 {
+	if queryLength >= 5 {
 		maxDistance = 2
 	}
-	if len(query) >= 9 {
+	if queryLength >= 9 {
 		maxDistance = 3
 	}
 	if distance <= maxDistance {
