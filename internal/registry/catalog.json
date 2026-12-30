@@ -173,7 +173,7 @@
     "display_name": "Hermes Agent",
     "match": {
       "regex": "(^|/)\\.?hermes/tools/python-[^/]+/(bin/)?python[\\d.]*(\\.exe)?$|(^|/)hermes-agent/([^/]+/)*bin/hermes(\\.exe)?$|/(tools|venvs|\\.hermes)/hermes-agent/(venv/)?bin/python[\\d.]*$",
-      "ignore_runtime_exe": true
+      "runtime_exe_entrypoints": ["hermes", "hermes_cli.main"]
     },
     "exclude": "^[^-].*\\.py$|^([^-].*/|/)?(pytest|unittest|aider)(\\.exe)?$",
     "icon_slug": "hermesagent",
