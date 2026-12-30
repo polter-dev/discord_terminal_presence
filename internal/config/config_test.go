@@ -2397,40 +2397,94 @@ image_url = "https://example.test/mine.png"
 	}
 }
 
+// reloadDuringRewrite reloads while another program rewrites the config in
+// place: the file is already truncated when Reload starts, and the content
+// arrives just before a chosen read of that reload. Counting reads, not
+// sleeping, fixes the order (#819). enabled must never change, and a reload
+// after the write must load the new content. afterBlank is the scan interval
+// once a reload has seen nothing but a blank file.
+func reloadDuringRewrite(t *testing.T, before, after string, wantEnabled bool, afterBlank string) {
+	const lastRead = reloadSettleAttempts + 1
+	for _, tc := range []struct {
+		name         string
+		writeBefore  int // the read since the truncation that first sees the content
+		wantInterval string
+	}{
+		{"before the first read", 1, "9s"}, // a finished save, so it applies at once
+		{"after one blank read", 2, "7s"},
+		{"after two blank reads", 3, "7s"},
+		{"before the last read", lastRead, "7s"},
+		{"after the reload", lastRead + 1, afterBlank}, // before the second reload's first read
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "config.toml")
+			writeConfig(t, path, before)
+			var file *os.File // set once truncated
+			reads := 0        // since the truncation
+			snapshot := func(p string) fileSnapshot {
+				if file != nil {
+					if reads++; reads == tc.writeBefore {
+						if _, err := file.WriteString(after); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return snapshotConfigFile(p)
+			}
+			// The hour keeps a held loosening from expiring during the test.
+			manager := newManagerPathWithHorizon(path, snapshot, time.Now, time.Sleep, time.Hour)
+			defer manager.Close()
+
+			assertCurrent := func(stage, wantInterval string) {
+				t.Helper()
+				cfg, err := manager.Current()
+				if err != nil {
+					t.Fatalf("Current() %s: error = %v", stage, err)
+				}
+				if cfg.Enabled != wantEnabled {
+					t.Fatalf("enabled = %t %s, want %t", cfg.Enabled, stage, wantEnabled)
+				}
+				if cfg.ScanInterval != wantInterval {
+					t.Fatalf("scan interval = %q %s, want %q", cfg.ScanInterval, stage, wantInterval)
+				}
+			}
+
+			assertCurrent("at startup", "7s")
+			file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+
+			if err := manager.Reload(); err != nil {
+				t.Fatalf("Reload during the rewrite returned error: %v", err)
+			}
+			assertCurrent("after the reload during the rewrite", tc.wantInterval)
+			if want := min(tc.writeBefore, lastRead); reads < want {
+				t.Fatalf("Reload stopped after %d reads, want at least %d", reads, want)
+			}
+
+			// In production the write's own event triggers this reload.
+			if err := manager.Reload(); err != nil {
+				t.Fatalf("Reload after the rewrite returned error: %v", err)
+			}
+			assertCurrent("after the finished rewrite", "9s")
+		})
+	}
+}
+
 // TestManagerReloadRejectsChangingNonAtomicTruncationWindow is the #410
 // regression: a
 // non-atomic save (truncate, then write the final content after a delay)
 // produces a transient empty file that parses as valid TOML. A reload that
 // fires during that window must not adopt the transient defaults as
-// last-good. Because the provisional snapshot changes during the settle
-// budget, this reload is a no-op; the write completion's fsnotify event
-// triggers a later reload of the final content.
+// last-good. If the provisional snapshot changes during the settle
+// budget, the reload is a no-op; the write completion's fsnotify event
+// triggers a later reload of the final content. A file that stays blank for
+// the whole budget counts as deliberately emptied.
 func TestManagerReloadRejectsChangingNonAtomicTruncationWindow(t *testing.T) {
-	path := withConfigHome(t)
-	// enabled is stated explicitly so construction certifies presence-on
-	// immediately (#548); this test is about reload behavior, not about the
-	// constructor's ambiguity handling.
-	writeConfig(t, path, "enabled = true\nscan_interval = \"7s\"\n")
-	manager := NewManagerPath(path)
-
-	writer := newNonAtomicWriter(t)
-	defer writer.wait(t)
-	writer.write(path, `scan_interval = "9s"`, 3*time.Millisecond)
-
-	<-writer.truncated
-	// Fire the reload right as fsnotify would for the truncation event, while
-	// the file is still 0 bytes on disk.
-	if err := manager.Reload(); err != nil {
-		t.Fatalf("Reload during truncation window returned error: %v", err)
-	}
-
-	cfg, err := manager.Current()
-	if err != nil {
-		t.Fatalf("Current() error = %v", err)
-	}
-	if cfg.ScanInterval != "7s" {
-		t.Fatalf("last-good scan interval = %q, want unchanged value 7s after provisional snapshot changed", cfg.ScanInterval)
-	}
+	reloadDuringRewrite(t, "enabled = true\nscan_interval = \"7s\"\n", `scan_interval = "9s"`, true, Default().ScanInterval)
 }
 
 // TestManagerReloadDeliberatelyEmptiedConfigLoadsDefaults confirms that the
@@ -2470,32 +2524,8 @@ func TestManagerReloadDeliberatelyEmptiedConfigLoadsDefaults(t *testing.T) {
 // scan_interval, so a non-atomic rewrite of an unrelated field must not let
 // the transient empty file flip enabled back to its true default.
 func TestManagerReloadPreservesEnabledFalseAcrossNonAtomicRewrite(t *testing.T) {
-	path := withConfigHome(t)
-	writeConfig(t, path, "enabled = false\nscan_interval = \"7s\"\n")
-	manager := NewManagerPath(path)
-	if cfg, err := manager.Current(); err != nil || cfg.Enabled {
-		t.Fatalf("initial Current() = (%#v, %v), want enabled=false", cfg, err)
-	}
-
-	writer := newNonAtomicWriter(t)
-	defer writer.wait(t)
-	writer.write(path, "enabled = false\nscan_interval = \"9s\"\n", 3*time.Millisecond)
-
-	<-writer.truncated
-	if err := manager.Reload(); err != nil {
-		t.Fatalf("Reload during truncation window returned error: %v", err)
-	}
-
-	cfg, err := manager.Current()
-	if err != nil {
-		t.Fatalf("Current() error = %v", err)
-	}
-	if cfg.Enabled {
-		t.Fatal("enabled flipped to true after a non-atomic rewrite of an unrelated field; reload must not adopt the transient empty-file default")
-	}
-	if cfg.ScanInterval != "7s" {
-		t.Fatalf("scan interval = %q, want unchanged last-good value 7s after provisional snapshot changed", cfg.ScanInterval)
-	}
+	// A blank file would turn presence on, so it is held and 7s stays.
+	reloadDuringRewrite(t, "enabled = false\nscan_interval = \"7s\"\n", "enabled = false\nscan_interval = \"9s\"\n", false, "7s")
 }
 
 func TestManagerReloadPreservesEnabledFalseAcrossUnlinkRecreateWindow(t *testing.T) {
