@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -85,7 +86,8 @@ type MatchSpec struct {
 	Name  string
 	Regex string
 
-	compiled *regexp.Regexp
+	compiled              *regexp.Regexp
+	runtimeExeEntrypoints []string // built-ins only, see catalogMatch
 }
 
 // ProcessInfo is the registry's view of a process for matching.
@@ -145,6 +147,8 @@ type Registry struct {
 type processIdentity struct {
 	identities       []string
 	subcommand       string
+	runtimeExe       string // the runtime's resolved file, when argv0 is another path to it
+	entrypoint       string // what that runtime runs, by base name
 	shellInterpreter bool
 }
 
@@ -476,6 +480,10 @@ func (t Tool) matchesProcess(identity processIdentity) bool {
 
 	if !matched && t.Match.compiled != nil {
 		for _, candidate := range identity.identities {
+			if len(t.Match.runtimeExeEntrypoints) > 0 && candidate == identity.runtimeExe &&
+				!slices.Contains(t.Match.runtimeExeEntrypoints, identity.entrypoint) {
+				continue
+			}
 			// Catalog regexes are written with Unix separators; normalize Windows paths.
 			if t.Match.compiled.MatchString(strings.ReplaceAll(candidate, `\`, "/")) {
 				matched = true
@@ -506,9 +514,16 @@ func processIdentityForMatch(process ProcessInfo) processIdentity {
 		return processIdentity{shellInterpreter: true}
 	}
 	identities, subcommand := processMatchIdentity(process)
+	runtimeExe, entrypoint := "", ""
+	if flags, ok := toolInterpreterFlags(BoundIdentityField(process.Argv0)); ok && process.Argv0 != process.Exe {
+		runtimeExe = process.Exe
+		entrypoint, _ = flags.entrypoint(process.Argv)
+	}
 	return processIdentity{
 		identities: identities,
 		subcommand: subcommand,
+		runtimeExe: runtimeExe,
+		entrypoint: normalizeName(entrypoint),
 	}
 }
 
@@ -705,6 +720,8 @@ func builtinTools() ([]Tool, error) {
 			Match: MatchSpec{
 				Name:  entry.Match.Name,
 				Regex: entry.Match.Regex,
+
+				runtimeExeEntrypoints: entry.Match.RuntimeExeEntrypoints,
 			},
 			Exclude:    entry.Exclude,
 			ImageKey:   entry.ImageKey,
@@ -735,4 +752,8 @@ type catalogTool struct {
 type catalogMatch struct {
 	Name  string `json:"name"`
 	Regex string `json:"regex"`
+	// RuntimeExeEntrypoints limits when the regex sees a runtime's resolved
+	// executable that argv0 reaches by another path: only when the runtime runs
+	// one of these scripts or modules. Virtualenvs share that file (#693).
+	RuntimeExeEntrypoints []string `json:"runtime_exe_entrypoints"`
 }

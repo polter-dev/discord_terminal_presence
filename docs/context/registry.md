@@ -115,9 +115,22 @@ to `~/.hermes/bin/hermes`. The rule therefore matches the bundled Python under `
 `hermes` script inside a `hermes-agent` directory, and that directory's own Python. The Linux
 shapes were captured from real installs; macOS was checked with stand-ins and Windows was
 only read from source.
-- Its launcher runs inline code (`-I -c`), so a session has no script entrypoint. The exclude
-  hides `.py` scripts and pytest, because a clone's test environment is built from the same
-  bundled Python and resolves to the same executable.
+- A clone's `.venv` is built from the same bundled Python, so everything it runs resolves to the
+  same executable as a session. When argv0 is another path to a runtime, the entry's
+  `runtime_exe_entrypoints` counts that executable only if the runtime runs a script named `hermes`
+  or the module `hermes_cli.main` (#693). The script name matters: upstream's `activate` runs
+  `.venv/bin/python hermes`, which names Hermes nowhere else. It is a catalog-only field, because
+  custom tools may match a runtime's executable. If argv0 is missing or is not a runtime, the
+  executable still counts.
+- Its launcher runs inline code (`-I -c`), so a session has no script entrypoint. The exclude hides
+  `.py` scripts, pytest, unittest and aider run by a Python the rule does match, such as the one in
+  `~/.hermes/hermes-agent/venv`. It skips values that start with `-`, because the exclude also sees
+  the first argument after the `hermes` script, as in `--query="fix main.py"` (#693).
+- Still shown as Hermes Agent: a bare REPL, inline code or another module run by that `venv`'s Python
+  or by the bundled Python's own path. They cannot be told from a session, and on Windows a
+  virtualenv may report the bundled Python's path as argv0 (not checked).
+- Missed: a clone run by a Python outside the bundled store, unless the script's own path contains
+  `hermes-agent/` and ends in `bin/hermes`.
 - Missed: a custom `HERMES_HOME` whose folder is not named `hermes` or `.hermes`, a custom
   `HERMES_RUNTIME_DIR`, pipx or uv on macOS with Homebrew's Python (it replaces argv0 with its
   own path), `pip install` into an arbitrary virtualenv, and pipx or uv on Windows.

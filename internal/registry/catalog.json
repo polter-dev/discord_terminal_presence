@@ -172,9 +172,10 @@
     "id": "hermes-agent",
     "display_name": "Hermes Agent",
     "match": {
-      "regex": "(^|/)\\.?hermes/tools/python-[^/]+/(bin/)?python[\\d.]*(\\.exe)?$|(^|/)hermes-agent/([^/]+/)*bin/hermes(\\.exe)?$|/(tools|venvs|\\.hermes)/hermes-agent/(venv/)?bin/python[\\d.]*$"
+      "regex": "(^|/)\\.?hermes/tools/python-[^/]+/(bin/)?python[\\d.]*(\\.exe)?$|(^|/)hermes-agent/([^/]+/)*bin/hermes(\\.exe)?$|/(tools|venvs|\\.hermes)/hermes-agent/(venv/)?bin/python[\\d.]*$",
+      "runtime_exe_entrypoints": ["hermes", "hermes_cli.main"]
     },
-    "exclude": "(\\.py|(^|/)pytest(\\.exe)?)$",
+    "exclude": "^[^-].*\\.py$|^([^-].*/|/)?(pytest|unittest|aider)(\\.exe)?$",
     "icon_slug": "hermesagent",
     "icon_source": "lobehub",
     "priority": 100
