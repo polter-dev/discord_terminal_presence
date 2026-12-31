@@ -110,6 +110,70 @@ func TestIsNewerSemver(t *testing.T) {
 	}
 }
 
+// The Makefile stamps `git describe --tags --always --dirty`. Output past a tag is
+// a development build; every other version keeps its meaning (issue #798).
+func TestDescribeVersionsAreDevelopmentBuilds(t *testing.T) {
+	sha1, sha256 := strings.Repeat("0123456789", 4), strings.Repeat("0123456789abcdef", 4)
+	for _, tt := range []struct {
+		version string
+		updates bool
+	}{
+		{"dev", false},
+		{"v1.0.0-3-gabc1234", false},
+		{"1.0.0-3-gabc1234", false},
+		{" v1.0.0-3-gabc1234 ", false},
+		{"v1.0.0-3-g1234", false}, // git's shortest abbreviation
+		{"v1.0.0-1234-g" + sha1, false},
+		{"v1.0.0-1-g" + sha256, false},
+		{"v1.0.0-0-gabc1234", false}, // --long at the tag
+		{"v1.0.0-dirty", false},
+		{"v1.0.0-3-gabc1234-dirty", false},
+		{"v1.0.0-rc.1-3-gabc1234", false},
+		{"v1.0.0-rc.1-dirty", false},
+		{"v1.0.0+build-3-gabc1234", false},
+		{"abc1234", false}, // no tag to describe
+		{"abc1234-dirty", false},
+		{"1234567", false},
+
+		{"v0.1.4", true},
+		{"0.1.4", true}, // GoReleaser stamps the tag without its "v"
+		{"v1.0.0", true},
+		{"v1.0.0-rc.1", true},
+		{"v1.0.0-beta.2", true},
+		{"v1.0.0-rc1", true},
+		{"v1.0.0+dirty", true},
+		{"v1.0.0-3-gamma", true},
+		{"v1.0.0-1-g1", true},
+		{"v1.0.0-1-gabc", true},
+		{"v1.0.0-3-gABC1234", true},
+		{"v1.0.0-3-gabc1234.1", true},
+		{"v1.0.0-3-gabc1234-rc1", true},
+		{"v1.0.0-3-abc1234", true},
+		{"v1.0.0-rc.3-gabc1234", true},
+		{"v1.0.0-gabc1234", true},
+		{"v1.0.0-rc.dirty", true},
+		{"v1.0.0-dirty.1", true},
+		// Valid pre-release tags the rule cannot tell from describe output.
+		{"v1.0.0-3-gbeef", false},
+		{"v1.0.0-rc.1-2-gface", false},
+	} {
+		t.Run(tt.version, func(t *testing.T) {
+			if got := IsNewer(tt.version, "v99.0.0"); got != tt.updates {
+				t.Errorf("IsNewer = %t, want %t", got, tt.updates)
+			}
+			source := &fakeSource{latest: "v99.0.0"}
+			checker := NewChecker(source, filepath.Join(t.TempDir(), "update-check.json"))
+			checker.DetectInstall = func() InstallMethod { return InstallGeneric }
+			if _, err := checker.Latest(t.Context(), tt.version); (err == nil) != tt.updates {
+				t.Errorf("Latest error = %v, want updates %t", err, tt.updates)
+			}
+			if got := source.callCount() != 0; got != tt.updates {
+				t.Errorf("release source asked = %t, want %t", got, tt.updates)
+			}
+		})
+	}
+}
+
 func TestSameVersion(t *testing.T) {
 	tests := []struct {
 		name  string

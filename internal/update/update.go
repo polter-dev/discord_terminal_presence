@@ -379,6 +379,9 @@ func (c *Checker) Latest(ctx context.Context, current string) (Result, error) {
 	if _, ok := parseVersion(current); !ok {
 		return Result{}, fmt.Errorf("cannot update unversioned build %q", current)
 	}
+	if isDevVersion(current) {
+		return Result{}, fmt.Errorf("cannot update development build %q", current)
+	}
 	latest, err := c.Source.Latest(ctx, current)
 	if err != nil {
 		return Result{}, fmt.Errorf("check latest release: %w", err)
@@ -507,8 +510,13 @@ func updateCheckDisabledByEnv() bool {
 	return disabled
 }
 
+// describeSuffix matches the end of a `git describe --dirty` version that is not
+// exactly a tag: commits past it, or uncommitted changes (issue #798).
+var describeSuffix = regexp.MustCompile(`(-\d+-g[0-9a-f]{4,}|-dirty)$`)
+
 func isDevVersion(version string) bool {
-	return strings.EqualFold(strings.TrimSpace(version), "dev")
+	version = strings.TrimSpace(version)
+	return strings.EqualFold(version, "dev") || describeSuffix.MatchString(version)
 }
 
 type cacheEntry struct {
