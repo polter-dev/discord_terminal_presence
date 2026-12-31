@@ -61,8 +61,15 @@ unit; termp's own unit gets the same calls as before. When the first `disable` g
 connect to bus", "Connection timed out") nothing more is asked. That is the case for a pipe (#1031):
 `systemctl disable` gives up after 25 s, termp exits 1 with the service still on, and the user's
 whole systemd manager answers nothing until a writer opens the pipe. `systemctl is-enabled` blocks it
-the same way, so a plain `termp status` returns after 3 s but leaves the manager blocked. In the unit
-tests `systemdRunner` answers as systemd 255 and 259 did for every kind except the pipe.
+the same way, so a plain `termp status` returns after 3 s but leaves the manager blocked. A
+`termp.service` link is also removed when its `*.wants` or `*.requires` folder is itself a link to a
+folder elsewhere (a dotfiles manager may set it up so): it is termp's own enablement, reached through
+the user's own systemd path, and leaving it would leave autostart enabled after "removed autostart".
+Nothing else in that folder is touched. In the unit tests `systemdRunner` answers as systemd 255 and
+259 did for each unit path the tests create, except a pipe, and for an unreadable `termp.service.d`. It does not
+model an unreadable file inside `termp.service.d`: there the real ones answer "Access denied" and leave
+the daemon and the link, while `systemdRunner` lets `disable` succeed. For that kind only the `systemctl`
+calls were measured, not termp itself, and no CI check covers it.
 
 Before #939, a forced install failed, wrote into the
 device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces

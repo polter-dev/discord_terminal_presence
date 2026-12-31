@@ -226,3 +226,125 @@ func TestSystemdForcedUninstallStopsAtSystemdThatDoesNotAnswer(t *testing.T) {
 		t.Errorf("definition: %v, want it kept", err)
 	}
 }
+
+// fileTree maps everything below root to its kind and content; links are not followed.
+func fileTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		content := ""
+		switch entry.Type() {
+		case fs.ModeSymlink:
+			content, err = os.Readlink(path)
+		case 0:
+			var data []byte
+			data, err = os.ReadFile(path)
+			content = string(data)
+		}
+		name, _ := filepath.Rel(root, path)
+		tree[name] = entry.Type().String() + " " + content
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// #1030: a forced uninstall removes links by hand. Only those that start termp may go.
+func TestSystemdForcedUninstallRemovesOnlyTermpsEnablementLinks(t *testing.T) {
+	const user = "home/.config/systemd/user/"
+	for name, wants := range map[string]string{
+		"plain wants folder": user + "default.target.wants/",
+		// As a dotfiles manager may set it up: systemd reads the links through it.
+		"wants folder is a link to an outside folder": "home/dotfiles/wants/",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeDefinition(t, "linux", "")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			root := strings.TrimSuffix(path, "/"+user+ServiceName)
+			if root == path {
+				t.Fatalf("unit path %s is not in %s", path, user)
+			}
+			create := func(name string, write func(path string) error) {
+				t.Helper()
+				full := filepath.Join(root, name)
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := write(full); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := func(path string) error { return os.WriteFile(path, []byte("mine"), 0o644) }
+			folder := func(path string) error { return os.Mkdir(path, 0o755) }
+			link := func(target string) func(string) error {
+				return func(path string) error { return os.Symlink(filepath.Join(root, target), path) }
+			}
+
+			create(user+ServiceName, folder)
+			create(wants+"keep", file)
+			if wants != user+"default.target.wants/" {
+				create(user+"default.target.wants", link(wants))
+			}
+			for _, unit := range []string{"other.service", "xtermp.service", "termp.service.bak"} {
+				create(user+unit, file)
+				create(wants+unit, link(user+unit))
+			}
+			create(user+"file.wants/"+ServiceName, file)
+			create(user+"folder.wants/"+ServiceName, folder)
+			create(user+"x.upholds/"+ServiceName, link(user+ServiceName))
+			create(user+"sub/z.wants/"+ServiceName, link(user+ServiceName))
+			create(user+"y.requires/"+ServiceName, link(user+ServiceName))
+			runner := newSystemdRunner(t, 259, path, true, true)
+
+			want := fileTree(t, root)
+			for _, gone := range []string{user + ServiceName, wants + ServiceName, user + "y.requires/" + ServiceName} {
+				if _, ok := want[gone]; !ok {
+					t.Fatalf("the fixture has no %s", gone)
+				}
+				delete(want, gone)
+			}
+			if _, err := (Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}).Uninstall(true); err != nil {
+				t.Fatal(err)
+			}
+			got := fileTree(t, root)
+			for name, content := range want {
+				if got[name] != content {
+					t.Errorf("%s = %q, want it untouched: %q", name, got[name], content)
+				}
+			}
+			for name, content := range got {
+				if _, ok := want[name]; !ok {
+					t.Errorf("%s = %q, want it gone", name, content)
+				}
+			}
+		})
+	}
+}
+
+// Only "inactive" and "failed" say that no daemon runs.
+func TestSystemdForcedUninstallTakesNoOtherAnswerForOff(t *testing.T) {
+	const isActive = "systemctl --user is-active " + ServiceName
+	for name, answer := range map[string]string{
+		"active": "active\n", "activating": "activating\n", "deactivating": "deactivating\n", "reloading": "reloading\n",
+		"empty": "\n", "bus error": "Failed to connect to bus: No medium found\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeDefinition(t, "linux", releasedUnit("/opt/foreign/daemon"))
+			runner := &recordingRunner{out: map[string]string{isActive: answer}}
+			_, err := Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}.Uninstall(true)
+			if err == nil || !strings.Contains(err.Error(), "the daemon may still be running") {
+				t.Errorf("Uninstall(force) error = %v, want one that says the daemon may still be running", err)
+			}
+			if _, err := os.Lstat(path); err != nil {
+				t.Errorf("definition: %v, want it kept", err)
+			}
+		})
+	}
+}
