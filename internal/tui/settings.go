@@ -94,7 +94,9 @@ type Model struct {
 	status        string
 	saved         bool
 	saving        bool
-	quitAfterSave bool // a save-and-quit was confirmed while another save was running
+	savingCfg     config.Config // what the running save writes
+	quitAfterSave bool          // a save-and-quit was confirmed while another save was running
+	quitWaiting   bool          // any other quit waits for the running save; keys but Ctrl+C are ignored
 	openingURL    bool
 	quitting      bool
 	confirm       *ConfirmDialog
@@ -201,8 +203,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case settingsSaveResultMsg:
 		m.saving = false
-		quit := msg.quit || m.quitAfterSave
-		m.quitAfterSave = false
+		quit, waiting := msg.quit || m.quitAfterSave, m.quitWaiting
+		m.quitAfterSave, m.quitWaiting = false, false
 		if msg.err != nil {
 			m.err = msg.err
 			m.saved = false
@@ -212,12 +214,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = nil
 		m.status = ""
 		m.savedCfg = msg.saved
+		if waiting {
+			return m.quit()
+		}
 		if !reflect.DeepEqual(m.cfg, msg.saved) {
 			m.saved = false
-			if quit {
-				return m.startSave(true)
-			}
-			return m, nil
+			m.quitAfterSave = quit
+			return m.resumeSaveAndQuit()
 		}
 		m.saved = true
 		if quit {
@@ -236,6 +239,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if key, ok := msg.(tea.KeyMsg); ok && m.quitWaiting && key.String() != "ctrl+c" {
+		return m, nil
+	}
 	if key, ok := msg.(tea.KeyMsg); ok && m.confirm != nil {
 		if key.String() == "ctrl+c" {
 			m.quitting = true
@@ -243,7 +249,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if key.String() == "backspace" || key.String() == "esc" {
 			m.confirm = nil
-			return m, nil
+			return m.resumeSaveAndQuit()
 		}
 		if _, visible := m.confirm.Screen(m.width, m.height); !visible {
 			return m, nil
@@ -258,8 +264,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case rowSave:
 					return m.startSave(true)
 				case rowQuit:
-					m.quitting = true
-					return m, tea.Quit
+					return m.quit()
 				case rowDirtyQuit:
 					return m.startSave(true)
 				}
@@ -269,7 +274,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirmAction = rowQuit
 			}
 		}
-		return m, nil
+		return m.resumeSaveAndQuit()
 	}
 	if key, ok := msg.(tea.KeyMsg); ok && m.editing >= 0 {
 		switch key.String() {
@@ -327,8 +332,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.openDirtyQuitConfirm()
 				return m, nil
 			}
-			m.quitting = true
-			return m, tea.Quit
+			return m.quit()
 		case "esc":
 			if len(m.columns) > 1 {
 				m.closeColumn()
@@ -338,8 +342,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.openDirtyQuitConfirm()
 				return m, nil
 			}
-			m.quitting = true
-			return m, tea.Quit
+			return m.quit()
 		case "left":
 			m.closeColumn()
 		case "up", "k":
@@ -733,8 +736,32 @@ func (m *Model) commitEdit() {
 	m.input.Blur()
 }
 
+// dirty reports whether the screen differs from the running save, or from the last one.
 func (m Model) dirty() bool {
+	if m.saving {
+		return !reflect.DeepEqual(m.cfg, m.savingCfg)
+	}
 	return !reflect.DeepEqual(m.cfg, m.savedCfg)
+}
+
+// quit ends the program, but never abandons a running save (#995).
+func (m Model) quit() (tea.Model, tea.Cmd) {
+	if m.saving {
+		m.quitWaiting = true
+		return m, nil
+	}
+	m.quitting = true
+	return m, tea.Quit
+}
+
+// resumeSaveAndQuit starts the save that a confirmed save-and-quit still needs. An open question
+// holds it back, because the answer may be to discard those edits.
+func (m Model) resumeSaveAndQuit() (tea.Model, tea.Cmd) {
+	if m.saving || m.confirm != nil || !m.quitAfterSave {
+		return m, nil
+	}
+	m.quitAfterSave = false
+	return m.startSave(true)
 }
 
 func (m *Model) openDirtyQuitConfirm() {
@@ -802,6 +829,9 @@ func (m Model) pinnedToolLabel() string {
 }
 
 func (m Model) keybindingFooter() string {
+	if m.quitWaiting {
+		return fitHint(m.width, "Saving, then quitting…  •  ctrl+c force quit", "Saving, then quitting…\nctrl+c force quit")
+	}
 	var hints []string // longest first
 	switch m.columns[len(m.columns)-1].kind {
 	case columnMenu:
@@ -1013,6 +1043,7 @@ func (m Model) startSave(quit bool) (tea.Model, tea.Cmd) {
 	m.saved = false
 	m.status = ""
 	cfg := m.cfg
+	m.savingCfg = cfg
 	save := m.save
 	return m, func() tea.Msg {
 		var err error

@@ -52,8 +52,10 @@ an explicit row. `fuzzyScore` keeps those tiers 1000 apart so a detail within on
 empty-search order. A query with no letters or digits, such as `---`, matches nothing
 (#697). The typo limit (1, 2 or 3 edits) depends on the query length in runes, not bytes,
 because the edit distance is in runes (#739).
-Settings compares the working config with its last successfully saved snapshot: `q` and top-level Esc on a dirty model offer save, discard, or cancel, while a
-clean model quits immediately; Esc still closes an open sub-column first, and Ctrl+C
+Settings compares the working config with the running save or, when none runs, with its last
+successfully saved snapshot: `q` and top-level Esc on a dirty model offer save, discard, or
+cancel, while a clean model quits, after the running save if there is one; Esc still closes an
+open sub-column first, and Ctrl+C
 remains an unconditional terminal escape hatch in every mode. The text-edit, pin-search,
 and confirm branches of `Model.Update` each capture keys before the normal bindings, so
 each must handle Ctrl+C itself; from an open text field it drops the half-typed value and
@@ -69,10 +71,20 @@ platform opener.
 Only one save runs at a time. A save-and-quit confirmed while one is running is remembered in
 `quitAfterSave` (#990): when that save lands, the screen is saved once more if it differs from what
 was written, and termp quits once they match. A failed save forgets the wish, so a later `s` does not
-quit. Cancelling a second dialog does not take back a quit that was already confirmed. Discard and
-Ctrl+C quit at once without waiting for the running write. While waiting, the only sign is
-"Saving…" on the "Save & quit" row; it is out of view inside a category below 63 to 70 columns, or
-in a very short terminal, as for every other save.
+quit. Cancelling a second dialog does not take back a quit that was already confirmed.
+
+No quit but Ctrl+C abandons a running save (#995); Bubble Tea does not wait for commands, so the
+model must. `q`, top-level Esc and Discard go through `quit()`, which sets `quitWaiting` while a save
+runs: termp quits when it lands and starts no other save, not even one that an earlier Yes asked for.
+What the user saved with `s` therefore survives a Discard. If the save fails, termp shows the error
+and stays. While `quitWaiting`, every key but Ctrl+C is ignored, so the screen cannot drift from the
+file, and the footer says "Saving, then quitting…" (whole from 22 columns and 3 rows). There is no
+timeout: Ctrl+C is the way out of a save that hangs. It can leave the file old or new, and a `config.toml.tmp-*` file behind.
+A quit question that is open when the first save lands holds back the save that Yes asked for
+(`resumeSaveAndQuit`), because the answer may be Discard; cancelling the question starts it.
+After a plain `s` or a confirmed save-and-quit the keys still work, and the only sign is "Saving…" on the
+"Save & quit" row; it is out of view inside a category below 63 to 70 columns, or in a very short
+terminal.
 
 `Saved()` and the green "saved" banner mean "the screen matches the last save": both are gated on
 `!m.dirty()` in `Saved()`, so no code that changes `m.cfg` has to clear a flag, and "saved" never

@@ -11,7 +11,8 @@ import (
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 )
 
-// A save-and-quit confirmed while a save is running still saves every edit and quits (#990).
+// A save-and-quit confirmed while a save is running still saves every edit and quits (#990). Any
+// other normal quit waits for the running save, and asks when the screen differs from it (#995).
 func TestSettingsQuitConfirmedDuringSave(t *testing.T) {
 	// Words that are not plain keys. "a" and "b" each flip one setting in the open Global column.
 	words := map[string][]string{
@@ -20,6 +21,7 @@ func TestSettingsQuitConfirmedDuringSave(t *testing.T) {
 		"top-esc": {"esc", "esc"},
 		"yes":     {"enter"},
 		"no":      {"right", "enter"},
+		"confirm": {"left", "enter"},
 		"discard": {"right", "enter", "left", "enter"},
 	}
 	type test struct {
@@ -33,6 +35,10 @@ func TestSettingsQuitConfirmedDuringSave(t *testing.T) {
 		{"a s b q no enter land", false, "a"},
 		{"a q yes b q esc land land", true, "a ab"},
 		{"a q yes b q no enter land land", true, "a ab"},
+		// Edits made after Yes are saved too, whichever save they fall into.
+		{"a q yes b land land", true, "a ab"},
+		{"a q yes b land a land b land land", true, "a ab b -"},
+		{"a s b q yes a land a land land", true, "a b ab"},
 	}
 	for _, running := range []string{"s", "q yes"} { // how the running save was started
 		for _, tt := range []test{
@@ -42,8 +48,21 @@ func TestSettingsQuitConfirmedDuringSave(t *testing.T) {
 			{"b top-esc yes land land", true, "a ab"},
 			{"b b q yes land", true, "a"},
 			{"q yes b b land", true, "a"},
-			{"q yes b land land", true, "a ab"},
-			{"q yes b land a land b land land", true, "a ab b -"},
+			// The screen equals the running save: q waits for it without a question, and only
+			// Ctrl+C acts meanwhile.
+			{"q land", true, "a"},
+			{"top-esc land", true, "a"},
+			{"b b q land", true, "a"},
+			{"q b s q esc land", true, "a"},
+			{"q fail", false, ""},
+			{"q fail b q yes land", true, "ab"},
+			{"q ctrl+c", true, "a"},
+			// An edit undone while it is being saved.
+			{"a q yes land land", true, "a -"},
+			{"a top-esc yes land land", true, "a -"},
+			{"a q discard land", true, "a"},
+			{"a q yes fail", false, ""},
+			{"a q ctrl+c", true, "a"},
 			{"b q yes land a q yes land land", true, "a ab b"},
 			{"b q yes q yes land land", true, "a ab"},
 			{"b q yes q esc land land", true, "a ab"},
@@ -52,9 +71,19 @@ func TestSettingsQuitConfirmedDuringSave(t *testing.T) {
 			{"b q yes fail s land", false, "ab"},
 			{"b q yes land fail", false, "a"},
 			{"b q yes land q yes fail s land", false, "a ab"},
-			// These leave at once; the write that was running is not changed by it.
-			{"b q discard", true, "a"},
-			{"b q yes q discard", true, "a"},
+			// Discard waits for the running save and starts no other, whatever was confirmed before.
+			{"b q discard land", true, "a"},
+			{"b q yes q discard land", true, "a"},
+			{"b q discard fail", false, ""},
+			{"b q discard ctrl+c", true, "a"},
+			// An open question holds back the save that Yes asked for.
+			{"b q yes q land discard", true, "a"},
+			{"b q yes q no land confirm", true, "a"},
+			{"b q yes q land yes land", true, "a ab"},
+			{"b q yes q land esc land", true, "a ab"},
+			{"b q yes q no land enter land", true, "a ab"},
+			{"b q yes q land ctrl+c", true, "a"},
+			// Ctrl+C leaves at once; the write that was running is not changed by it.
 			{"b q yes ctrl+c", true, "a"},
 			{"b q yes q ctrl+c", true, "a"},
 		} {
@@ -91,6 +120,9 @@ func TestSettingsQuitConfirmedDuringSave(t *testing.T) {
 					t.Fatalf("quit before %q, writes %q", step, writes)
 				}
 				updated, cmd := model.Update(msg)
+				if strings.Contains(ansi.Strip(model.View()), "then quitting…") && !reflect.DeepEqual(updated.(Model).cfg, model.cfg) {
+					t.Errorf("%q changed a setting while a quit is waiting", step)
+				}
 				model = updated.(Model)
 				switch {
 				case model.quitting:
@@ -143,5 +175,30 @@ func TestSettingsQuitConfirmedDuringSave(t *testing.T) {
 				t.Errorf("quitting=%t writes=%q, want %t %q", model.quitting, got, tt.quit, tt.writes)
 			}
 		})
+	}
+}
+
+// While q waits for the running save, the visible part of the screen says why it is still there
+// and how to leave, at every size (#995).
+func TestSettingsQuitWaitIsVisible(t *testing.T) {
+	for _, category := range []string{"", "Global"} {
+		for width := 22; width <= 130; width++ {
+			for _, height := range []int{3, 12, 24} {
+				model := NewSettingsModel(config.Default(), nil, nil, func(config.Config) error { return nil }, nil)
+				if category != "" {
+					model = openCategory(t, model, category)
+				}
+				for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: width, Height: height}, key("s"), key("q")} {
+					updated, _ := model.Update(msg)
+					model = updated.(Model)
+				}
+				// Bubble Tea drops the top lines of a view that is too tall.
+				lines := strings.Split(ansi.Strip(model.View()), "\n")
+				view := strings.Join(lines[max(0, len(lines)-height):], "\n")
+				if !strings.Contains(view, "Saving, then quitting…") || !strings.Contains(view, "ctrl+c force quit") {
+					t.Fatalf("%q at %dx%d:\n%s", category, width, height, view)
+				}
+			}
+		}
 	}
 }
