@@ -938,16 +938,28 @@ the library's own event goroutine on macOS; the check keeps working and stopping
 `TestWatchStartsOnNonRegularTarget` (Unix-only) covers a pipe, device, folder, socket and an
 unrelated link to a pipe; the pipe and socket cases fail without this on macOS only.
 
-Since #984 a link loop in a watched folder does not make `addDir` fail either. On macOS the library
-skips an entry it may not open or that is missing (a dangling link), but returns the error for a
-loop (`ELOOP`), so Watch did not start: the daemon tried again every 30 s without logging and `termp
-watch` never, also when the loop was an unrelated link next to a good config. The library fails only
-after it has started to watch the folder itself, so `addDir` ignores that error, and a repaired
-config is noticed from its event (about 30 ms, as for a loop made while Watch runs). Entries listed
-after the loop give no events of their own while the loop is there; the one-second check finds edits
-of a config among them, and would find the repair too if the library stopped watching the folder. A
-loop in place of the folder itself is still an error. Linux and Windows never open the entries.
-`TestWatchStartsOnLinkLoop` (all OSes) fails without this on macOS only;
+Since #984 and #1013 an entry of a watched folder that the library cannot open does not make `addDir`
+fail either. On macOS the library skips an entry it may not open or that is missing (a dangling
+link), but returns the error for a link loop (`ELOOP`), a link whose path runs through a file
+(`ENOTDIR`), a link with too long a name (`ENAMETOOLONG`) and a file that vanishes between its listing
+of the folder and its look at the file (measured: about one start in three while a program kept saving
+by rename). So Watch did not start: the daemon tried again every 30 s without logging and `termp watch`
+never, also when the entry was an unrelated link next to a good config. For an entry, the library
+fails only after it has started to watch the folder itself, so on these four errors `addDir` adds the
+folder once more: that does nothing if the folder is watched, and fails again if the error was about
+the folder (a loop there or above it, a file above it, a missing folder). A repaired config is noticed
+from its event (about 30 ms). Entries listed after a bad link give no events of their own while the
+link is there; the one-second check finds changes of a config among them (measured: at most 1.0 s for
+an edit, 1.2 s for a deletion whose defaults hide more; changes that show more still wait for the hold).
+
+A config folder that termp may not read (mode 000, or 0311, which allows opening the config but not
+listing) is still an error on purpose, because there the library cannot open the folder and
+watches nothing. Watch returns "permission denied", the daemon logs it once and its 30 s retry picks
+up the repaired folder. With mode 000 the config cannot be read either, so presence is off. Do not ignore
+permission errors in `addDir`. `termp watch` does not try again.
+
+Linux and Windows never open the entries. `TestWatchStartsBesideBadLink` (all OSes) fails without this
+on macOS only (a config linked through a file is not run on Windows, which takes it for a missing one); `TestAddDirWhileFilesVanish` and `TestWatchFailsWhenFolderIsUnreadable` run on macOS only;
 `TestWatchFailsWhenFolderIsLinkLoop` is not for Windows, where the library watches the folder above.
 
 Since #859 the check also notices a deleted config, on macOS only: events miss it in a folder
