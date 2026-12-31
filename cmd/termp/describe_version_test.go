@@ -10,8 +10,9 @@ import (
 	updatepkg "github.com/polter-dev/discord_terminal_presence/internal/update"
 )
 
-// A `make build` binary past a release tag must be left alone like a "dev" one,
-// by the daemon and by `termp update`, however it was installed (issue #798).
+// A `make build` binary past a release tag (issue #798) and any `make snapshot`
+// binary (issue #933) must be left alone like a "dev" one, by the daemon and by
+// `termp update`, however it was installed.
 func TestDescribeStampedBuildIsNotUpdated(t *testing.T) {
 	for _, current := range []string{
 		"dev",
@@ -19,8 +20,10 @@ func TestDescribeStampedBuildIsNotUpdated(t *testing.T) {
 		"v0.1.4-3-gabc1234", // ahead of it, though semver sorts it before v0.1.4
 		"v0.1.4-dirty",
 		"v0.1.4-3-gabc1234-dirty",
+		"0.1.3-SNAPSHOT-30f8a53",
+		"0.1.4-SNAPSHOT-30f8a53",
 	} {
-		for _, method := range []updatepkg.InstallMethod{updatepkg.InstallGeneric, updatepkg.InstallHomebrew, updatepkg.InstallGo} {
+		for _, method := range []updatepkg.InstallMethod{updatepkg.InstallGeneric, updatepkg.InstallHomebrew, updatepkg.InstallGo, updatepkg.InstallScoop} {
 			t.Run(current+"/"+string(method), func(t *testing.T) {
 				statePath := isolateUpdateState(t, current)
 				checker := updatepkg.NewChecker(fixedReleaseSource("v0.1.4"), statePath)
@@ -29,20 +32,25 @@ func TestDescribeStampedBuildIsNotUpdated(t *testing.T) {
 				cfg.AutoUpdate = true
 				runner := &recordingUpdateRunner{}
 
-				// Not Windows, where a generic install is refused earlier.
-				target, _ := runAutomaticUpdateWithStatePathForPlatform(t.Context(), cfg, current, checker, runner, statePath, "linux")
+				// A generic install is refused earlier on Windows; Scoop is only there.
+				goos := "linux"
+				if method == updatepkg.InstallScoop {
+					goos = "windows"
+				}
+				target, _ := runAutomaticUpdateWithStatePathForPlatform(t.Context(), cfg, current, checker, runner, statePath, goos)
 				if target != "" || len(runner.commands) != 0 {
 					t.Errorf("automatic update: target %q, commands %v; want none", target, runner.commands)
 				}
 				if attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath); ok {
 					t.Errorf("automatic update recorded %+v; a dev build records nothing", attempt)
 				}
-				if got := automaticUpdateStatus(statePath, true, current, "linux", method, runningDaemonEvidence{}, time.Now()); got != "" {
+				// Scoop's fixed "skipped" row does not depend on the version.
+				if got := automaticUpdateStatus(statePath, true, current, goos, method, runningDaemonEvidence{}, time.Now()); got != "" && method != updatepkg.InstallScoop {
 					t.Errorf("status row = %q, want none", got)
 				}
 
 				var stdout strings.Builder
-				err := runUpdateForPlatform(t.Context(), t.Context(), current, checker, runner, nil, &stdout, io.Discard, nil, "linux")
+				err := runUpdateForPlatform(t.Context(), t.Context(), current, checker, runner, nil, &stdout, io.Discard, nil, goos)
 				want := `unable to check for updates: cannot update development build "` + current + `"`
 				if current == "dev" {
 					want = `unable to check for updates: cannot update unversioned build "dev"`

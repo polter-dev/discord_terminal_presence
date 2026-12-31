@@ -510,13 +510,15 @@ func updateCheckDisabledByEnv() bool {
 	return disabled
 }
 
-// describeSuffix matches the end of a `git describe --dirty` version that is not
-// exactly a tag: commits past it, or uncommitted changes (issue #798).
-var describeSuffix = regexp.MustCompile(`(-\d+-g[0-9a-f]{4,}|-dirty)$`)
+// devBuildSuffix matches the end of a `git describe --dirty` version that is not
+// exactly a tag: commits past it, or uncommitted changes (issue #798). It also
+// matches a GoReleaser snapshot, whose commit is "none" outside a git repository
+// (issue #933).
+var devBuildSuffix = regexp.MustCompile(`(-\d+-g[0-9a-f]{4,}|-dirty|-SNAPSHOT-([0-9a-f]{4,}|none))$`)
 
 func isDevVersion(version string) bool {
 	version = strings.TrimSpace(version)
-	return strings.EqualFold(version, "dev") || describeSuffix.MatchString(version)
+	return strings.EqualFold(version, "dev") || devBuildSuffix.MatchString(version)
 }
 
 type cacheEntry struct {

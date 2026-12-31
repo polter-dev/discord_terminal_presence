@@ -111,7 +111,8 @@ func TestIsNewerSemver(t *testing.T) {
 }
 
 // The Makefile stamps `git describe --tags --always --dirty`. Output past a tag is
-// a development build; every other version keeps its meaning (issue #798).
+// a development build (issue #798), and so is a GoReleaser snapshot (issue #933);
+// every other version keeps its meaning.
 func TestDescribeVersionsAreDevelopmentBuilds(t *testing.T) {
 	sha1, sha256 := strings.Repeat("0123456789", 4), strings.Repeat("0123456789abcdef", 4)
 	for _, tt := range []struct {
@@ -134,6 +135,17 @@ func TestDescribeVersionsAreDevelopmentBuilds(t *testing.T) {
 		{"abc1234", false}, // no tag to describe
 		{"abc1234-dirty", false},
 		{"1234567", false},
+		{"0.1.4-SNAPSHOT-30f8a53", false}, // at the tag or past it
+		{"v0.1.4-SNAPSHOT-30f8a53", false},
+		{" 0.1.4-SNAPSHOT-30f8a53 ", false},
+		{"0.1.4-SNAPSHOT-0123456", false},
+		{"0.1.4-SNAPSHOT-1234", false},
+		{"0.1.4-SNAPSHOT-" + sha1, false},
+		{"0.1.4-SNAPSHOT-" + sha256, false},
+		{"0.2.0-rc.1-SNAPSHOT-30f8a53", false},
+		{"0.1.4+build-SNAPSHOT-30f8a53", false},
+		{"0.0.0-SNAPSHOT-30f8a53", false}, // no tag
+		{"0.0.0-SNAPSHOT-none", false},    // no git repository
 
 		{"v0.1.4", true},
 		{"0.1.4", true}, // GoReleaser stamps the tag without its "v"
@@ -153,9 +165,21 @@ func TestDescribeVersionsAreDevelopmentBuilds(t *testing.T) {
 		{"v1.0.0-gabc1234", true},
 		{"v1.0.0-rc.dirty", true},
 		{"v1.0.0-dirty.1", true},
-		// Valid pre-release tags the rule cannot tell from describe output.
+		{"v1.0.0-SNAPSHOT", true},
+		{"v1.0.0-SNAPSHOT.1", true},
+		{"v1.0.0-SNAPSHOT.30f8a53", true},
+		{"v1.0.0-SNAPSHOT-1", true},
+		{"v1.0.0-SNAPSHOT-abc", true},
+		{"v1.0.0-SNAPSHOT-rc.1", true},
+		{"v1.0.0-SNAPSHOT-nonesuch", true},
+		{"v1.0.0-SNAPSHOT-30F8A53", true},
+		{"v1.0.0-SNAPSHOT-30f8a53.1", true},
+		{"v1.0.0-snapshot-30f8a53", true}, // GoReleaser writes upper case
+		{"v1.0.0-rc.SNAPSHOT-30f8a53", true},
+		// Valid pre-release tags the rule cannot tell from a development stamp.
 		{"v1.0.0-3-gbeef", false},
 		{"v1.0.0-rc.1-2-gface", false},
+		{"v1.0.0-SNAPSHOT-20261231", false},
 	} {
 		t.Run(tt.version, func(t *testing.T) {
 			if got := IsNewer(tt.version, "v99.0.0"); got != tt.updates {
