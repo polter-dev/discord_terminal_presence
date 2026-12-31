@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -43,16 +44,36 @@ func plistWith(keys string) string {
 // A definition that does not provably run this termp must not be changed
 // without --force (#729).
 func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
-	current := unixPath(filepath.Join(t.TempDir(), "termp"))
+	folder := t.TempDir()
+	current := unixPath(filepath.Join(folder, "termp"))
+	hardLink, otherCase := unixPath(filepath.Join(folder, "presence")), unixPath(filepath.Join(folder, "TERMP"))
+	if runtime.GOOS != "windows" { // where unixPath names no real file
+		if err := os.WriteFile(current, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(current, hardLink); err != nil {
+			t.Fatal(err)
+		}
+		// The relative name leads to termp from here, but not from the service manager.
+		t.Chdir(folder)
+		if err := os.Symlink(current, "my-presence"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ownArguments := `<key>ProgramArguments</key><array><string>` + current + `</string><string>start</string></array>`
 	definitions := []struct {
 		name, goos, content string
+		sameFile            string // another path of termp's file, which the row needs
 	}{
-		{"linux relative ExecStart", "linux", "[Service]\nExecStart=my-presence --quiet\n"},
-		{"linux ExecStart with only a prefix", "linux", "[Service]\nExecStart=-\n"},
-		{"darwin relative ProgramArguments", "darwin", plistWith(`<key>ProgramArguments</key><array><string>my-presence</string></array>`)},
-		{"darwin Program before ProgramArguments", "darwin", plistWith(`<key>Program</key><string>/opt/other/wrapper</string>` + ownArguments)},
-		{"darwin Program after ProgramArguments", "darwin", plistWith(ownArguments + `<key>Program</key><string>/opt/other/wrapper</string>`)},
+		{"linux relative ExecStart", "linux", "[Service]\nExecStart=my-presence --quiet\n", ""},
+		{"linux ExecStart with only a prefix", "linux", "[Service]\nExecStart=-\n", ""},
+		{"darwin relative ProgramArguments", "darwin", plistWith(`<key>ProgramArguments</key><array><string>my-presence</string></array>`), ""},
+		{"darwin Program before ProgramArguments", "darwin", plistWith(`<key>Program</key><string>/opt/other/wrapper</string>` + ownArguments), ""},
+		{"darwin Program after ProgramArguments", "darwin", plistWith(ownArguments + `<key>Program</key><string>/opt/other/wrapper</string>`), ""},
+		// Case counts, and only symlinks are followed, so another name of termp's own file
+		// does not prove ownership (#1040).
+		{"linux hard link to termp", "linux", "[Service]\nExecStart=" + hardLink + " start\n", hardLink},
+		{"darwin termp in another case", "darwin", plistWith(`<key>Program</key><string>` + otherCase + `</string>`), otherCase},
 	}
 	actions := map[string]func(Manager) (State, error){
 		"install":   func(m Manager) (State, error) { return m.Install(current, false) },
@@ -63,9 +84,20 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 	for _, definition := range definitions {
 		for name, run := range actions {
 			t.Run(definition.name+"/"+name, func(t *testing.T) {
+				if definition.sameFile != "" {
+					own, ownErr := os.Stat(current)
+					other, otherErr := os.Stat(definition.sameFile)
+					if ownErr != nil || otherErr != nil || !os.SameFile(own, other) {
+						t.Skipf("%q is not termp's file on this system", definition.sameFile)
+					}
+				}
 				path := writeDefinition(t, definition.goos, definition.content)
 				runner := &recordingRunner{}
-				state, err := run(Manager{GOOS: definition.goos, Runner: runner, Executable: current})
+				manager := Manager{GOOS: definition.goos, Runner: runner, Executable: current}
+				if state := manager.Status(); !state.ForeignTask || state.Installed {
+					t.Errorf("Status() = %+v, want a definition that is not termp's own", state)
+				}
+				state, err := run(manager)
 				if err == nil || !strings.Contains(err.Error(), "--force") || !state.ForeignTask || state.Installed {
 					t.Errorf("state = %+v, error = %v, want a refusal naming --force", state, err)
 				}
@@ -110,10 +142,10 @@ func TestUnixOwnDefinitionsStayOwned(t *testing.T) {
 `
 	}
 	for _, definition := range []struct {
-		name, goos, executable, content string
+		name, goos, executable, content, dropIn string
 	}{
-		{"darwin v0.1.0", "darwin", current, release("", "/Users/someone/Library/Logs/termp.log")},
-		{"darwin v0.1.1 to v0.1.4", "darwin", current, release("\n\t\t<string>--internal-daemon-log</string>", "/dev/null")},
+		{"darwin v0.1.0", "darwin", current, release("", "/Users/someone/Library/Logs/termp.log"), ""},
+		{"darwin v0.1.1 to v0.1.4", "darwin", current, release("\n\t\t<string>--internal-daemon-log</string>", "/dev/null"), ""},
 		{"linux v0.1.0 to v0.1.4", "linux", current, `[Unit]
 Description=termp Discord Rich Presence daemon
 
@@ -123,24 +155,42 @@ Restart=on-failure
 
 [Install]
 WantedBy=default.target
-`},
-		{"darwin Program with a bare argv[0]", "darwin", current, plistWith(`<key>Program</key><string>` + current + `</string><key>ProgramArguments</key><array><string>termp</string><string>start</string></array>`)},
-		{"darwin environment variable called Program", "darwin", current, plistWith(`<key>ProgramArguments</key><array><string>` + current + `</string></array><key>EnvironmentVariables</key><dict><key>Program</key><string>/opt/other/tool</string></dict>`)},
+`, ""},
+		{"darwin Program with a bare argv[0]", "darwin", current, plistWith(`<key>Program</key><string>` + current + `</string><key>ProgramArguments</key><array><string>termp</string><string>start</string></array>`), ""},
+		{"darwin environment variable called Program", "darwin", current, plistWith(`<key>ProgramArguments</key><array><string>` + current + `</string></array><key>EnvironmentVariables</key><dict><key>Program</key><string>/opt/other/tool</string></dict>`), ""},
 		// The plist reader trims its target, so termp's own path has to be trimmed too (#962).
-		{"darwin file name ending in white space", "darwin", current + " ", plistWith(`<key>ProgramArguments</key><array><string>` + current + ` </string><string>start</string></array>`)},
+		{"darwin file name ending in white space", "darwin", current + " ", plistWith(`<key>ProgramArguments</key><array><string>` + current + ` </string><string>start</string></array>`), ""},
+		// systemd keeps the white space too, also when it applies a drop-in (#1040).
+		{"linux file name ending in white space", "linux", current + " ", "[Service]\nExecStart=" + systemdEscapeExecArg(current+" ") + " start\n", "[Service]\nRestart=always\n"},
+		// Hand-written (#1040). macOS runs nothing from the first; systemd ignores this white space.
+		{"darwin trailing slash", "darwin", current, plistWith(`<key>Program</key><string>` + current + `/</string>`), ""},
+		{"linux white space around lines and the key", "linux", current, " [Service] \n \n\tExecStart = " + systemdEscapeExecArg(current) + " start\n", ""},
+		{"linux continued empty last line", "linux", current, "[Service]\nExecStart=" + systemdEscapeExecArg(current) + " start\n\\", ""},
 	} {
 		t.Run(definition.name, func(t *testing.T) {
 			path := writeDefinition(t, definition.goos, definition.content)
-			manager := Manager{GOOS: definition.goos, Runner: &recordingRunner{}, Executable: definition.executable}
-			if state := manager.Status(); !state.Installed || state.ForeignTask {
-				t.Fatalf("Status() = %+v, want an owned definition", state)
+			if definition.dropIn != "" {
+				if err := os.Mkdir(path+".d", 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(path+".d", "user.conf"), []byte(definition.dropIn), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if _, err := manager.Uninstall(false); err != nil {
-				t.Fatalf("Uninstall() error = %v, want no --force needed", err)
-			}
-			if _, err := os.Stat(path); !os.IsNotExist(err) {
-				t.Fatalf("Uninstall() left the definition: %v", err)
-			}
+			requireOwned(t, Manager{GOOS: definition.goos, Runner: &recordingRunner{}, Executable: definition.executable}, path)
 		})
+	}
+}
+
+func requireOwned(t *testing.T, manager Manager, path string) {
+	t.Helper()
+	if state := manager.Status(); !state.Installed || state.ForeignTask {
+		t.Fatalf("Status() = %+v, want an owned definition", state)
+	}
+	if _, err := manager.Uninstall(false); err != nil {
+		t.Fatalf("Uninstall() error = %v, want no --force needed", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("Uninstall() left the definition: %v", err)
 	}
 }
