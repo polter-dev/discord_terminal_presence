@@ -119,6 +119,7 @@ func TestIsKnownUninstallFile(t *testing.T) {
 		{name: "update-check.json", want: true},
 		{name: "discord.json", want: true},
 		{name: "update-check.json.lock", want: true},
+		{name: "update-check.json.lock.tmp-takeover.lock", want: true}, // left by a process that died taking over a stale lock (#978)
 		{name: "termp.log", want: true},
 		{name: "termp.log.lock", want: true},
 		{name: "termp.log.1", want: true},

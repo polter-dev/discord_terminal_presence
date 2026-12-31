@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1086,6 +1088,10 @@ func TestAcquireCacheLockReclaimsStaleLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The stale lock goes first; the lock is granted on the next try.
+	if _, ok := acquireCacheLock(path, now); ok {
+		t.Error("acquireCacheLock() created a lock in the same try that removed a stale lock")
+	}
 	release, ok := acquireCacheLock(path, now)
 	if !ok {
 		t.Fatal("acquireCacheLock() did not reclaim stale lock")
@@ -1244,11 +1250,104 @@ func TestAcquireCacheLockReclaimsOnlyEmptyStaleFolder(t *testing.T) {
 	if _, ok := acquireCacheLock(path, time.Now()); ok {
 		t.Error("acquireCacheLock() took over a fresh folder")
 	}
+	if _, ok := acquireCacheLock(path, stale); ok {
+		t.Error("acquireCacheLock() created a lock in the same try that removed a stale folder")
+	}
 	release, ok := acquireCacheLock(path, stale)
 	if !ok {
 		t.Fatal("acquireCacheLock() did not take over a stale empty folder")
 	}
 	release()
+}
+
+// runTakeoverSchedule lets contenders use the cache lock one step at a time, in
+// a seeded random order. A step ends right after a contender has looked at a
+// lock's age, the moment another one can act on the same answer (issue #978).
+func runTakeoverSchedule(t *testing.T, path string, contenders int, seed int64) {
+	t.Helper()
+	resume := make([]chan struct{}, contenders)
+	parked := make(chan struct{})
+	current, inside := 0, 0
+	left := make([]bool, contenders)
+	lstatCacheLock = func(name string) (os.FileInfo, error) {
+		info, err := os.Lstat(name)
+		self := current
+		parked <- struct{}{}
+		<-resume[self]
+		return info, err
+	}
+	defer func() { lstatCacheLock = os.Lstat }()
+	for i := range contenders {
+		resume[i] = make(chan struct{})
+		go func() {
+			<-resume[i]
+			release, ok := acquireCacheLock(path, time.Now())
+			for !ok {
+				parked <- struct{}{}
+				<-resume[i]
+				release, ok = acquireCacheLock(path, time.Now())
+			}
+			inside++
+			parked <- struct{}{}
+			<-resume[i]
+			inside--
+			release()
+			left[i] = true
+			parked <- struct{}{}
+		}()
+	}
+	order := rand.New(rand.NewSource(seed))
+	for step := 0; slices.Contains(left, false); step++ {
+		if step == 10000 {
+			t.Fatalf("%d contenders, seed %d: the lock was not granted to all of them", contenders, seed)
+		}
+		if current = order.Intn(contenders); left[current] {
+			continue
+		}
+		resume[current] <- struct{}{}
+		<-parked
+		if inside > 1 {
+			t.Fatalf("%d contenders, seed %d, step %d: %d hold the cache lock at once", contenders, seed, step, inside)
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 0 {
+		t.Fatalf("%d contenders, seed %d: files left after the takeover = (%v, %v), want none", contenders, seed, entries, err)
+	}
+}
+
+// Issue #978: contenders that saw the same stale lock must not remove the lock
+// one of them created since.
+func TestStaleCacheLockTakeoverAdmitsOneAtATime(t *testing.T) {
+	write := func(path string) error { return os.WriteFile(path, nil, 0o600) }
+	mkdir := func(path string) error { return os.Mkdir(path, 0o700) }
+	tests := []struct {
+		name     string
+		create   func(string) error
+		suffixes []string
+	}{
+		{name: "file", create: write, suffixes: []string{".lock"}},
+		{name: "empty folder", create: mkdir, suffixes: []string{".lock"}},
+		{name: "file and a dead takeover", create: write, suffixes: []string{".lock", ".lock.tmp-takeover.lock"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "update.json")
+			old := time.Now().Add(-time.Hour)
+			for contenders := 2; contenders <= 4; contenders++ {
+				for seed := range int64(100) {
+					for _, suffix := range tt.suffixes {
+						if err := tt.create(path + suffix); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Chtimes(path+suffix, old, old); err != nil {
+							t.Fatal(err)
+						}
+					}
+					runTakeoverSchedule(t, path, contenders, seed)
+				}
+			}
+		})
+	}
 }
 
 func TestRecordAutomaticUpdateAttemptPreservesSkippedOutcome(t *testing.T) {
