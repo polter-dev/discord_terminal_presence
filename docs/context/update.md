@@ -59,6 +59,18 @@ the cache lifetime. Release requests send only `termp/<version>` as User-Agent.
 release (#762): a tag `vX.Y.Z`, with or without a pre-release part. `(devel)`, an empty
 version, pseudo-versions and anything with a `+` suffix (`+dirty`, `+incompatible`) are not.
 
+A stamped version that `git describe` marks as past a tag is a development build too (#798).
+`make build` stamps `git describe --tags --always --dirty`, so `isDevVersion` also matches a
+version ending in `-<count>-g<4 or more lowercase hex digits>`, in `-dirty`, or in both. Such
+a build is refused before the install method is looked at, so Homebrew and Go copies are left
+alone as well: like `dev`, it does no passive lookup, gets no notice or alert and leaves no
+attempt record. `Latest`, and so `termp update`, fails with `cannot update development build`.
+Semver would sort `v0.1.4-3-gabc1234` before `v0.1.4`, so without this rule even the release a
+build is based on would replace it. A clean build exactly at a tag is stamped with the plain
+tag and counts as that release; a bare hash (no tag to describe) never parsed as a version.
+*Limit:* a release whose tag ends like that (`v1.0.0-3-gbeef`, `v1.0.0-dirty`) would never
+update. No published tag does, and neither does the documented `vX.Y.Z-rc.N`; never publish one.
+
 Install detection resolves executable symlinks, then recognizes Homebrew, Scoop, Linux
 system packages, Go, or generic ownership. Scoop detection accepts the exact user or
 global `shims/termp.exe` layout and `apps/termp/<one segment>/termp.exe`, including
