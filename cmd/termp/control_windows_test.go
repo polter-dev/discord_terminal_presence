@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -30,5 +31,30 @@ func TestWindowsControlPipeRoundTripValidatesServerProcess(t *testing.T) {
 	}
 	if response.Status != "connected" {
 		t.Fatalf("response = %+v", response)
+	}
+}
+
+// TestWindowsControlServerStopReturns stops the server while its first accept is being set up, as
+// a start that fails does, at a slightly different point each time (#1062). The negative ids give
+// pipe names that no process has.
+func TestWindowsControlServerStopReturns(t *testing.T) {
+	for i := range 5000 {
+		stop, err := startControlServer(context.Background(), -1-i, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range i % 50 {
+			runtime.Gosched()
+		}
+		stopped := make(chan struct{})
+		go func() {
+			stop()
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("stop %d did not return", i)
+		}
 	}
 }
