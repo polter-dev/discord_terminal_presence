@@ -38,12 +38,24 @@ failed in 12 of 80 runs there, against 0 of 80 with a plist. The cause is not co
 returns before the daemon has ended is inferred, and in a later CI run the daemon had already
 exited after 39 of 39 unloads by label. Every other unload still passes the path. "Check 5" in
 `.github/workflows/macos-launchd.yml` runs all of this against the real `launchctl` with a loaded
-job, each command under a time limit. On Linux no CI job runs a real systemd, so there "names only
-what works" rests on the scripted runner for every kind. Unverified, from reading the systemd v255
-source only: `systemctl --user disable` seems to make the user's systemd manager open the unit file
-in a way that waits. With a pipe at the unit path the advised `termp autostart uninstall --force`
-would then probably hang, and the manager with it. termp made the same call before #939. Settling
-it needs a real Linux machine. Before, a forced install failed, wrote into the
+job, each command under a time limit.
+
+On Linux the advice does not work for every kind. `.github/workflows/linux-systemd.yml` (#1020)
+measured it against a real `systemctl --user` (systemd 249, 255 and 259, same result unless noted;
+the link and `termp status` only on 259):
+`uninstall --force` works for an unreadable regular file, but for a socket, a folder (empty or not)
+and a link to an unreadable file that is not empty, `systemctl disable` fails ("No such device or
+address", "Is a directory", "Access denied"). termp then exits 1 with "service definition kept",
+removes nothing and, on 255 and 259, leaves a running daemon running (on 249 a socket or a folder
+fails only while the service is stopped). Removing the thing by hand and then running `termp
+autostart uninstall` does work, also with the service running. With a pipe, `systemctl disable`
+gives up after 25 s, termp exits 1 with the service still on, and the user's whole systemd manager
+answers nothing until a writer opens the pipe. `systemctl is-enabled` blocks it the same way, so a
+plain `termp status` returns after 3 s but leaves the manager blocked. A link to `/dev/null` or to
+a folder has not been tried there. The scripted runner of the Go tests lets that `disable` succeed, so
+they show none of this.
+
+Before #939, a forced install failed, wrote into the
 device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces
 it), and a link loop fails with the operating system's error; neither gets this advice. Windows keeps its definition in Task
 Scheduler, so it has no such states: a denied query keeps the `--force` advice.
@@ -142,6 +154,19 @@ still shows the job loaded, and that the error says "restored and reloaded". A n
 install after unlocking must then succeed. Against the pre-#643 code (`bfa369e^`) the
 read-only check fails with the job gone from the domain. Presence and the error wording
 still need a person and a Discord client.
+Real systemd coverage comes from `.github/workflows/linux-systemd.yml` (#1020): the
+`ubuntu-latest` runner has a working `systemd --user` without any setup. Every state is read from
+`systemctl --user` and the process table. (1) install, `status`, disable, enable, stop and
+uninstall, and no daemon in the 15 s after uninstall. (2) An install over a read-only unit changes
+nothing, and one whose `systemctl enable` fails puts the previous unit back and starts it again. (3)
+For each unit that cannot be read, a link loop and a dangling link: the refused commands change
+nothing, and a new install works once the unit path is clear. (4) The warning of #942. (5) With the
+unit file deleted by hand, `autostart uninstall`, `autostart disable`, `stop` and `uninstall --all
+--yes` each end the daemon for good, although systemd does restart a killed one. (6) The pipe,
+which is only measured and never fails the job. What `uninstall --force` cannot do on a real
+systemd is marked there as a known failure: a warning in the log, which turns into an error once
+the command works, so that the fix has to remove the mark. The job cannot show a real login,
+logout or reboot, a Discord client, or a distribution other than Ubuntu.
 Windows snapshot queries are best effort so an export or verbose-state query failure does
 not block an overwrite that Task Scheduler would accept. If activation then fails without
 a complete snapshot, the replacement definition is left in place; a pre-existing task is
@@ -477,7 +502,11 @@ uninstall that leaves any behind names them in `State.Message`, which the CLI pr
 folder is there but cannot be listed (its mode, a link to such a folder, a link loop) the message
 says that instead, with the system's error, which names the folder (#942); the exit status stays 0,
 because the unit is gone. A missing folder, a dangling link, and a file, pipe or socket in its place
-hold no drop-ins and give no message. `os.ReadDir` opens with `O_DIRECTORY`, so a pipe there is
+hold no drop-ins and give no message.
+On a real systemd the message appears for a link to an unreadable folder and for a link loop, but
+not for a folder that is itself unreadable: there `systemctl disable` removes the enablement and
+then fails with "Access denied", so the forced uninstall exits 1 with the unit kept and the daemon
+running, until the folder can be read again (#1020). `os.ReadDir` opens with `O_DIRECTORY`, so a pipe there is
 refused at once instead of waited on. An unforced uninstall that succeeds stays silent, as it was
 for an owned unit before #830; with a folder that cannot be listed it is refused.
 Drop-ins elsewhere

@@ -27,6 +27,8 @@ the end), so the shipped binary needs no pprof hook. Runs are capped at 330 minu
 the 6 hour hosted-job limit, shorter than the issue's 24 hour procedure.
 `.github/workflows/macos-launchd.yml` runs the real-`launchctl` autostart rollback checks
 for #619 on `macos-latest` (#646, described in `service.md`).
+`.github/workflows/linux-systemd.yml` runs autostart against a real `systemctl --user` on
+`ubuntu-latest` (#1020, described in `service.md`).
 `.github/workflows/windows-autostart.yml` runs `.github/scripts/windows-autostart-verify.ps1`
 on `windows-latest` against the GoReleaser snapshot. It installs the real Windows zip and
 the generated Scoop manifest (served from `127.0.0.1`, hash unchanged), drives the
