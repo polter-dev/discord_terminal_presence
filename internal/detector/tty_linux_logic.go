@@ -126,19 +126,20 @@ func (s linuxTTYAtimeSource) Atime(path string) (time.Time, error) {
 	return s.stat(path)
 }
 
+// coveringDevptsMount returns the mount that is active for path, if it is devpts.
+// The longest mount point wins, and the last line among mounts at the same point.
+// shortcut: a mount at a shorter path that hides a longer one is not seen, because
+// line order cannot prove it (an initramfs leaves / listed after /dev/pts); read the
+// parent ids in /proc/self/mountinfo if that ever matters.
 func coveringDevptsMount(path string, mounts []linuxMount) (linuxMount, bool) {
 	path = filepath.Clean(path)
 	var best linuxMount
-	found := false
 	for _, mount := range mounts {
-		if mount.fsType != "devpts" || !pathWithinMount(path, mount.path) {
-			continue
-		}
-		if !found || len(mount.path) > len(best.path) {
-			best, found = mount, true
+		if pathWithinMount(path, mount.path) && len(mount.path) >= len(best.path) {
+			best = mount
 		}
 	}
-	return best, found
+	return best, best.fsType == "devpts"
 }
 
 func pathWithinMount(path, mount string) bool {
