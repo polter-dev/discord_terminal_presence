@@ -63,23 +63,30 @@ func TestCostlyRegexesRejected(t *testing.T) {
 // once made 33 of these keep 162 MB.
 func TestWorstAcceptedRegexesAreCheap(t *testing.T) {
 	for _, test := range []struct {
-		count int
-		value string
+		count   int
+		value   string
+		exclude string
 	}{
-		{33, `^(?:\PL(((())))){90}$`},
-		{29, `^(?:(?:^(?:(((?i:[\pL\pC30}pNC43}pN[!-ſ])\A)\b\z)(\A)){89}))`},
-		{30, `^(?:(?:(?:(?:((?i))(\PL)){100})+?)??)??$`},
-		{40, `^(?:(((?i:\pL)))){45}$`},
-		{30, `^(?:\pL()){150}$`},
-		{20, `^(?:(?:(\p{Lo})^){100,})?$`},
-		{20, `^(?:([\pL\pN ._-])){330}$`},
-		{1, `^\s{1,400}\b{90}\pL$`},
-		{30, `^\PN{1,200}$`},
-		{70, "^a{1,490}$"},
-		{30, "a{1,1000}"},
-		{4000, "^a$"},
+		{33, `^(?:\PL(((())))){90}$`, "x"},
+		{29, `^(?:(?:^(?:(((?i:[\pL\pC30}pNC43}pN[!-ſ])\A)\b\z)(\A)){89}))`, "x"},
+		{30, `^(?:(?:(?:(?:((?i))(\PL)){100})+?)??)??$`, "x"},
+		{40, `^(?:(((?i:\pL)))){45}$`, "x"},
+		{30, `^(?:\pL()){150}$`, "x"},
+		{20, `^(?:(?:(\p{Lo})^){100,})?$`, "x"},
+		{20, `^(?:([\pL\pN ._-])){330}$`, "x"},
+		{1, `^\s{1,400}\b{90}\pL$`, "x"},
+		{30, `^\PN{1,200}$`, "x"},
+		{70, "^a{1,490}$", "x"},
+		{30, "a{1,1000}", "x"},
+		{4000, "^a$", "x"},
+		// Ignoring case turns these few ranges into 50 to 122 characters. The last
+		// one is just over the size at which onepass is turned off.
+		{180, `^[¢-ƹᱵ-ᾄΨ-κ]{0,165}$`, `^[¢-ƹᱵ-ᾄΨ-κ]{0,165}$`},
+		{120, `^[ǯ-Φᲀ-↗]{0,248}$`, `^[ǯ-Φᲀ-↗]{0,248}$`},
+		{72, `^[!-\717]{1,490}$`, `^[!-\717]{1,490}$`},
+		{500, `^[Ŝ-ǘΫ-σ]{0,20}$`, `^[Ŝ-ǘΫ-σ]{0,20}$`},
 	} {
-		tools := customRegexTools(test.count, test.value, "x")
+		tools := customRegexTools(test.count, test.value, test.exclude)
 		var before, built, after runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&before)

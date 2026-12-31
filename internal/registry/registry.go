@@ -253,16 +253,22 @@ type RegexBudget struct{ spent int }
 //
 // Beyond a syntax error it rejects an overlong pattern (#577) and one whose
 // compiled program, or the sum over all tools, would be too large (#829). It
-// parses the value on its own, because a value such as "a)|(.*" is valid
-// inside the wrapper only by closing the wrapper's paren (#577).
+// parses the value outside the wrapper group, because one such as "a)|(.*" is
+// valid inside it only by closing the wrapper's paren (#577).
 func (b *RegexBudget) check(field, value string) (string, error) {
 	if utf8.RuneCountInString(value) > MaxCustomRegexLength {
 		return "", fmt.Errorf("%s must be at most %d characters", field, MaxCustomRegexLength)
 	}
 	expr := "(?i:" + value + ")"
 	cost := regexParseCost(value)
-	parsed, err := syntax.Parse(value, syntax.Perl)
-	if err == nil && strings.Contains(value, `\Q`) { // an unclosed \Q also quotes the wrapper's paren
+	// Ignoring case here too, as expr does, because that can turn one range of a
+	// class into dozens.
+	parsed, err := syntax.Parse("(?i)"+value, syntax.Perl)
+	if err != nil {
+		if _, asTyped := syntax.Parse(value, syntax.Perl); asTyped != nil {
+			err = asTyped // some errors quote the whole pattern
+		}
+	} else if strings.Contains(value, `\Q`) { // an unclosed \Q also quotes the wrapper's paren
 		cost *= 2
 		_, err = syntax.Parse(expr, syntax.Perl)
 	}
@@ -318,7 +324,9 @@ func regexParseCost(value string) int {
 		} else if high == '\\' {
 			high = 0o777 // the highest octal escape
 		}
-		cost += 1 + int(max(0, min(high, maxFoldRune)-low))/32
+		// A character below 0x600 counts twice: in Latin, Greek and Cyrillic the
+		// folded range falls into many small ones.
+		cost += 1 + int(max(0, min(high, maxFoldRune)-low)+max(0, min(high, 0x600)-low))/32
 	}
 	return cost
 }
