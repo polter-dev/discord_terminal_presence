@@ -968,7 +968,7 @@ func start(args []string) error {
 			_ = logWriter.Close()
 			return err
 		}
-		log.SetOutput(logWriter)
+		log.SetOutput(terminalLog{logWriter})
 		if autostartConsoleErr != nil {
 			log.Printf("autostart console release failed: %v", autostartConsoleErr)
 		}
