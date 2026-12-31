@@ -162,6 +162,11 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 			t.Run(goos+"/"+kind+"/uninstall --force", func(t *testing.T) {
 				manager, path, checkUntouched := setup(t)
 				state, err := boundedAction(t, path, func() (State, error) { return manager.Uninstall(true) })
+				// The real launchctl opens a path it is given, and waits on a pipe forever.
+				calls := manager.Runner.(*recordingRunner).calls
+				if slices.ContainsFunc(calls, func(call string) bool { return strings.Contains(call, path) }) {
+					t.Errorf("service manager calls = %q, want none that names the path", calls)
+				}
 				if !fixture.forceRemoveOK {
 					refused(t, state, err)
 					checkUntouched()
