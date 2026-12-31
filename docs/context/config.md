@@ -522,12 +522,13 @@ platforms reported a match Linux would never make. Production was never wrong �
 injected `goos` is always `runtime.GOOS` — but the seam was dishonest, which made the
 Linux/BSD assertions (the ones proving the fold is not over-broad) worthless on that host.
 
-#630 completes the seam. Exactly two things now follow `goos`:
+#630 completes the seam, and #883 adds the first item. Exactly three things now follow `goos`:
 
+- whether an entry starting with `~\` is home-relative (`expandHomeOn`),
 - whether operands are case-folded and symlink-resolved (`canonicalPrivacyPathOn`), and
 - whether the prefix comparison is case-sensitive (`pathHasPrefixOn`).
 
-Both read one predicate, `pathCaseFoldsOn(goos)`, so the two halves cannot drift apart
+The last two read one predicate, `pathCaseFoldsOn(goos)`, so the two halves cannot drift apart
 about a platform — the split decision is what caused the bug, and
 `TestPathCaseFoldsOnCoversEveryBuildPlatform` asserts the halves agree.
 
@@ -535,7 +536,16 @@ Everything else still follows the **host's** `path/filepath`: separator, volume-
 parsing, absolute-path rules, and every structural behaviour of `filepath.Rel` (`.`/`..`
 handling, and the cross-volume error Windows returns for two different drives). Tests must
 still build host-shaped paths — `t.TempDir()` does — because injecting `goos` selects that
-platform's *case rules only*; it does not turn the host into that platform.
+platform's *`~\` and case rules only*; it does not turn the host into that platform.
+
+**`~\` on Windows (#883).** `expandHomeOn` rewrites a leading `~\` to `~/` when `goos` is
+`windows` and then does what it always did, so the two spellings cannot differ in what they
+allow, including `~\..`, which reaches the parent of home exactly as `~/..` does. Before, the
+entry stayed a literal relative path that matched nothing, so the opted-in folder was hidden,
+and respelling `~/dev` as `~\dev` counted as loosening. On Unix a backslash is a file-name
+character and the entry stays literal. A `\` later in the entry is a separator only on a
+Windows host, so `~\dev\oss` is covered by `allowlist_home_windows_test.go`. TOML decodes
+first: `"~\dev"` in double quotes is a parse error, and `"~\temp"` holds a tab and matches nothing.
 
 `pathHasPrefixOn` reaches the injected platform's answer in two steps. For folding
 platforms it lowercases both operands itself rather than trusting the caller to have done
