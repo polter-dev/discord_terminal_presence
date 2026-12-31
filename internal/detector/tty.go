@@ -8,19 +8,22 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
 const tmuxQueryTimeout = 250 * time.Millisecond
 
-// tmuxFolders are searched after PATH, because launchd and systemd start the
-// daemon without Homebrew's or MacPorts' folder on it (#890). Only absolute
-// folders that take administrator rights to create belong here.
-var tmuxFolders = map[string][]string{
-	"darwin": {"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"},
-	"linux":  {"/home/linuxbrew/.linuxbrew/bin"},
-}[runtime.GOOS]
+// tmuxFolders are searched after PATH, because launchd starts the daemon
+// without Homebrew's or MacPorts' folder on it (#890). trustedTmux decides
+// whether a tmux found there may run.
+var tmuxFolders = stockTmuxFolders(runtime.GOOS)
+
+func stockTmuxFolders(goos string) []string {
+	if goos == "darwin" {
+		return []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"}
+	}
+	return nil
+}
 
 type TTYResolution struct {
 	Path  string
@@ -174,46 +177,25 @@ func (p *lazyTmuxPanes) Detached(tty string) (bool, bool) {
 	return p.snapshot.Detached(tty)
 }
 
-// tmuxClient remembers where tmux was found. While there is none, every query
-// looks again, so a tmux installed after the daemon started is found.
-type tmuxClient struct {
-	mu   sync.Mutex
-	path string
-}
-
-func (c *tmuxClient) executable() (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.path != "" {
-		if _, err := exec.LookPath(c.path); err == nil {
-			return c.path, nil
-		}
-		c.path = ""
+// tmuxExecutable prefers the tmux on PATH, which is the user's own choice.
+func tmuxExecutable() string {
+	if path, err := exec.LookPath("tmux"); err == nil {
+		return path
 	}
-	path, err := exec.LookPath("tmux")
 	for _, folder := range tmuxFolders {
-		if err == nil {
-			break
+		if path := trustedTmux(folder); path != "" {
+			return path
 		}
-		path, err = exec.LookPath(filepath.Join(folder, "tmux"))
 	}
-	if err != nil {
-		return "", err
-	}
-	c.path = path
-	return path, nil
+	return "tmux"
 }
 
-func (c *tmuxClient) queryPanes() TmuxPaneSnapshot {
-	executable, err := c.executable()
-	if err != nil {
-		return &tmuxPanes{err: err}
-	}
+func queryTmuxPanes() TmuxPaneSnapshot {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxQueryTimeout)
 	defer cancel()
 	// Without a UTF-8 locale tmux prints "_" for everything but printable ASCII,
 	// so the separator is a space (#890).
-	cmd := exec.CommandContext(ctx, executable, "list-panes", "-a", "-F", "#{session_attached} #{pane_tty}")
+	cmd := exec.CommandContext(ctx, tmuxExecutable(), "list-panes", "-a", "-F", "#{session_attached} #{pane_tty}")
 	// The tmux client hands its stdout to the server, so a stuck server keeps
 	// the pipe open after the client is killed (#727).
 	cmd.WaitDelay = tmuxQueryTimeout

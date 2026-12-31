@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,7 +91,7 @@ func TestTmuxQueryDoesNotDependOnLocale(t *testing.T) {
 }
 
 func TestTmuxQueryFindsTmuxOutsidePATH(t *testing.T) {
-	first, second := t.TempDir(), t.TempDir()
+	first, second := realTempDir(t), realTempDir(t)
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("LANG", "en_US.UTF-8")
 	setTmuxFolders(t, first, second)
@@ -99,14 +100,33 @@ func TestTmuxQueryFindsTmuxOutsidePATH(t *testing.T) {
 	if detached, matched := scanDetached(lister, "/dev/ttys006"); detached || matched {
 		t.Fatalf("without tmux = (%t, %t), want unknown (false, false)", detached, matched)
 	}
-	// The same lister finds a tmux that is installed later, and one that moves.
-	path := installFakeTmux(t, second, "/dev/ttys006")
+	// The same lister finds a tmux that is installed later.
+	installFakeTmux(t, second, "/dev/ttys006")
 	requireDetached(t, lister, "/dev/ttys006")
-	if err := os.Remove(path); err != nil {
+
+	// A tmux that another account could replace is passed over, not run.
+	planted := installFakeTmux(t, first, "/dev/ttys007")
+	if err := os.Chmod(first, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	installFakeTmux(t, first, "/dev/ttys007")
-	requireDetached(t, lister, "/dev/ttys007")
+	requireDetached(t, lister, "/dev/ttys006")
+	requireOnlyWarmUpRun(t, planted)
+}
+
+// The list is what makes #890 work on a real machine, and no other test uses it.
+func TestStockTmuxFolders(t *testing.T) {
+	for goos, want := range map[string][]string{
+		"darwin":  {"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"},
+		"linux":   nil,
+		"windows": nil,
+	} {
+		if got := stockTmuxFolders(goos); !slices.Equal(got, want) {
+			t.Errorf("stockTmuxFolders(%q) = %q, want %q", goos, got, want)
+		}
+	}
+	if want := stockTmuxFolders(runtime.GOOS); !slices.Equal(tmuxFolders, want) {
+		t.Errorf("tmuxFolders = %q, want %q", tmuxFolders, want)
+	}
 }
 
 func TestTmuxOnPATHIsPreferred(t *testing.T) {
@@ -118,11 +138,30 @@ func TestTmuxOnPATHIsPreferred(t *testing.T) {
 	setTmuxFolders(t, folder)
 
 	requireDetached(t, NewGopsutilLister(), "/dev/ttys006")
-	args, err := os.ReadFile(other + ".args")
+	requireOnlyWarmUpRun(t, other)
+}
+
+// realTempDir has no link in its path, as macOS's temp folder does.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+// requireOnlyWarmUpRun checks that only installFakeTmux ran the tmux at path.
+func requireOnlyWarmUpRun(t *testing.T, path string) {
+	t.Helper()
+	args, err := os.ReadFile(path + ".args")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if runs := strings.Count(string(args), "\n"); runs != 1 {
-		t.Fatalf("the tmux outside PATH ran %d times, want only the test's own run", runs)
+		t.Fatalf("%s ran %d times, want only the test's own run", path, runs)
 	}
 }

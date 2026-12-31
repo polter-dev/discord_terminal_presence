@@ -191,6 +191,9 @@ func getConsoleWindow() uintptr {
 	return r1
 }
 
+// trustedTmux has nothing to check: Windows has no tmuxFolders.
+func trustedTmux(string) string { return "" }
+
 type lastInputInfo struct {
 	cbSize uint32
 	dwTime uint32
