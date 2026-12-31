@@ -1093,7 +1093,7 @@ func TestSelectorAtimeStatFailureKeeps(t *testing.T) {
 }
 
 func TestTmuxPaneSnapshotRequiresEveryOwningSessionDetached(t *testing.T) {
-	panes, err := parseTmuxPanes("/dev/ttys001\t0\n/dev/ttys001\t1\n/dev/ttys002\t0\n")
+	panes, err := parseTmuxPanes("0 /dev/ttys001\n1 /dev/ttys001\n0 /dev/ttys002\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1103,8 +1103,21 @@ func TestTmuxPaneSnapshotRequiresEveryOwningSessionDetached(t *testing.T) {
 	if detached, matched := panes.Detached("/dev/ttys002"); !matched || !detached {
 		t.Fatal("a pane owned only by detached sessions must be excluded")
 	}
-	if _, err := parseTmuxPanes("malformed"); err == nil {
-		t.Fatal("malformed tmux output must produce an unknown snapshot")
+	for _, output := range []string{"malformed", "0", "0 \n", " /dev/ttys001", "-1 /dev/ttys001", "/dev/ttys001 0"} {
+		if _, err := parseTmuxPanes(output); err == nil {
+			t.Fatalf("malformed tmux output %q must produce an unknown snapshot", output)
+		}
+	}
+}
+
+func TestTmuxPanePathMayHoldTheSeparator(t *testing.T) {
+	path := "/dev/a b\tc\u00e9 "
+	panes, err := parseTmuxPanes("0 " + path + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detached, matched := panes.Detached(path); !matched || !detached {
+		t.Fatalf("Detached(%q) = (%t, %t), want (true, true)", path, detached, matched)
 	}
 }
 

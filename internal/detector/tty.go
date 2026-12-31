@@ -5,12 +5,25 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const tmuxQueryTimeout = 250 * time.Millisecond
+
+// tmuxFolders are searched after PATH, because launchd starts the daemon
+// without Homebrew's or MacPorts' folder on it (#890). trustedTmux decides
+// whether a tmux found there may run.
+var tmuxFolders = stockTmuxFolders(runtime.GOOS)
+
+func stockTmuxFolders(goos string) []string {
+	if goos == "darwin" {
+		return []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"}
+	}
+	return nil
+}
 
 type TTYResolution struct {
 	Path  string
@@ -164,10 +177,25 @@ func (p *lazyTmuxPanes) Detached(tty string) (bool, bool) {
 	return p.snapshot.Detached(tty)
 }
 
+// tmuxExecutable prefers the tmux on PATH, which is the user's own choice.
+func tmuxExecutable() string {
+	if path, err := exec.LookPath("tmux"); err == nil {
+		return path
+	}
+	for _, folder := range tmuxFolders {
+		if path := trustedTmux(folder); path != "" {
+			return path
+		}
+	}
+	return "tmux"
+}
+
 func queryTmuxPanes() TmuxPaneSnapshot {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxQueryTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "tmux", "list-panes", "-a", "-F", "#{pane_tty}\t#{session_attached}")
+	// Without a UTF-8 locale tmux prints "_" for everything but printable ASCII,
+	// so the separator is a space (#890).
+	cmd := exec.CommandContext(ctx, tmuxExecutable(), "list-panes", "-a", "-F", "#{session_attached} #{pane_tty}")
 	// The tmux client hands its stdout to the server, so a stuck server keeps
 	// the pipe open after the client is killed (#727).
 	cmd.WaitDelay = tmuxQueryTimeout
@@ -184,19 +212,19 @@ func queryTmuxPanes() TmuxPaneSnapshot {
 
 func parseTmuxPanes(output string) (*tmuxPanes, error) {
 	panes := &tmuxPanes{attached: make(map[string]bool)}
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+	for _, line := range strings.Split(output, "\n") {
 		if line == "" {
 			continue
 		}
-		fields := strings.Split(line, "\t")
-		if len(fields) != 2 || fields[0] == "" {
+		attached, tty, _ := strings.Cut(line, " ")
+		if tty == "" {
 			return nil, errors.New("malformed tmux pane snapshot")
 		}
-		count, err := strconv.Atoi(fields[1])
+		count, err := strconv.Atoi(attached)
 		if err != nil || count < 0 {
 			return nil, errors.New("malformed tmux attached count")
 		}
-		path := filepath.Clean(fields[0])
+		path := filepath.Clean(tty)
 		panes.attached[path] = panes.attached[path] || count > 0
 	}
 	return panes, nil

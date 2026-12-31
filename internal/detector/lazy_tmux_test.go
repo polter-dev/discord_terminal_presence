@@ -118,6 +118,7 @@ func TestLazyTmuxSnapshotIsScopedToOneScan(t *testing.T) {
 
 func TestLazyTmuxSnapshotPreservesMissingTmuxBehavior(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	setTmuxFolders(t)
 	eager := queryTmuxPanes()
 	lazy := &lazyTmuxPanes{query: queryTmuxPanes}
 

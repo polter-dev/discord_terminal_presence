@@ -163,6 +163,32 @@ The deadline alone was not enough: the tmux client passes its stdout to the serv
 server that has stopped responding keeps the pipe open after the client is killed, and the
 scan blocked until the server recovered. A timed-out query is an unknown snapshot too.
 
+The query must work with whatever environment started the daemon (#890). launchd gives it
+`PATH=/usr/bin:/bin:/usr/sbin:/sbin` and no `LANG`, and each of the two made the snapshot unknown, so
+a tool in a detached session stayed published. `tmuxExecutable` takes the tmux on `PATH`, the user's
+own choice, and otherwise looks in `tmuxFolders`: `/opt/homebrew/bin`, `/usr/local/bin` and
+`/opt/local/bin` (MacPorts) on macOS. Linux has no list: a distribution's tmux is on systemd's `PATH`.
+
+The listed folders are not trusted by themselves, because Homebrew's prefix can belong to another
+account that is not an administrator, whose `bin/tmux` this daemon would then run at login.
+`trustedTmux` (`tmux_trust_unix.go`) accepts a tmux from the list only when the listed folder, the
+file it resolves to, that file's folder and every folder above the two belong to root or to the
+daemon's user, none is writable for everybody, and none is writable for a group other than `wheel`
+(0) or `admin` (80), whose members are administrators: a stock `bin` is `<user>:admin` 775. A sticky
+folder above may be writable. The file must be regular and executable, and the resolved path is what
+runs. A refused tmux counts as absent, so a user whose Homebrew belongs to another account, even an
+administrator's, still has an unknown snapshot at login. With every folder up to `/` checked, only
+root, the user or an administrator can change the file between the check and the run. File ACLs are not read.
+The check costs about 20 microseconds per query that falls through to the list.
+
+The server's own executable path is not used: it would mean running a path read from the process
+list, and Homebrew deletes that file when it upgrades tmux under a running server. For a client
+without a UTF-8 locale tmux 2.2 and later prints `_` for everything except printable ASCII, so the
+format is `#{session_attached} #{pane_tty}` with a space, not a tab, and the count first so that the
+path may hold any character except a line break. `list-panes` never starts a server. Still not
+found: a server on a custom socket (`-L`, `-S`) or under a `TMUX_TMPDIR` that is set only in the
+shell. Tests that need tmux to be absent must also empty `tmuxFolders` (`setTmuxFolders`).
+
 When one tool has multiple eligible processes, the selector keeps the current
 representative unless the same challenger has a clear per-process CPU or recent
 terminal-activity advantage for two consecutive scans. With no distinguishing
