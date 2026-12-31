@@ -93,7 +93,7 @@ func launchAgentInstallPlist(exe string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if target, err := launchAgentExecutable(plist); err != nil || target != strings.TrimSpace(exe) { // the reader trims too
+	if target, err := launchAgentExecutable(plist); err != nil || target != exe {
 		return nil, fmt.Errorf("%w %q: a launchd plist cannot hold a path that contains a control character or is not plain UTF-8 text; move termp to another folder and install autostart from there", ErrRefusedPath, exe)
 	}
 	return plist, nil
@@ -281,7 +281,7 @@ func (s darwinService) unverified(path string) string {
 		return fmt.Sprintf("launchd plist %s ownership could not be verified because it could not be parsed: %v", path, err)
 	case s.executable == "":
 		return fmt.Sprintf("launchd plist %s ownership could not be verified because the running termp executable could not be resolved", path)
-	case isForeignUnixExecutable(target, strings.TrimSpace(s.executable)): // launchAgentExecutable trims too
+	case isForeignUnixExecutable(target, s.executable):
 		return fmt.Sprintf("launchd plist %s belongs to a different installation: targets %q, running executable is %q", path, target, s.executable)
 	}
 	return ""
@@ -463,7 +463,8 @@ func containsAnyFold(text string, needles ...string) bool {
 
 // launchAgentExecutable returns what launchd runs: the job's own Program key, or
 // the first ProgramArguments entry without one (launchd.plist(5)). Nested values
-// are skipped, because an environment variable may also be called Program.
+// are skipped, because an environment variable may also be called Program. White space
+// in keys and values stays, as in Apple's parser: it is part of the name (#1044).
 func launchAgentExecutable(plist []byte) (string, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(plist))
 	var key, program, argument string
@@ -488,7 +489,6 @@ func launchAgentExecutable(plist []byte) (string, error) {
 			if err := decoder.DecodeElement(&key, &start); err != nil {
 				return "", fmt.Errorf("parse launchd plist key: %w", err)
 			}
-			key = strings.TrimSpace(key)
 			if key == "ProgramArguments" {
 				if argument, err = launchAgentFirstProgramArgument(decoder); err != nil {
 					return "", err
@@ -498,7 +498,6 @@ func launchAgentExecutable(plist []byte) (string, error) {
 			if err := decoder.DecodeElement(&program, &start); err != nil {
 				return "", fmt.Errorf("parse launchd Program: %w", err)
 			}
-			program = strings.TrimSpace(program)
 			if program == "" {
 				return "", fmt.Errorf("launchd Program is empty")
 			}
@@ -544,7 +543,6 @@ func launchAgentFirstProgramArgument(decoder *xml.Decoder) (string, error) {
 				if err := decoder.DecodeElement(&executable, &element); err != nil {
 					return "", fmt.Errorf("parse launchd executable: %w", err)
 				}
-				executable = strings.TrimSpace(executable)
 				if executable == "" {
 					return "", fmt.Errorf("launchd ProgramArguments executable is empty")
 				}

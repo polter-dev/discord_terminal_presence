@@ -101,10 +101,9 @@ func TestDarwinInstallTakesWhatPlistHolds(t *testing.T) {
 		if err == nil || errors.Is(err, ErrRefusedPath) || !strings.Contains(err.Error(), "it is a folder") {
 			t.Fatalf("%q: error = %v, want the path taken", exe, err)
 		}
-		// The reader trims the ends, so a last character keeps white space before it.
-		plist, _ := BuildLaunchAgentPlist(exe + "|")
-		if got, err := launchAgentExecutable(plist); err != nil || got != exe+"|" {
-			t.Fatalf("%q reads back as %q, %v", exe+"|", got, err)
+		plist, _ := BuildLaunchAgentPlist(exe)
+		if got, err := launchAgentExecutable(plist); err != nil || got != exe {
+			t.Fatalf("%q reads back as %q, %v", exe, got, err)
 		}
 	}
 	t.Logf("%d paths taken, %d refused", taken, refused)
