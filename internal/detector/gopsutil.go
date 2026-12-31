@@ -133,9 +133,10 @@ func processIdentity(proc *psprocess.Process) Process {
 	return process
 }
 
-// startedExe returns the path a process was started from. Linux adds " (deleted)"
-// when the file has since been replaced or removed (#1017); a file that really has
-// such a name still exists, and keeps it.
+// startedExe returns the executable or working directory of a running process as it was
+// named before Linux added " (deleted)", which it does once the file or folder has been
+// replaced or removed (#1017, #1023). One that really has such a name still exists, and
+// keeps it.
 func startedExe(goos, exe string) string {
 	path, marked := strings.CutSuffix(exe, " (deleted)")
 	if goos != "linux" || !marked {
@@ -166,7 +167,7 @@ func enrichVerifyingInstance(proc *psprocess.Process, process Process) Process {
 
 func enrichProcess(proc *psprocess.Process, process Process) Process {
 	if resolved, err := proc.Cwd(); err == nil {
-		process.Cwd = resolved
+		process.Cwd = startedExe(runtime.GOOS, resolved)
 	}
 	if millis, err := proc.CreateTime(); err == nil && millis > 0 {
 		process.CreateTime = time.UnixMilli(millis)
