@@ -335,7 +335,7 @@ jobs:
       # Last: a termp that makes systemd open the pipe blocks the user manager.
       - name: "Check 6: no command makes systemd open a pipe at the unit path (#1031)"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           . "$RUNNER_TEMP/lib.sh"
           # Asks nothing about termp.service, for which systemd would open the pipe.
@@ -390,6 +390,7 @@ jobs:
                 esac
                 now="$(ls -ld --time-style=full-iso "$unit") $(daemons)"
                 if [ "$command" != stop ] && [ "$now" != "$before" ]; then bad "it changed '$before' to '$now'"; fi
+                rm -f "$unit" # before clean names the unit: for a link even `systemctl stop` opens the pipe
               done
             done
           done

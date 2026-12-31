@@ -94,8 +94,9 @@ systemd opens it, waits for a writer and serves nobody, so every `systemctl --us
 hangs. Measured on systemd 259 for a running and for a stopped service: `is-enabled`, `enable` and
 `disable` block the manager; `is-active`, `start`, `stop` and `daemon-reload` get an answer (on 249 and
 255 only `is-enabled` and `disable` were tried, and block, and `is-active` of a running service, which
-answers). So termp makes no `systemctl` call at all, also none of those that answer, while a pipe, a
-socket or a device other than the null device is there (`notAFile`, a `stat`, which opens nothing).
+answers). With a LINK to a pipe `stop` of a service that is off blocks it as well. So termp makes no
+`systemctl` call at all, also none of those that answer, while a pipe, a socket or a device other than
+the null device is there (`notAFile`, a `stat`, which opens nothing).
 `definition()` reports a unit that is not verified: "systemd unit <path> is a pipe, not a file, so
 systemd was not asked about it". `status`, `stop` and setup then show or count Loaded and Enabled as
 "unknown"; every other command refuses as above; `uninstall --force` removes the pipe FIRST (an unlink
