@@ -1185,7 +1185,7 @@ The interactive shells of the completion tests are not covered: they end when th
 of daemon runs, the replaced one included. It is Unix only, like the tests it covers. The
 `cmd/termpw` test's stand-in daemon on Windows is bounded by its own two-minute sleep instead.
 
-**A child process a test waits for has a deadline (#972, #982).** `TestDaemonLogFileIsSanitized` once
+**A child process a test waits for has a deadline (#972, #982, #988).** `TestDaemonLogFileIsSanitized` once
 hung on Windows CI for the whole package timeout, cause unknown, with nothing to show where. Start a copy
 of the test binary, or a built termp, with `runChild` (`child_process_test.go`).
 - What is bounded: a copy of the test binary gets a test timeout of its own, 2 minutes. Any child still
@@ -1194,14 +1194,20 @@ of the test binary, or a built termp, with `runChild` (`child_process_test.go`).
   3 minutes 20 s `runChild` stops waiting and returns. The same limit covers a process start that never
   returns.
 - What is not: the process itself. When `runChild` gives up, the child and the goroutine waiting for it
-  may stay behind; the error says so and names the PID (unknown if the start never returned). The limits
+  may stay behind; the error says so and names the PID (unknown if the start never returned). On Windows
+  a process left behind can also make removing its temp folder, or the test binary, fail. The limits
   are per child: the six children of `TestExitErrorsAreSanitized` have no test timeout, and all of them
   hanging would still use up the package timeout.
+- When `runChild` gives up, the error says what the kill returned: an error, success (so the kill had no
+  effect in time), or nothing yet. On Windows "Access is denied" can also mean that the process had
+  already ended or was ending. The result of the second kill, which `os/exec` sends when it closes the
+  pipes, is not shown: only the `Wait` that did not return would report it.
 - The error holds the last 64 KB each of the child's stdout, its stderr and every `termp.log` and
-  `termp.log.1` under the folder it is given, quoted line by line, and says if there is no log. The log
-  matters most: `start` points stderr there, so that is where the goroutine dump lands. A dump names the
-  wait inside termp. A killed child without one was stuck where the test timeout does not run: process
-  start or exit, or `TestMain` before or after the tests. A built termp never leaves one.
+  `termp.log.1` under the folder it is given, quoted line by line, and says if a log is missing or
+  empty, or if a log or a folder cannot be read. The log matters most: `start` points stderr there, so
+  that is where the goroutine dump lands. A dump names the wait inside termp. A killed child
+  without one was stuck where the test timeout does not run: process start or exit, or `TestMain` before
+  or after the tests. A built termp never leaves one.
 - A test that expects its child to fail checks it with `failedByItself`: a killed child may have printed
   the expected text too.
 - Killing a process on Windows leaves its children, so `runChild` is only for children that start none.

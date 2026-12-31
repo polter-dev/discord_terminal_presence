@@ -28,6 +28,8 @@ var (
 	childWaitDelay = 10 * time.Second
 	startChild     = (*exec.Cmd).Start
 	waitForChild   = (*exec.Cmd).Wait
+	killChild      = func(command *exec.Cmd) error { return command.Process.Kill() }
+	giveUpAfter    = time.After
 )
 
 // runChild runs a child process and waits for it at most 1.5 times limit plus twice
@@ -35,24 +37,34 @@ var (
 // limit as its own test timeout, so that it prints its goroutines. Any child still running
 // after 1.5 times limit is killed, and childWaitDelay later its pipes are closed. Another
 // childWaitDelay later runChild stops waiting: a process that outlives the kill, or a start
-// that never returns, is then left behind, and the error says so. A nil env is inherited.
+// that never returns, is then left behind, and the error says so. If that start returns
+// after all, its child is killed because the deadline has passed. A nil env is inherited.
 //
 // The error holds the end of what the child left: its output and every termp.log under
 // logRoot, which is where the goroutines are once a child points its stderr at its log.
-// It wraps an *exec.ExitError only if the child ended by itself.
+// It wraps an *exec.ExitError only if the child ended by itself. It also has what the kill
+// returned, but not what the second kill, by os/exec after childWaitDelay, returned: only
+// a Wait that returns would tell.
 func runChild(limit time.Duration, logRoot string, env []string, name string, args ...string) (stdout, stderr string, err error) {
 	if name == os.Args[0] {
 		args = append([]string{"-test.timeout=" + limit.String()}, args...)
 	}
 	killAfter := limit * 3 / 2
-	giveUp := time.After(killAfter + 2*childWaitDelay)
+	giveUp := giveUpAfter(killAfter + 2*childWaitDelay)
 	ctx, cancel := context.WithTimeout(context.Background(), killAfter)
-	defer cancel() // also kills a child whose start returns after runChild gave up
+	defer cancel()
 	command := exec.CommandContext(ctx, name, args...)
 	command.Env = env
 	command.WaitDelay = childWaitDelay
 	var out, errOut childOutput
 	command.Stdout, command.Stderr = &out, &errOut
+
+	kill, killed := killChild, make(chan error, 1)
+	command.Cancel = func() error {
+		err := kill(command)
+		killed <- err
+		return err
+	}
 
 	// Process.Wait has no deadline: on Windows it is WaitForSingleObject(INFINITE).
 	started, done := make(chan int, 1), make(chan error, 1)
@@ -67,13 +79,28 @@ func runChild(limit time.Duration, logRoot string, env []string, name string, ar
 	}()
 	select {
 	case err = <-done:
-		if err != nil && ctx.Err() != nil {
-			err = fmt.Errorf("killed after %v: %w", killAfter, ctx.Err())
+		select {
+		case killErr := <-killed:
+			if err != nil && killErr != nil {
+				err = fmt.Errorf("kill sent after %v, the kill returned: %v; the child: %v", killAfter, killErr, err)
+			} else if err != nil {
+				err = fmt.Errorf("kill sent after %v: %w", killAfter, ctx.Err())
+			}
+		default: // no kill was sent
 		}
 	case <-giveUp:
 		select {
 		case pid := <-started:
-			err = fmt.Errorf("child would not die: killed after %v, still waiting %v later; process %d may be left behind", killAfter, 2*childWaitDelay, pid)
+			result := fmt.Sprintf("the kill due after %v has not returned", killAfter)
+			select {
+			case killErr := <-killed:
+				result = fmt.Sprintf("kill sent after %v, the kill reported success", killAfter)
+				if killErr != nil {
+					result = fmt.Sprintf("kill sent after %v, the kill returned: %v", killAfter, killErr)
+				}
+			default:
+			}
+			err = fmt.Errorf("gave up waiting for the child after %v: %s; process %d may be left behind", killAfter+2*childWaitDelay, result, pid)
 		default:
 			err = fmt.Errorf("child did not finish starting within %v; a process may be left behind, PID unknown", killAfter+2*childWaitDelay)
 		}
@@ -123,7 +150,8 @@ func quoteTail(text string) string {
 }
 
 // daemonLogsUnder quotes the end of every log the daemons under root write. A dump written
-// while the log is being rotated is in termp.log.1. An empty root means no log is expected.
+// while the log is being rotated is in termp.log.1. A folder that cannot be read is named,
+// since it may hold a log. An empty root means no log is expected.
 func daemonLogsUnder(root string) string {
 	if root == "" {
 		return ""
@@ -131,6 +159,9 @@ func daemonLogsUnder(root string) string {
 	var logs strings.Builder
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				fmt.Fprintf(&logs, "  (unreadable: %q)\n", err)
+			}
 			return nil
 		}
 		switch entry.Name() {
@@ -170,58 +201,120 @@ func readTail(path string) (string, error) {
 	return string(data), err
 }
 
-// stubChild replaces how runChild starts or waits for a child, with short limits.
-func stubChild(t *testing.T, function *func(*exec.Cmd) error, stub func(*exec.Cmd) error) {
+// stubChild replaces one of the functions runChild uses, and shortens its wait delay.
+func stubChild[F any](t *testing.T, function *F, stub F) {
 	t.Helper()
 	oldFunction, oldDelay := *function, childWaitDelay
 	*function, childWaitDelay = stub, 50*time.Millisecond
 	t.Cleanup(func() { *function, childWaitDelay = oldFunction, oldDelay })
 }
 
-// TestDaemonLogChildThatWillNotDie replaces the wait with one that the kill does not end
-// (#982). The child itself is an ordinary one that selects no test and does die.
-func TestDaemonLogChildThatWillNotDie(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "termp.log"), []byte("last\x1b[31m words\n"), 0o600); err != nil {
-		t.Fatal(err)
+// awaitReaped waits until a test's own wait for its child has returned.
+func awaitReaped(t *testing.T, reaped <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-reaped:
+	case <-time.After(20 * time.Second):
+		t.Error("the child was not reaped")
 	}
-	pid, release, reaped := make(chan int, 1), make(chan struct{}), make(chan struct{})
+}
+
+// TestDaemonLogKillResultIsReported replaces the kill, and the wait with one that the kill
+// does not end (#982, #988). The child itself is an ordinary one that fails at once because
+// its test pattern is invalid. The test decides when the deadlines pass, so that a slow
+// process start cannot use them up.
+func TestDaemonLogKillResultIsReported(t *testing.T) {
+	refused := errors.New("kill refused")
+	for _, tt := range []struct {
+		name           string
+		sent, waitEnds bool
+		killErr        error
+		want           string
+	}{
+		{"refused", true, false, refused, "gave up waiting for the child after 1m30.1s: kill sent after 1m30s, the kill returned: kill refused; process %d may be left behind\n"},
+		{"no effect", true, false, nil, "gave up waiting for the child after 1m30.1s: kill sent after 1m30s, the kill reported success; process %d may be left behind\n"},
+		{"kill does not return", false, false, nil, "gave up waiting for the child after 1m30.1s: the kill due after 1m30s has not returned; process %d may be left behind\n"},
+		{"refused, then the child ends", true, true, refused, "kill sent after 1m30s, the kill returned: kill refused; the child: exit status 1\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "termp.log"), []byte("last\x1b[31m words\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			pid, release, reaped, giveUp := make(chan int, 1), make(chan struct{}), make(chan struct{}), make(chan time.Time)
+			stubChild(t, &killChild, func(*exec.Cmd) error { return tt.killErr })
+			stubChild(t, &giveUpAfter, func(limit time.Duration) <-chan time.Time {
+				if limit != 90*time.Second+2*childWaitDelay {
+					t.Errorf("gives up after %v, want the kill at 1m30s plus twice the wait delay", limit)
+				}
+				return giveUp
+			})
+			stubChild(t, &waitForChild, func(command *exec.Cmd) error {
+				defer close(reaped)
+				if command.WaitDelay != childWaitDelay {
+					t.Errorf("WaitDelay = %v, want %v: a pipe held open would look like a child that will not die", command.WaitDelay, childWaitDelay)
+				}
+				pid <- command.Process.Pid
+				_, _ = io.WriteString(command.Stdout, "last output\n")
+				if tt.sent {
+					_ = command.Cancel() // as os/exec does at the deadline
+				}
+				if !tt.waitEnds {
+					close(giveUp)
+					<-release
+				}
+				return command.Wait()
+			})
+			t.Cleanup(func() {
+				close(release)
+				awaitReaped(t, reaped)
+			})
+
+			_, _, err := runChild(time.Minute, root, append(os.Environ(), "TERMP_TEST_ROOT="+root), os.Args[0], "-test.run=[")
+			if err == nil {
+				t.Fatal("no error")
+			}
+			t.Log(err)
+			assertTerminalSafe(t, err.Error())
+			want := tt.want
+			if !tt.waitEnds {
+				want = fmt.Sprintf(want, <-pid)
+			}
+			if !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("error does not start with %q", want)
+			}
+			for _, want := range []string{`"last output\n"`, `"last\x1b[31m words\n"`} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error does not contain %q", want)
+				}
+			}
+			if failedByItself(err, "last output", "last output") == nil {
+				t.Error("a child that was sent a kill counts as one that failed by itself")
+			}
+		})
+	}
+}
+
+// TestDaemonLogChildThatStartsLate holds back the return of the start of an ordinary child
+// until runChild has given up. The child still has to be waited for.
+func TestDaemonLogChildThatStartsLate(t *testing.T) {
+	giveUp, release, reaped := make(chan time.Time), make(chan struct{}), make(chan struct{})
+	stubChild(t, &giveUpAfter, func(time.Duration) <-chan time.Time { return giveUp })
+	stubChild(t, &startChild, func(command *exec.Cmd) error {
+		err := command.Start()
+		close(giveUp)
+		<-release
+		return err
+	})
 	stubChild(t, &waitForChild, func(command *exec.Cmd) error {
 		defer close(reaped)
-		if command.WaitDelay != childWaitDelay {
-			t.Errorf("WaitDelay = %v, want %v: a pipe held open would look like a child that will not die", command.WaitDelay, childWaitDelay)
-		}
-		pid <- command.Process.Pid
-		_, _ = io.WriteString(command.Stdout, "last output\n")
-		<-release
 		return command.Wait()
 	})
-	t.Cleanup(func() {
-		close(release)
-		select {
-		case <-reaped:
-		case <-time.After(20 * time.Second):
-			t.Error("the child was not reaped")
-		}
-	})
-
-	began := time.Now()
-	_, _, err := runChild(300*time.Millisecond, root, append(os.Environ(), "TERMP_TEST_ROOT="+root), os.Args[0], "-test.run=^$")
-	if elapsed := time.Since(began); elapsed < 550*time.Millisecond || elapsed > 10*time.Second {
-		t.Errorf("returned after %v, want the kill at 450ms plus twice the wait delay", elapsed)
-	}
-	if err == nil || !strings.Contains(err.Error(), "child would not die: killed after 450ms") {
-		t.Fatalf("error = %v, want a child that would not die", err)
-	}
-	t.Log(err)
-	assertTerminalSafe(t, err.Error())
-	for _, want := range []string{fmt.Sprintf("process %d may be left behind", <-pid), `"last output\n"`, `"last\x1b[31m words\n"`} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error does not contain %q", want)
-		}
-	}
-	if failedByItself(err, "last output", "last output") == nil {
-		t.Error("a child that would not die counts as one that failed by itself")
+	_, _, err := runChild(time.Minute, "", nil, os.Args[0], "-test.run=^$")
+	close(release)
+	awaitReaped(t, reaped)
+	if err == nil || !strings.Contains(err.Error(), "did not finish starting") {
+		t.Errorf("error = %v, want a start that did not finish", err)
 	}
 }
 
@@ -238,6 +331,46 @@ func TestDaemonLogChildThatNeverStarts(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want %q", err, want)
 		}
+	}
+}
+
+// TestDaemonLogStateIsNamed covers what is shown in place of a log that has no text.
+func TestDaemonLogStateIsNamed(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "termp.log"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := daemonLogsUnder(root), "  (empty)\n"; got != want {
+		t.Errorf("empty log: %q, want %q", got, want)
+	}
+
+	// A folder in place of the log cannot be read on any OS, whatever the file modes do.
+	root = t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "termp.log"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := daemonLogsUnder(root); !strings.HasPrefix(got, "  (unreadable: ") || !strings.Contains(got, "termp.log") {
+		t.Errorf("unreadable log: %q", got)
+	}
+
+	if got, want := daemonLogsUnder(filepath.Join(root, "none")), "  (missing: the child left no log)\n"; got != want {
+		t.Errorf("no folder: %q, want %q", got, want)
+	}
+
+	if runtime.GOOS == "windows" {
+		return // a file mode cannot make a folder unreadable there
+	}
+	root = t.TempDir()
+	locked := filepath.Join(root, "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if _, err := os.ReadDir(locked); err == nil {
+		t.Skip("this user can read every folder")
+	}
+	if got := daemonLogsUnder(root); !strings.HasPrefix(got, "  (unreadable: ") || !strings.Contains(got, "locked") {
+		t.Errorf("unreadable folder: %q", got)
 	}
 }
 
