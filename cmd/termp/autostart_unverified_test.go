@@ -33,6 +33,9 @@ func (r *activeServiceRunner) Run(name string, args ...string) ([]byte, error) {
 	if r.down {
 		return []byte("Failed to connect to bus: No medium found\n"), errors.New("exit status 1")
 	}
+	if args[0] == "print" && !strings.Contains(strings.Join(r.calls, "\n"), "launchctl bootstrap ") {
+		return []byte("Could not find service"), errors.New("exit status 113")
+	}
 	switch args[1] {
 	case "is-enabled":
 		return []byte("enabled\n"), nil

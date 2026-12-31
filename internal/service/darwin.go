@@ -33,6 +33,10 @@ func (s darwinService) Install(exe string, force bool) (State, error) {
 }
 
 func (s darwinService) install(exe string, launch, force bool) (State, error) {
+	content, err := launchAgentInstallPlist(exe)
+	if err != nil {
+		return State{Supported: true}, err
+	}
 	status := s.Status()
 	if status.ForeignTask && (!force || definitionAdvice(status.Path) != "") {
 		return status, unixRefusal(status)
@@ -46,11 +50,6 @@ func (s darwinService) install(exe string, launch, force bool) (State, error) {
 		return State{Supported: true}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return State{Supported: true, Path: path}, err
-	}
-	// Build before unloading so a build failure leaves the running job alone.
-	content, err := BuildLaunchAgentPlist(exe)
-	if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
 	previous, err := snapshotDefinition(path)
@@ -85,6 +84,19 @@ func (s darwinService) install(exe string, launch, force bool) (State, error) {
 		return s.installFailure(path, previous, status.Loaded, errors.New("launchd did not load the new job"), false)
 	}
 	return state, nil
+}
+
+// launchAgentInstallPlist builds the plist that runs exe, or refuses a path that does not read
+// back unchanged: the writer puts U+FFFD where XML 1.0 has no such character (#968).
+func launchAgentInstallPlist(exe string) ([]byte, error) {
+	plist, err := BuildLaunchAgentPlist(exe)
+	if err != nil {
+		return nil, err
+	}
+	if target, err := launchAgentExecutable(plist); err != nil || target != strings.TrimSpace(exe) { // the reader trims too
+		return nil, fmt.Errorf("%w %q: a launchd plist cannot hold a path that contains a control character or is not plain UTF-8 text; move termp to another folder and install autostart from there", ErrRefusedPath, exe)
+	}
+	return plist, nil
 }
 
 // installFailure rolls back a failed install and says in the error whether

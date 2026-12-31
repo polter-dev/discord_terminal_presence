@@ -513,6 +513,17 @@ install. `systemdWouldRun` in the tests is a separate model of systemd's reading
 that every generated path it runs unchanged is taken, except one with a U+FEFF. The generator does
 not make the other exception: an unclosed `${`, or one with a `:` inside (`${a:b}`), is refused
 although systemd would leave it as it is.
+On macOS `launchAgentInstallPlist` does the same for the launchd plist (#968): it reads the finished
+plist back with the ownership reader and refuses a path that comes back changed, before any
+`launchctl` call or write, before ownership and also with `--force`, with an error that wraps
+`ErrRefusedPath`. `xml.EscapeText` writes U+FFFD, without an error, for what XML 1.0 has no
+character for. So refused are exactly: U+0000 to U+001F except tab, line feed and carriage return;
+invalid UTF-8; and U+FFFE and U+FFFF. Everything else, quotes, backslashes, line breaks, DEL, the C1
+range and other noncharacters included, is written as before. `BuildLaunchAgentPlist` itself still
+writes such paths, because `unloadUnreadable` needs only the label from it: a termp in such a folder
+can still turn off the job of a deleted plist. A plist that termp up to v0.1.4 wrote for such a path
+names another path, so it is foreign, as before #968: `enable`, `disable` and `uninstall` refuse
+it, and `uninstall --force` removes it.
 The unit file must be termp's own by itself. Then the `.conf` files in `termp.service.d/`
 beside it are applied through the same reading, in file-name order as systemd does, each with
 its own sections and continuations. The unit stays owned, with no `--force` needed, when termp
