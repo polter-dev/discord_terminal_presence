@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"log"
 	"strings"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
@@ -68,4 +70,49 @@ func humanizeState(value string) string {
 	default:
 		return displayValue(value)
 	}
+}
+
+// terminalLog is the standard logger's output while that is a terminal: it keeps every
+// record, whichever package logs it, on one line and free of control characters.
+type terminalLog struct{ io.Writer }
+
+func (l terminalLog) Write(record []byte) (int, error) {
+	line := terminaltext.SanitizeSingleLine(strings.TrimSuffix(string(record), "\n"))
+	if _, err := fmt.Fprintln(l.Writer, line); err != nil {
+		return 0, err
+	}
+	return len(record), nil
+}
+
+// logExitError logs the error a command ends with.
+func logExitError(err error) {
+	if l, ok := log.Writer().(terminalLog); ok {
+		log.SetOutput(l.Writer) // it would fold the line breaks terminalError keeps
+	}
+	log.Print(terminalError(err))
+}
+
+// terminalError returns err's message made safe for a terminal. Only the line breaks
+// errors.Join puts between errors stay: one inside a message comes from the text it
+// quotes, and could forge a line of output.
+func terminalError(err error) string {
+	text := err.Error()
+	switch err := err.(type) {
+	case interface{ Unwrap() []error }:
+		var raw, safe []string
+		for _, joined := range err.Unwrap() {
+			raw = append(raw, joined.Error())
+			safe = append(safe, terminalError(joined))
+		}
+		if text == strings.Join(raw, "\n") {
+			return strings.Join(safe, "\n")
+		}
+	case interface{ Unwrap() error }:
+		if inner := err.Unwrap(); inner != nil {
+			if before, after, ok := strings.Cut(text, inner.Error()); ok {
+				return terminaltext.SanitizeSingleLine(before) + terminalError(inner) + terminaltext.SanitizeSingleLine(after)
+			}
+		}
+	}
+	return terminaltext.SanitizeSingleLine(text)
 }

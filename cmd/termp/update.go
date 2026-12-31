@@ -12,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 	updatepkg "github.com/polter-dev/discord_terminal_presence/internal/update"
 )
 
@@ -72,7 +73,7 @@ func printCommandUpdateAlert(command string, args []string, stderrTerminal bool,
 	if !ok {
 		return
 	}
-	fmt.Fprintf(stderr, "A new version (%s) is available — run `termp update`\n", result.Latest)
+	fmt.Fprintf(stderr, "A new version (%s) is available — run `termp update`\n", terminaltext.SanitizeSingleLine(result.Latest))
 }
 
 // runPeriodicAutomaticUpdate keeps the shared update-check cache fresh for as
@@ -496,7 +497,7 @@ func updateCommand(args []string) error {
 
 func printLastUpdate(stdout io.Writer, statePath string) {
 	if last, ok := updatepkg.ReadLastUpdate(statePath); ok {
-		fmt.Fprintf(stdout, "Last updated: v%s on %s\n", strings.TrimPrefix(last.Version, "v"), last.UpdatedAt.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintf(stdout, "Last updated: v%s on %s\n", terminaltext.SanitizeSingleLine(strings.TrimPrefix(last.Version, "v")), last.UpdatedAt.Local().Format("2006-01-02 15:04"))
 	}
 }
 
@@ -558,7 +559,7 @@ func runUpdateForPlatform(checkCtx, updateCtx context.Context, current string, c
 			printUpdateComplete(stdout, current, result.Latest, daemonRunning)
 			return nil
 		} else {
-			fmt.Fprintf(stderr, "termp update: automatic package update unavailable: %v\n", err)
+			fmt.Fprintf(stderr, "termp update: automatic package update unavailable: %s\n", terminalError(err))
 			fmt.Fprintln(stdout, "To update:")
 			fmt.Fprintln(stdout, updatepkg.GuidanceForMethod(result.Method, result.Latest).Text)
 			return nil

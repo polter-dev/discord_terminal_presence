@@ -12,6 +12,7 @@ import (
 	xterm "github.com/charmbracelet/x/term"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 	"github.com/polter-dev/discord_terminal_presence/internal/service"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 )
 
 const maxInstallCTAWidth = 80
@@ -119,7 +120,7 @@ func install(args []string) error {
 		return err
 	}
 	if state.Message != "" {
-		fmt.Printf("Warning: %s\n\n", state.Message)
+		fmt.Printf("Warning: %s\n\n", terminaltext.SanitizeSingleLine(state.Message))
 	}
 	fmt.Print(formatInstallSuccess(state.Path, config.DefaultPath()))
 	return nil
@@ -247,7 +248,7 @@ func uninstallAutostart(force, stopAfter bool) error {
 	if path == "" {
 		path = preState.Path
 	}
-	fmt.Printf("removed autostart: %s (binary was not removed)\n", path)
+	fmt.Printf("removed autostart: %s (binary was not removed)\n", terminaltext.SanitizeSingleLine(path))
 	return nil
 }
 

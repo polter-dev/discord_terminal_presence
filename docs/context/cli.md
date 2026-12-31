@@ -750,6 +750,24 @@ The macOS process-image verifier calls `proc_pidpath` through `SYS_PROC_INFO` be
 `x/sys` exposes no libSystem wrapper for it; that single call carries a narrow Staticcheck
 SA1019 suppression rather than disabling the check repository-wide.
 
+**Untrusted text on the terminal (#799).** Everything `cmd/termp` prints that quotes a
+path, an argument, the config, a state file or another program's output goes through
+`internal/terminaltext`, at the most shared point there is:
+
+- The error a command ends with: `main` prints it with `logExitError`, and usage errors with
+  `printDispatchUsageError`. Both use `terminalError` (`cmd/termp/output.go`), which keeps
+  only the line breaks `errors.Join` puts between errors. A line break inside one message
+  becomes ` ; `, so quoted text cannot forge a line of output.
+- Log records, from every package: `main` points the standard logger at `terminalLog`, which
+  keeps each record on one line. A daemon that owns its log file replaces that writer, so the
+  records other packages log go to the file as they are.
+- The flag package's own error line, which quotes the argument: `parseCommandFlags`.
+- A path or a message printed on success: at the print, with `SanitizeSingleLine`.
+
+New output that quotes such text needs the last one; the first three cover new errors, log
+calls and flags by themselves. `TestNoCommandPrintsRawUntrustedText` crosses the commands
+with every kind of such text; `TestExitErrorsAreSanitized` runs the built binary.
+
 Structured CLI output and verbose log messages sanitize
 externally derived terminal text. Detection logs resolve the working directory through
 the same effective privacy policy and path-reduction helper as presence output, cap
