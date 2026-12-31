@@ -912,7 +912,18 @@ The fsnotify watcher is never closed or reopened while the daemon runs, on purpo
 fsnotify v1.10.1's kqueue `Close` can close a descriptor twice when it overlaps the handling
 of a delete, which in a daemon could hit an unrelated file. So after a repoint the check, not
 events, finds edits of the new file (within about 1 s). An edit of the old file may still
-give an event through the old watch, which does nothing (#983, above).
+give an event through the old watch. If the link was replaced, that event does nothing (#983,
+above). If the link was removed and nothing took its place, macOS keeps the last config only until
+that event: the reload then finds the config missing and goes to the missing-file defaults, after
+the hold if they show more. What a removed link should mean is an open owner question (#999).
+
+Known limit, macOS: when the config link itself is replaced through a fresh temporary name each
+time (link made under a new name, then renamed over `config.toml`), the library keeps up to one
+file open per replacement until Watch ends. Measured: 773 to 911 files open after 1,000
+replacements, 59 after 60 slow ones. Saving a linked config does not do this (flat at 12 over 1,000
+saves of the target by fresh temporary name and rename), nor does a plain config file, nor a link
+replaced through the same temporary name each time. How many replacements reach the daemon's limit
+was not measured.
 
 Since #806, Watch adds each folder through `addDir`. On macOS the library opens every entry of a
 watched folder, following links and without a non-blocking flag. One link to a named pipe in it
@@ -926,6 +937,18 @@ changes there. Remaining gap: a link to a pipe created in an already watched fol
 the library's own event goroutine on macOS; the check keeps working and stopping is not affected.
 `TestWatchStartsOnNonRegularTarget` (Unix-only) covers a pipe, device, folder, socket and an
 unrelated link to a pipe; the pipe and socket cases fail without this on macOS only.
+
+Since #984 a link loop in a watched folder does not make `addDir` fail either. On macOS the library
+skips an entry it may not open or that is missing (a dangling link), but returns the error for a
+loop (`ELOOP`), so Watch did not start: the daemon tried again every 30 s without logging and `termp
+watch` never, also when the loop was an unrelated link next to a good config. The library fails only
+after it has started to watch the folder itself, so `addDir` ignores that error, and a repaired
+config is noticed from its event (about 30 ms, as for a loop made while Watch runs). Entries listed
+after the loop give no events of their own while the loop is there; the one-second check finds edits
+of a config among them, and would find the repair too if the library stopped watching the folder. A
+loop in place of the folder itself is still an error. Linux and Windows never open the entries.
+`TestWatchStartsOnLinkLoop` (all OSes) fails without this on macOS only;
+`TestWatchFailsWhenFolderIsLinkLoop` is not for Windows, where the library watches the folder above.
 
 Since #859 the check also notices a deleted config, on macOS only: events miss it in a folder
 `addDir` skipped, once a pipe link created later blocks the library, and (in every folder) once the

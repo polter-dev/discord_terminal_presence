@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -473,7 +474,13 @@ func addDir(watcher *fsnotify.Watcher, dir string) error {
 			}
 		}
 	}
-	return watcher.Add(dir)
+	err := watcher.Add(dir)
+	if errors.Is(err, syscall.ELOOP) {
+		// An entry that is a link loop (#984) stops the library on macOS only after it started to
+		// watch dir, whose events are enough to notice a repaired config. dir itself may be one too.
+		_, err = os.Stat(dir)
+	}
+	return err
 }
 
 // fileChanged reports whether path now leads to something the last reload did not read.
