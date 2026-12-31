@@ -1,0 +1,75 @@
+name: tmp 1053 launchd
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: What launchd runs for each plist shape
+        shell: python3 {0}
+        run: |
+          import os, subprocess, time
+          uid = os.getuid()
+          root = os.path.expanduser("~/probe1053")
+          os.makedirs(root)
+          def script(name, marker):
+              p = f"{root}/{name}"
+              with open(p, "w") as f:
+                  f.write(f'#!/bin/sh\necho ran >> "$(dirname "$0")/$MARK.{marker}"\n')
+              os.chmod(p, 0o755)
+              return p
+          one, two = script("one", "ONE"), script("two", "TWO")
+          def prog(p, key="Program"): return f"<key>{key}</key><string>{p}</string>"
+          def args(p, key="ProgramArguments"): return f"<key>{key}</key><array><string>{p}</string><string>x</string></array>"
+          # name: (keys in the dict, text after </dict>, text after </plist>)
+          cases = {
+              "control": (prog(one), "", ""),
+              "after-plist-end": (prog(one), "", prog(two)),
+              "second-plist": (prog(one), "", "<plist><dict>" + prog(two) + "</dict></plist>"),
+              "keys-after-dict": (prog(one), prog(two), ""),
+              "empty-program-beside-arguments": (prog("") + args(two), "", ""),
+              "empty-program-then-program": (prog("") + prog(one), "", ""),
+              "duplicate-arguments-two-last": (args(one) + args(two), "", ""),
+              "duplicate-arguments-one-last": (args(two) + args(one), "", ""),
+              "lower-case-program-beside-arguments": (prog(one, "program") + args(two), "", ""),
+              "only-lower-case-program": (prog(one, "program"), "", ""),
+              "comment-in-key": ("<key>Prog<!-- c -->ram</key><string>" + one + "</string>", "", ""),
+              "comment-in-program": (prog(one + "<!-- c -->"), "", ""),
+              "comment-in-argument": (args(one + "<!-- c -->"), "", ""),
+              "comment-in-other-value": (prog(one) + prog("a<!-- c -->", "Other"), "", ""),
+              "comment-between": ("<!-- c -->" + prog(one) + "<!-- c -->", "<!-- c -->", ""),
+          }
+          def run(*a):
+              return subprocess.run(a, capture_output=True, text=True, timeout=30)
+          for name, (body, after_dict, after_plist) in cases.items():
+              label = "dev.probe1053." + name
+              path = f"{root}/{label}.plist"
+              with open(path, "w") as f:
+                  f.write('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+                          + prog(label, "Label") + body
+                          + f"<key>EnvironmentVariables</key><dict><key>MARK</key><string>{name}</string></dict>"
+                          + "<key>RunAtLoad</key><true/></dict>" + after_dict + "</plist>" + after_plist + "\n")
+              j = run("plutil", "-convert", "json", "-o", "-", path)
+              b = run("launchctl", "bootstrap", f"gui/{uid}", path)
+              marks = []
+              for _ in range(20):
+                  time.sleep(0.25)
+                  marks = sorted(x for x in os.listdir(root) if x.startswith(name + "."))
+                  if marks: break
+              p = run("launchctl", "print", f"gui/{uid}/{label}")
+              keep = [repr(l.strip()) for l in p.stdout.replace(root, "ROOT").split("\n")
+                      if l.strip().startswith(("program =", "last exit", "runs =", "state ="))]
+              print(f"== {name}: bootstrap rc={b.returncode} {(b.stdout + b.stderr).strip()!r}; MARKERS={marks}; print rc={p.returncode}")
+              print("     plutil", j.returncode, (j.stdout + j.stderr).replace(root, "ROOT").strip()[:300])
+              for l in keep: print("    ", l)
+              o = run("launchctl", "bootout", f"gui/{uid}/{label}")
+              print("     bootout rc", o.returncode, flush=True)
+              os.remove(path)
+          left = run("launchctl", "list").stdout
+          print("left loaded:", [l for l in left.split("\n") if "probe1053" in l])
+          for f in os.listdir(root): os.remove(f"{root}/{f}")
+          os.rmdir(root)
+          print("removed:", not os.path.exists(root))
