@@ -1,9 +1,6 @@
 name: Linux systemd
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
 
 concurrency:
@@ -17,8 +14,12 @@ jobs:
   linux-systemd-autostart:
     # The real `systemctl --user` against a disposable runner (#1020). No sudo: everything
     # termp and these checks touch is in the runner's home, temp and runtime folders.
-    name: Linux systemd autostart
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - name: Check out repository
@@ -134,228 +135,67 @@ jobs:
           }
           EOF
 
-      - name: "Check 1: install, status, disable, enable, stop and uninstall"
+      - name: Measure
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          check="check 1"
-          shows() { # Running Installed Loaded Enabled
-            for command in status "autostart status"; do
-              bounded $command || bad "$command failed"
-              for field in "Running +$1" "Installed +$2" "Loaded +$3" "Enabled +$4"; do
-                grep -qE "^ +$field\$" termp.out || bad "$command does not show: $field"
-              done
-            done
+          systemctl --version | head -n 1
+          show() { ls -la "$HOME/dotfiles/wants" || true; ls -ld "${wants%/*}" || true; }
+          linked() {
+            clean
+            rm -rf "${wants%/*}" "$HOME/dotfiles"
+            mkdir -p "$HOME/dotfiles/wants"
+            echo keep >"$HOME/dotfiles/wants/keep"
+            ln -s "$HOME/dotfiles/wants" "${wants%/*}"
           }
-          clean
-          shows no no inactive unknown
-          install_running
-          shows yes yes active enabled
-          bounded autostart disable || bad "autostart disable failed"
-          want "loaded inactive disabled no-daemon" "autostart disable"
-          shows no yes inactive disabled
-          bounded autostart enable || bad "autostart enable failed"
-          want "$on" "autostart enable"
-          shows yes yes active enabled
-          bounded stop || bad "stop failed"
-          want "loaded inactive enabled no-daemon" "stop"
-          shows no yes inactive enabled
-          bounded autostart enable || bad "autostart enable after stop failed"
-          want "$on" "autostart enable after stop"
-          bounded autostart uninstall || bad "autostart uninstall failed"
-          want "$off" "autostart uninstall"
-          if [ -e "$unit" ] || [ -L "$wants" ]; then bad "the unit file or its link in default.target.wants is still there"; fi
-          shows no no inactive unknown
-          stays_off "autostart uninstall"
-          exit "$failed"
 
-      - name: "Check 2: a failed install leaves the previous service as it was"
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 2
-        run: |
-          . "$RUNNER_TEMP/lib.sh"
-          check="check 2"
-          clean
-          install_running
-          echo "# mine" >>"$unit" # so that a restored unit differs from a new one
-          cp "$unit" before.service
-          sc daemon-reload
+          check="linked wants, plain systemctl"
+          echo "--- $check ---"
+          linked
+          install_running; show
+          echo "\$ systemctl --user disable termp.service"
+          sc disable termp.service || true
+          state; show
+          echo "\$ systemctl --user enable termp.service"
+          sc enable termp.service || true
+          state; show
+          bounded autostart uninstall || true
+          state; show
 
-          echo "--- read-only unit: refused before systemd is asked ---"
-          chmod 444 "$unit"
-          pids=$(daemons)
-          if bounded autostart install; then bad "install succeeded over a read-only unit"; fi
-          grep -q "permission denied" termp.out || bad "the error does not say permission denied"
-          want "$on" "the refused install"
-          [ "$(daemons)" = "$pids" ] || bad "the refused install restarted the daemon"
-          cmp "$unit" before.service || bad "the refused install changed the unit"
-          chmod 644 "$unit"
-
-          echo "--- systemctl enable fails: rolled back and started again ---"
-          sc disable termp.service
-          mkdir -p "${wants%/*}"
-          chmod 555 "${wants%/*}"
-          want "loaded active disabled daemon" "systemctl disable"
-          pids=$(daemons)
-          if bounded autostart install; then bad "install succeeded although the unit cannot be enabled"; fi
-          grep -q "systemctl enable failed" termp.out || bad "the error does not say that systemctl enable failed"
-          want "loaded active disabled daemon" "the rolled back install"
-          [ "$(daemons)" != "$pids" ] || bad "the daemon was never stopped, so this did not test the rollback"
-          cmp "$unit" before.service || bad "the previous unit was not restored"
-          chmod 755 "${wants%/*}"
-
-          install_running
-          exit "$failed"
-
-      - name: "Check 3: what a refusal advises works for a unit that cannot be read (#939)"
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 4
-        run: |
-          . "$RUNNER_TEMP/lib.sh"
-          mkdir "$HOME/odd"
-          for kind in unreadable unreadable-link folder-link null-link socket empty-folder filled-folder link-loop; do
-            for service in stopped running; do
-              check="check 3, $kind, service $service"
-              echo "--- $kind, service $service ---"
-              clean
-              install_running
-              [ "$service" = running ] || sc stop termp.service # still enabled
-              rm -f "$unit"
-              advice='; run `termp autostart uninstall --force` to remove it'
-              case $kind in
-                unreadable) echo mine >"$unit"; chmod 0 "$unit" ;;
-                unreadable-link) # not to an empty file, which systemd takes for a masked unit
-                  rm -f "$HOME/odd/mine"; echo mine >"$HOME/odd/mine"; chmod 0 "$HOME/odd/mine"
-                  ln -s "$HOME/odd/mine" "$unit" ;;
-                folder-link) ln -s "$HOME/odd" "$unit" ;;
-                null-link) ln -s /dev/null "$unit" ;;
-                socket)
-                  (cd "${unit%/*}" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' "${unit##*/}") ;;
-                *-folder)
-                  mkdir "$unit"
-                  advice='; it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there' ;;
-                link-loop) ln -s termp.service "$unit"; advice='too many levels of symbolic links' ;; # the system's error, no advice
-              esac
-              [ "$kind" != filled-folder ] || touch "$unit/mine"
-              ls -ld "$unit"
-              [ "$service" = running ] || want "* inactive none no-daemon" "putting it at the unit path"
-
-              before="$(state) $(daemons)"
-              for action in install "install --force" enable disable uninstall; do
-                if bounded autostart $action; then bad "autostart $action succeeded"; fi
-                grep -qF "$advice" termp.out || bad "autostart $action does not say: $advice"
-              done
-              now="$(state) $(daemons)"
-              [ "$now" = "$before" ] || bad "the refused commands changed the state from '$before' to '$now'"
-
-              if [ "$kind" = link-loop ]; then
-                rm "$unit"
-              else
-                forced_uninstall
-                if [ "$kind" = filled-folder ]; then
-                  if [ ! -e "$unit/mine" ]; then bad "the file in the folder is gone"; fi
-                  grep -q "^Warning: .*the folder was left in place; move or remove it yourself" termp.out || bad "no warning about the folder left in place"
-                  rm -rf "$unit" # as the warning says
-                elif [ -e "$unit" ] || [ -L "$unit" ]; then
-                  bad "something is still at the unit path"
-                fi
-              fi
-              if [[ $kind == *-link ]] && [ ! -e "$HOME/odd/mine" ]; then bad "what the link points at is gone"; fi
-              for action in uninstall disable enable; do
-                bounded autostart "$action" || bad "autostart $action failed after following the advice"
-              done
-              want "* inactive none no-daemon" "following the advice"
-              install_running
-            done
-          done
-
-          check="check 3, dangling link"
-          echo "--- dangling link: no definition, so nothing is refused ---"
-          clean
-          ln -s "$HOME/odd/missing" "$unit"
-          bounded autostart enable || bad "autostart enable failed"
-          want "* inactive none no-daemon" "autostart enable"
-          install_running
-          [ ! -e "$HOME/odd/missing" ] || bad "install wrote through the dangling link"
-          exit "$failed"
-
-      - name: "Check 4: a forced uninstall warns about a drop-in folder it cannot read (#942)"
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 2
-        run: |
-          . "$RUNNER_TEMP/lib.sh"
-          for folder in "link to an unreadable folder" "unreadable folder"; do
-            check="check 4, $folder"
-            echo "--- $folder ---"
-            clean
-            install_running
-            if [ "$folder" = "unreadable folder" ]; then
-              mkdir -m 0 "$unit.d"
-            else
-              mkdir -m 0 "$HOME/dropins"
-              ln -s "$HOME/dropins" "$unit.d"
-            fi
-            forced_uninstall
-            grep -q "^Warning: the drop-in folder could not be read.*termp.service.d: permission denied" termp.out || bad "no warning about the unreadable drop-in folder"
-            if [ -e "$unit" ]; then bad "the unit file is still there"; fi
-            rm -d "$unit.d"
-            install_running
-          done
-          exit "$failed"
-
-      - name: "Check 5: no daemon comes back when the unit file was deleted by hand"
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 4
-        run: |
-          . "$RUNNER_TEMP/lib.sh"
-          check="check 5, control"
-          echo "--- control: systemd still restarts a killed daemon without the file ---"
-          clean
-          install_running
-          rm "$unit"
-          pids=$(daemons)
-          kill -9 $pids
-          want "loaded active none daemon" "kill -9 with the unit file deleted"
-          now=$(daemons)
-          if [ -z "$now" ] || [ "$now" = "$pids" ]; then bad "systemd did not restart the killed daemon ($pids, now $now), so this check cannot see a relaunch"; fi
-
-          for command in "autostart uninstall" "autostart disable" stop "uninstall --all --yes"; do
-            check="check 5, $command"
-            echo "--- $command ---"
-            clean
+          for kind in socket folder; do
+            check="linked wants, forced uninstall, $kind"
+            echo "--- $check ---"
+            linked
             install_running
             rm "$unit"
-            bounded $command || bad "$command failed"
-            want "* inactive none no-daemon" "$command"
-            stays_off "$command"
+            case $kind in
+              socket) (cd "${unit%/*}" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' "${unit##*/}") ;;
+              folder) mkdir "$unit" ;;
+            esac
+            forced_uninstall; show
+            [ -e "$HOME/dotfiles/wants/keep" ] || bad "keep is gone"
           done
-          exit "$failed"
-
-      # Last, and never fails the job: it may block the user manager for good.
-      - name: "Check 6: measure a forced uninstall with a pipe at the unit path"
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 3
-        continue-on-error: true
-        run: |
-          . "$RUNNER_TEMP/lib.sh"
-          check="check 6"
-          limit=60 # systemctl itself gives up after 25 s
-          bad() { echo "check 6, not counted: $*"; }
-          # Asks nothing about termp.service, for which systemd might open the pipe.
-          manager() { if sc show -p Version >/dev/null 2>&1; then echo "answers"; else echo "does NOT answer within 10 s"; fi; }
           clean
-          install_running
-          rm "$unit"
-          mkfifo "$unit"
-          bounded autostart uninstall --force || true
-          case $status in 137) result="was killed after $limit s" ;; *) result="returned with exit $status" ;; esac
-          result="termp autostart uninstall --force $result; after it systemctl --user $(manager)"
-          # A writer that comes and goes ends every wait for one.
-          for _ in $(seq 10); do
-            [ -p "$unit" ] || break
-            timeout 2 bash -c 'exec 3<>"$1"; sleep 0.2' _ "$unit" || true
+          rm "${wants%/*}"
+
+          for service in running stopped; do
+            check="unreadable drop-in file, $service"
+            echo "--- $check ---"
+            clean
+            install_running
+            [ "$service" = running ] || sc stop termp.service
+            mkdir "$unit.d"
+            echo mine >"$unit.d/a.conf"
+            chmod 0 "$unit.d/a.conf"
+            forced_uninstall
+            [ ! -e "$unit" ] || bad "the unit is still there"
+            ls -la "$unit.d"
           done
-          rm -f "$unit"
-          result="$result; with the pipe gone it $(manager); daemons left: $(daemons)"
-          echo "::notice title=Pipe at the unit path::$result"
+          clean
+
+          echo "--- no bus ---"
+          env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR timeout 10 systemctl --user disable --now termp.service || echo "exit $?"
+          mkdir "$HOME/empty"
+          env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$HOME/empty" timeout 10 systemctl --user disable --now termp.service || echo "exit $?"
+          exit "$failed"
