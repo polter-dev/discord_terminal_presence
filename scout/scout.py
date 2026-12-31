@@ -6,7 +6,7 @@ modes: npm, yarn (upgrade by hand while it runs), self (only wait for the tool's
 """
 import json, os, pty, re, shutil, signal, subprocess, sys, threading, time, fcntl, termios, struct
 
-T = os.environ["SCOUT_T"]
+T = os.path.realpath(os.environ["SCOUT_T"])
 LINUX = sys.platform.startswith("linux")
 mode, cmd, pkg = sys.argv[1], sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else "")
 W = os.path.join(T, mode + "-" + cmd)
