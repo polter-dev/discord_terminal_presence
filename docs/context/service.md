@@ -467,6 +467,27 @@ enable, and disable refuse to modify it by default.
 same executable still replaces the definition, preserving the reconciliation
 behavior used to apply updated service settings.
 
+`schtasks` prints a task's XML in its console's output code page, with no byte order mark and under
+a header that says UTF-16. On a Western console (437, 1252) `é` came back as one byte and `李明` as
+`??`, so a termp below such a folder, or a task of an account with such a name, read its own task as
+unverified or foreign, and `disable` and `enable` had no way out (#1063). So `ExecRunner` starts that
+one query through `serviceCommand` (`runner_windows.go`) as `cmd /d /c chcp 65001 >nul & schtasks ...`
+with `CREATE_NO_WINDOW`: a hidden console of its own, switched to UTF-8, while the user's keeps its
+code page and the exit status stays that of `schtasks`. A `Runner` still sees the plain `schtasks`
+call. `cmd` runs in System32, because it looks for programs in its folder before `PATH` and prints a
+complaint about a network folder into the output. When the time runs out, `schtasks` is ended together
+with `cmd`: left alone it would hold the output open. Decoding with the console's code page instead
+cannot work, since a letter printed as `?` is gone.
+Rollback re-encodes the queried XML as UTF-16 with a byte order mark (`encodeTaskXML`), because
+`/Create` reads a file without a mark in the ANSI code page and would store another path. XML that is
+not UTF-8 counts as not captured. The other `schtasks` output is left in the console's code page:
+the targeted CSV query is judged by its exit status, the other CSV queries by termp's own ASCII task
+name and a number, and the error texts are only shown, so on a Windows in another language they can
+be garbled. `windows-autostart-verify.ps1` (`Test-NonAsciiInstall`) runs every autostart command and a
+failing install from four folders on consoles set to 437, 1252 and 932; the job's own console is UTF-8,
+which hid the bug. Not seen on real hardware: a logon, a Windows in another language, a Scoop install
+below such a profile, and termp running as an account with such a name.
+
 Linux and macOS apply the same ownership contract to the executable parsed from
 the systemd unit's `ExecStart` or the launchd plist. In a plist that is the job's
 `Program` key, or the first `ProgramArguments` entry when there is no `Program`,

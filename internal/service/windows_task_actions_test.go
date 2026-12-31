@@ -120,7 +120,7 @@ func checkWindowsTaskOwnership(t *testing.T, task []byte, message string) {
 		t.Errorf("Install(force) = %+v, %v, want termp's own task", state, err)
 	}
 	runner.taskXML, runner.runFailures = task, 1
-	if _, err := manager.Install(`C:\termp.exe`, true); err == nil || !bytes.Equal(runner.taskXML, task) {
+	if _, err := manager.Install(`C:\termp.exe`, true); err == nil || !bytes.Equal(decodeTaskXML(runner.taskXML), decodeTaskXML(task)) {
 		t.Errorf("Install(force) that cannot start: error = %v, want the previous task back", err)
 	}
 }

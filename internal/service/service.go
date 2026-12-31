@@ -48,11 +48,11 @@ var ExecCommand = exec.CommandContext
 type ExecRunner struct{}
 
 func (ExecRunner) Run(name string, args ...string) ([]byte, error) {
-	return ExecCommand(context.Background(), name, args...).CombinedOutput()
+	return serviceCommand(context.Background(), name, args...).CombinedOutput()
 }
 
 func (ExecRunner) RunContext(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := ExecCommand(ctx, name, args...)
+	cmd := serviceCommand(ctx, name, args...)
 	cmd.WaitDelay = runContextWaitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() != nil {
