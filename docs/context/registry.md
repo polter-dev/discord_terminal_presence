@@ -7,6 +7,7 @@ values, and matches a process identity to the highest-priority tool.
 `Button` define registry data. `New` loads embedded built-ins and merges runtime tools;
 `NewWithCustom` converts config-facing tools. `Registry.Tools` returns safe copies.
 `MatchProcess` performs identity matching; `Match` is the name-only compatibility wrapper.
+`RegexBudget` bounds what the regexes of a config's custom tools cost together.
 `MaxIdentityFieldBytes` and `BoundIdentityField` provide the shared process-identity cap.
 
 **Key files:** `internal/registry/catalog.json` is the embedded built-in catalog.
@@ -242,19 +243,78 @@ every `icon_source`, even when `image_url` or `image_key` makes it unused, but i
 surrounding whitespace, which `resolveIcon` trims: a slug ending in a newline still loads.
 Percent-encoded control characters in `image_url` stay accepted; the card renderer strips them.
 
-Match and exclude regexes on custom tools are compiled through the single shared
-`compileUserRegex` helper (used by both `ValidateCustomTool` at config load and
-`newFromTools` at registry construction, so the wrapping logic cannot drift between the
-two) rather than calling `regexp.Compile` directly. Before #577, a user-supplied regex had
+Match and exclude regexes on custom tools are checked by the single shared
+`RegexBudget.check` (used by `ValidateCustomTool` at config load and, through
+`compileUserRegex`, by `newFromTools` at registry construction, so the rules cannot drift
+between the two) rather than by calling `regexp.Compile` directly. Before #577, a user-supplied regex had
 no length bound: RE2 rules out catastrophic backtracking, but match cost is still
 `O(len(input) x len(program))`, and a compiled program's size scales with pattern length,
 so a 240-byte value could expand into a roughly 4000-state program costing about 44ms per
 process per scan. `MaxCustomRegexLength` (200 runes; built-in catalog regexes go through
-the same cap) bounds that indirectly by bounding the source. `compileUserRegex` also
-compiles the raw value standalone before wrapping it in `"(?i:" + value + ")"`: a value
+the same cap) bounds the source. The raw value is also parsed
+without the wrapper group before it is wrapped in `"(?i:" + value + ")"`: a value
 that is not a valid regex on its own, such as `a)|(.*`, could otherwise compile
 successfully by closing the wrapper group early. Harmless today, but rejected so the raw
-string stays safe to reuse in a different context later.
+string stays safe to reuse in a different context later. The reverse exists too: an unclosed `\Q`
+is valid alone but quotes the wrapper's paren, so a value with `\Q` is parsed both ways. The parse
+outside the group ignores case too, because its tree is also what the cost is estimated from.
+
+The source length does not bound the program, because repeat counts multiply it: `a{1,1000}` twenty
+times is 180 characters and 40,000 instructions (#829). `RegexBudget` therefore estimates what a
+regex costs before it is compiled, and adds it up over the tools of a config.
+`config.validate` and `NewWithCustom` each pass all tools to one budget; `compileUserRegex` applies
+the limit for one regex to every regex it compiles, built-ins included. The numbers are choices the
+owner may revise:
+- `MaxCustomRegexCost` is 25,000 for one regex. The largest built-in (`goose`'s exclude) costs 309,
+  and `^[\p{L}\p{N} ._-]{1,255}$` costs 926.
+- `MaxCustomRegexTotal` is 150,000 for a config. 200 tools that each list 20 program names cost
+  46,000. The full-size test config (`TestRealisticConfigsStayWithinKeyLimit/full_of_custom_tools`,
+  1 MiB, 3,546 tools with two regexes each) costs 81,558, which is 54% of the limit.
+- There is no cap on the number of tools. The file size bounds it.
+
+A step is about one instruction of the compiled program. `regexSize` walks the parsed tree and
+multiplies repeat counts, so nothing is expanded to measure it. `regexParseCost` adds what the parser
+costs, which the tree does not show because equal ranges are merged in it: a table copied for each
+`\p{..}`, and ranges, which `(?i)` folds one character at a time (about 2 ms for a range over most of
+Unicode). It takes any hyphen after a bracket for a range, so it can be too high.
+
+The instruction count alone bounds memory only because large patterns are kept off package `regexp`'s
+"onepass" form. It uses that for a pattern that starts with `^` and compiles to fewer than 1,000
+instructions, and stores the character table of a class again at every step before the class. 33 tools
+with `^(?:\PL(((())))){90}$` (4 KB of config) kept 162 MB that way, and `^\s{1,400}\b{90}\pL$` allocated
+290 MB. When steps x characters exceed `maxOnepassSize` (2,000), the compiled expression gets an
+empty group `(?:)` in front, which rules that form out and changes no match. Charging for the tables
+instead was tried first and cannot work: a bound that catches the shapes above also rejects
+ordinary patterns such as the `{1,255}` one, which kept 5 MB as onepass and keeps under 50 KB now.
+Smaller patterns, built-ins included unless they are over the same size, compile as before. If a Go
+release stops honouring the empty group, `TestWorstAcceptedRegexesAreCheap` fails.
+
+The characters are counted after case is ignored, as in the compiled expression. An earlier version
+counted them as typed, and `^[¢-ƹᱵ-ᾄΨ-κ]{0,165}$` looked like 6 characters when it has 122: 196 tools
+of it (26 KB) kept 113 MB. Folding is also slowest per character in Latin, Greek and Cyrillic, where
+upper and lower case alternate, so `regexParseCost` counts the part of a range below U+0600 twice.
+
+Measured with Go 1.24.13 on macOS arm64. "Start plus reload" is two loads and a registry for each:
+- The issue's 200 tools: from 4.2 s, 15.4 GB allocated and 357 MB kept (one run, not repeated) to a
+  rejection that allocates 1 MB per load.
+- The 162 MB config above now keeps 1 MB, and allocates 14 MB over start plus reload (was 2.8 GB).
+- The worst accepted configs a search found, which is not a proven maximum:
+
+  | | Worst found | Config |
+  |---|---|---|
+  | kept by one registry, by two | 66 MB, 132 MB | 3,658 tools with `^[ω-ϸᲀ-᲏\w]{0,11}$`, just under `maxOnepassSize` |
+  | allocated, start plus reload | 616 MB | 9,375 tools with `[Ϋ-Ϛ\w]` in both fields, 960 KB |
+  | time, start plus reload | 0.74 s (0.37 s per load) | 10,714 tools with `[Ύ-Ы]` |
+
+  The search was a random hill climb for each of the three, 12 restarts of 6 s. It covered one
+  character class of any number of ranges, plus `\w`, `\W`, `\S` or `\pL`, negated or not, anchored or
+  not, plain or repeated with `+`, `?`, `{0,n}`, `{1,n}` or `{2,}`. Range ends came from ASCII, Latin, Greek, Cyrillic, Armenian, Georgian,
+  Cherokee, Glagolitic, Coptic, Deseret, Osage and Adlam. Earlier searches covered nested groups,
+  empty-width parts and `\p{..}`; six of the shapes they found were measured again and cost less.
+- One rejected regex can take 0.17 s to parse (63 ranges over most of Unicode and a syntax error).
+
+A custom regex is compiled once per load instead of six times (#829): validation only parses, which
+reports the same errors, because compiling a parsed regex cannot fail.
 
 Do not replace identity matching with `gopsutil.Terminal()` filtering: it is not
 implemented on Darwin and would remove all macOS presence. Short exact catalog names

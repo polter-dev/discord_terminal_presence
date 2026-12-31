@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"sort"
 	"strconv"
@@ -40,10 +41,16 @@ const (
 	// O(len(input) x len(program)), and the compiled program's size scales
 	// with pattern length: #577 measured a 240-byte value expanding to a
 	// roughly 4000-state program, costing about 44ms per process, per scan,
-	// against a long process identity string. This cap keeps the compiled
-	// program small enough that one user regex cannot dominate a scan.
-	// Built-in catalog regexes go through the same cap.
+	// against a long process identity string. Repeat counts still expand a
+	// short pattern, so MaxCustomRegexCost bounds the program itself (#829).
+	// Built-in catalog regexes go through the same caps.
 	MaxCustomRegexLength = 200
+
+	// MaxCustomRegexCost bounds one regex, and MaxCustomRegexTotal all custom
+	// tools of a config together (#829). The unit is about one instruction of
+	// the compiled program; regexParseCost converts what parsing costs to it.
+	MaxCustomRegexCost  = 25_000
+	MaxCustomRegexTotal = 150_000
 
 	// IconSourceSimpleIcons resolves a Simple Icons slug to a raster PNG. Discord activity
 	// images must be raster (PNG/JPG); Simple Icons ships SVG, so it is rendered to PNG
@@ -200,8 +207,9 @@ func New(custom ...Tool) (*Registry, error) {
 // NewWithCustom converts config-facing tools into runtime tool entries.
 func NewWithCustom(custom ...CustomTool) (*Registry, error) {
 	tools := make([]Tool, 0, len(custom))
+	var budget RegexBudget
 	for i, customTool := range custom {
-		if err := ValidateCustomTool(customTool); err != nil {
+		if err := budget.ValidateCustomTool(customTool); err != nil {
 			return nil, fmt.Errorf("custom_tools[%d]: %w", i, err)
 		}
 		tools = append(tools, Tool{
@@ -235,38 +243,134 @@ func NewWithCustom(custom ...CustomTool) (*Registry, error) {
 // codepoint so a legitimate RTL display name isn't told it contains a
 // "control character" when what it actually contains is a bidi mark.
 
-// compileUserRegex compiles a user-supplied match/exclude regex value the
-// same way registry matching wraps it for case-insensitive matching
-// ("(?i:" + value + ")"), and is the single place that does so: config-load
-// validation (ValidateCustomTool) and registry construction (newFromTools)
-// both call it instead of keeping their own copy of the wrapping logic.
+// RegexBudget adds up what the regexes of one config's custom tools cost. The
+// zero value is ready to use.
+type RegexBudget struct{ spent int }
+
+// check validates a user-supplied match/exclude regex, charges its cost
+// without compiling it, and returns the expression to compile, which ignores
+// case.
 //
-// It rejects two things beyond what compiling the wrapped value alone would
-// catch (#577):
-//
-//   - An overlong pattern. RE2 rules out catastrophic backtracking, but
-//     match cost is still O(len(input) x len(program)), and the compiled
-//     program's size scales with pattern length, so an unbounded regex value
-//     can still make every process-scan match expensive. MaxCustomRegexLength
-//     bounds the compiled program's size indirectly by bounding the source.
-//   - A value that is not a valid regex on its own but happens to close the
-//     wrapper group early, such as "a)|(.*" compiling successfully only
-//     because it closes the "(?i:" wrapper's own paren. Compiling the raw
-//     value standalone first catches that before it is ever wrapped, so the
-//     raw string stays safe to reuse in a different context later.
-func compileUserRegex(field, value string) (*regexp.Regexp, error) {
+// Beyond a syntax error it rejects an overlong pattern (#577) and one whose
+// compiled program, or the sum over all tools, would be too large (#829). It
+// parses the value outside the wrapper group, because one such as "a)|(.*" is
+// valid inside it only by closing the wrapper's paren (#577).
+func (b *RegexBudget) check(field, value string) (string, error) {
 	if utf8.RuneCountInString(value) > MaxCustomRegexLength {
-		return nil, fmt.Errorf("%s must be at most %d characters", field, MaxCustomRegexLength)
+		return "", fmt.Errorf("%s must be at most %d characters", field, MaxCustomRegexLength)
 	}
-	if _, err := regexp.Compile(value); err != nil {
-		return nil, fmt.Errorf("%s: %w", field, err)
+	expr := "(?i:" + value + ")"
+	cost := regexParseCost(value)
+	// Ignoring case here too, as expr does, because that can turn one range of a
+	// class into dozens.
+	parsed, err := syntax.Parse("(?i)"+value, syntax.Perl)
+	if err != nil {
+		if _, asTyped := syntax.Parse(value, syntax.Perl); asTyped != nil {
+			err = asTyped // some errors quote the whole pattern
+		}
+	} else if strings.Contains(value, `\Q`) { // an unclosed \Q also quotes the wrapper's paren
+		cost *= 2
+		_, err = syntax.Parse(expr, syntax.Perl)
 	}
-	re, err := regexp.Compile("(?i:" + value + ")")
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", field, err)
+	}
+	steps, runes := regexSize(parsed, 1)
+	cost += steps
+	if cost > MaxCustomRegexCost {
+		return "", fmt.Errorf("%s is too complex: it exceeds the limit of %d program steps; use smaller repeat counts or fewer character ranges", field, MaxCustomRegexCost)
+	}
+	b.spent += cost
+	if b.spent > MaxCustomRegexTotal {
+		return "", fmt.Errorf("%s is too complex: the regexes of all custom tools together exceed the limit of %d program steps; use fewer tools or simpler patterns", field, MaxCustomRegexTotal)
+	}
+	if steps*runes > maxOnepassSize {
+		expr = "(?:)" + expr
+	}
+	return expr, nil
+}
+
+// maxOnepassSize is the largest program, as steps x runes, that package regexp
+// may turn into a "onepass" program. It does that for a pattern that starts
+// with ^, and then stores the characters of a class again at every step before
+// it: 5 MB for "^[\p{L}\p{N}]{1,255}$" instead of 40 KB, and up to 290 MB
+// allocated. An empty group in front prevents it without changing any match.
+const maxOnepassSize = 2000
+
+// maxFoldRune is the last rune with another case; regexp/syntax folds the case
+// of a range one rune at a time up to it.
+const maxFoldRune = 0x1e943
+
+// regexParseCost is the cost of a regex that its parsed tree does not show,
+// read from the source. It may be too high, never much too low.
+func regexParseCost(value string) int {
+	value = strings.ReplaceAll(value, `\\`, "/") // an escaped backslash escapes nothing
+	// Each \p copies a table of up to 1300 runes.
+	cost := len(value)/2 + 200*(strings.Count(value, `\p`)+strings.Count(value, `\P`))
+	// Any hyphen after a bracket can be a range.
+	for i := strings.IndexByte(value, '['); i >= 0 && i+1 < len(value); i++ {
+		if value[i] != '-' {
+			continue
+		}
+		low, _ := utf8.DecodeLastRuneInString(value[:i])
+		if low == '}' { // the end of \x{...}
+			low = 0
+		}
+		high, _ := utf8.DecodeRuneInString(value[i+1:])
+		if hex, ok := strings.CutPrefix(value[i+1:], `\x{`); ok {
+			hex, _, _ = strings.Cut(hex, "}")
+			n, _ := strconv.ParseUint(hex, 16, 32)
+			high = rune(n)
+		} else if high == '\\' {
+			high = 0o777 // the highest octal escape
+		}
+		// A character below 0x600 counts twice: in Latin, Greek and Cyrillic the
+		// folded range falls into many small ones.
+		cost += 1 + int(max(0, min(high, maxFoldRune)-low)+max(0, min(high, 0x600)-low))/32
+	}
+	return cost
+}
+
+// regexSize estimates the program that copies of re compile to, without
+// expanding its repeat counts: steps is the number of instructions, and runes
+// the characters and range ends in the pattern, which copies share.
+func regexSize(re *syntax.Regexp, copies int) (steps, runes int) {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return copies * len(re.Rune), 2
+	case syntax.OpCharClass:
+		return copies, len(re.Rune)
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return copies, 4
+	case syntax.OpAlternate:
+		steps = copies * len(re.Sub)
+	case syntax.OpCapture, syntax.OpStar, syntax.OpPlus, syntax.OpQuest:
+		steps = copies // these compile to up to two instructions
+	case syntax.OpRepeat:
+		copies *= max(1, re.Min, re.Max)
+	}
+	steps += copies
+	for _, sub := range re.Sub {
+		s, r := regexSize(sub, copies)
+		steps, runes = steps+s, runes+r
+	}
+	return steps, runes
+}
+
+// compileUserRegex checks and compiles one match/exclude regex the way
+// registry matching uses it.
+func compileUserRegex(field, value string) (*regexp.Regexp, error) {
+	expr, err := new(RegexBudget).check(field, value)
+	if err != nil {
+		return nil, err
+	}
+	re, err := regexp.Compile(expr)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", field, err)
 	}
 	return re, nil
 }
+
 func firstDisallowedRune(value string) (position int, r rune, found bool) {
 	for _, candidate := range value {
 		if terminaltext.IsControlOrBidi(candidate) {
@@ -310,8 +414,14 @@ func ValidateButtons(buttons []Button) error {
 	return nil
 }
 
-// ValidateCustomTool bounds config-facing fields that can reach Discord.
+// ValidateCustomTool checks one tool on its own.
 func ValidateCustomTool(tool CustomTool) error {
+	return new(RegexBudget).ValidateCustomTool(tool)
+}
+
+// ValidateCustomTool bounds config-facing fields that can reach Discord, and
+// what the regexes of every tool passed to the same budget cost together.
+func (b *RegexBudget) ValidateCustomTool(tool CustomTool) error {
 	if utf8.RuneCountInString(tool.ID) > MaxToolIDLength {
 		return fmt.Errorf("id must be at most %d characters", MaxToolIDLength)
 	}
@@ -326,12 +436,12 @@ func ValidateCustomTool(tool CustomTool) error {
 		return controlCharacterError("display_name", r, position)
 	}
 	if tool.Match.Regex != "" {
-		if _, err := compileUserRegex("match.regex", tool.Match.Regex); err != nil {
+		if _, err := b.check("match.regex", tool.Match.Regex); err != nil {
 			return err
 		}
 	}
 	if tool.Exclude != "" {
-		if _, err := compileUserRegex("exclude", tool.Exclude); err != nil {
+		if _, err := b.check("exclude", tool.Exclude); err != nil {
 			return err
 		}
 	}
