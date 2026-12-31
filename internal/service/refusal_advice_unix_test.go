@@ -44,8 +44,8 @@ func boundedAction(t *testing.T, path string, action func() (State, error)) (sta
 // #939: the refusal advised `install --force` for a definition that no install can replace,
 // where it failed or waited on a pipe forever. Everything a refusal names must work.
 func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
-	const uninstallAdvice = "; remove it or run `termp autostart uninstall --force`"
-	const folderAdvice = "; it is a folder, so move or remove it yourself"
+	const uninstallAdvice = "; run `termp autostart uninstall --force` to remove it"
+	const folderAdvice = "; it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there"
 	filledFolder := func(path string) error {
 		if err := os.Mkdir(path, 0o755); err != nil {
 			return err
@@ -53,9 +53,9 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 		return os.WriteFile(filepath.Join(path, "mine"), []byte("mine"), 0o644)
 	}
 	for kind, fixture := range map[string]struct {
-		create        func(t *testing.T, path string) error
-		advice        string
-		forceRemoveOK bool
+		create   func(t *testing.T, path string) error
+		advice   string
+		leftOver bool // uninstall --force turns autostart off and leaves it in place
 	}{
 		"unreadable file": {func(t *testing.T, path string) error {
 			if err := os.WriteFile(path, []byte("existing definition"), 0o600); err != nil {
@@ -63,8 +63,8 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 			}
 			makeUnreadable(t, path)
 			return nil
-		}, uninstallAdvice, true},
-		"pipe": {func(_ *testing.T, path string) error { return syscall.Mkfifo(path, 0o600) }, uninstallAdvice, true},
+		}, uninstallAdvice, false},
+		"pipe": {func(_ *testing.T, path string) error { return syscall.Mkfifo(path, 0o600) }, uninstallAdvice, false},
 		"socket": {func(t *testing.T, path string) error {
 			t.Chdir(filepath.Dir(path)) // a socket's path may have about 100 bytes
 			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Base(path), Net: "unix"})
@@ -73,16 +73,16 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 			}
 			listener.SetUnlinkOnClose(false)
 			return listener.Close()
-		}, uninstallAdvice, true},
+		}, uninstallAdvice, false},
 		"link to a folder": {func(_ *testing.T, path string) error {
 			if err := filledFolder(path + ".target"); err != nil {
 				return err
 			}
 			return os.Symlink(path+".target", path)
-		}, uninstallAdvice, true},
-		"link to the null device": {func(_ *testing.T, path string) error { return os.Symlink(os.DevNull, path) }, uninstallAdvice, true},
-		"empty folder":            {func(_ *testing.T, path string) error { return os.Mkdir(path, 0o755) }, folderAdvice, true},
-		"folder with a file":      {func(_ *testing.T, path string) error { return filledFolder(path) }, folderAdvice, false},
+		}, uninstallAdvice, false},
+		"link to the null device": {func(_ *testing.T, path string) error { return os.Symlink(os.DevNull, path) }, uninstallAdvice, false},
+		"empty folder":            {func(_ *testing.T, path string) error { return os.Mkdir(path, 0o755) }, folderAdvice, false},
+		"folder with a file":      {func(_ *testing.T, path string) error { return filledFolder(path) }, folderAdvice, true},
 	} {
 		for _, goos := range []string{"linux", "darwin"} {
 			// setup returns a check that nothing was changed and no service manager asked.
@@ -126,24 +126,25 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 						return
 					}
 
-					follow := map[string]func(Manager, string) error{}
+					follow := map[string]func(Manager) error{}
 					if strings.Contains(err.Error(), "install or uninstall with --force") {
-						follow["install --force"] = func(m Manager, _ string) error { _, err := m.Install(systemdTestExe, true); return err }
+						follow["install --force"] = func(m Manager) error { _, err := m.Install(systemdTestExe, true); return err }
 					}
 					if strings.Contains(err.Error(), "uninstall") && strings.Contains(err.Error(), "--force") {
-						follow["uninstall --force"] = func(m Manager, _ string) error { _, err := m.Uninstall(true); return err }
-					}
-					if strings.Contains(err.Error(), "remove it") {
-						follow["remove"] = func(_ Manager, path string) error { return os.RemoveAll(path) }
-					}
-					if strings.Contains(err.Error(), "move or remove") {
-						follow["move"] = func(_ Manager, path string) error { return os.Rename(path, path+".old") }
+						follow["uninstall --force"] = func(m Manager) error { _, err := m.Uninstall(true); return err }
 					}
 					for advice, step := range follow {
 						manager, path, _ := setup(t)
-						if _, err := boundedAction(t, path, func() (State, error) { return State{}, step(manager, path) }); err != nil {
+						if _, err := boundedAction(t, path, func() (State, error) { return State{}, step(manager) }); err != nil {
 							t.Errorf("advised %s: %v", advice, err)
-						} else if state, err := action(manager); err != nil || state.ForeignTask {
+							continue
+						}
+						if strings.Contains(err.Error(), "move or remove the folder") {
+							if err := os.Rename(path, path+".old"); err != nil && !os.IsNotExist(err) {
+								t.Fatal(err)
+							}
+						}
+						if state, err := action(manager); err != nil || state.ForeignTask {
 							t.Errorf("after the advised %s: %+v, %v", advice, state, err)
 						}
 					}
@@ -160,20 +161,25 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 				})
 			}
 			t.Run(goos+"/"+kind+"/uninstall --force", func(t *testing.T) {
-				manager, path, checkUntouched := setup(t)
+				manager, path, _ := setup(t)
 				state, err := boundedAction(t, path, func() (State, error) { return manager.Uninstall(true) })
 				// The real launchctl opens a path it is given, and waits on a pipe forever.
 				calls := manager.Runner.(*recordingRunner).calls
 				if slices.ContainsFunc(calls, func(call string) bool { return strings.Contains(call, path) }) {
 					t.Errorf("service manager calls = %q, want none that names the path", calls)
 				}
-				if !fixture.forceRemoveOK {
-					refused(t, state, err)
-					checkUntouched()
-					return
+				if err != nil || state.ForeignTask {
+					t.Fatalf("state = %+v, error = %v; want autostart removed", state, err)
 				}
-				if err != nil {
-					t.Fatal(err)
+				if off := len(calls) > 0 && (strings.Contains(calls[0], " disable --now ") || strings.HasSuffix(calls[0], "/"+Label)); !off {
+					t.Errorf("service manager calls = %q, want the service turned off first", calls)
+				}
+				if fixture.leftOver {
+					if mine, err := os.ReadFile(filepath.Join(path, "mine")); err != nil || string(mine) != "mine" ||
+						!strings.Contains(state.Message, "the folder was left in place; move or remove it yourself") {
+						t.Errorf("file in the folder = %q, %v; message = %q", mine, err, state.Message)
+					}
+					return
 				}
 				if _, err := os.Lstat(path); !os.IsNotExist(err) {
 					t.Errorf("definition left behind: %v", err)

@@ -129,7 +129,7 @@ func (s darwinService) rollbackInstall(path string, previous definitionSnapshot,
 
 func (s darwinService) Uninstall(force bool) (State, error) {
 	status := s.Status()
-	if status.ForeignTask && (!force || isFilledFolder(status.Path)) {
+	if status.ForeignTask && !force {
 		return status, unixRefusal(status)
 	}
 	path, err := launchAgentPath()
@@ -148,7 +148,9 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 	if err := unload(path); err != nil {
 		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("%w; service definition kept at %s so uninstall can be retried", err, path)
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(path); err != nil && isFolder(path) {
+		return folderLeftBehind(path, err), nil
+	} else if err != nil && !os.IsNotExist(err) {
 		return State{Supported: true, Path: path}, err
 	}
 	return s.Status(), nil
