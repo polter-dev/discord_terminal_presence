@@ -237,7 +237,7 @@ func (s darwinService) unverified(path string) string {
 		return fmt.Sprintf("launchd plist %s ownership could not be verified because it could not be parsed: %v", path, err)
 	case s.executable == "":
 		return fmt.Sprintf("launchd plist %s ownership could not be verified because the running termp executable could not be resolved", path)
-	case isForeignUnixExecutable(target, s.executable):
+	case isForeignUnixExecutable(target, strings.TrimSpace(s.executable)): // launchAgentExecutable trims too
 		return fmt.Sprintf("launchd plist %s belongs to a different installation: targets %q, running executable is %q", path, target, s.executable)
 	}
 	return ""

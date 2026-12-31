@@ -295,14 +295,18 @@ Linux and macOS apply the same ownership contract to the executable parsed from
 the systemd unit's `ExecStart` or the launchd plist. In a plist that is the job's
 `Program` key, or the first `ProgramArguments` entry when there is no `Program`,
 as launchd itself chooses; only the job's own keys are read, so an environment
-variable called `Program` does not count. Absolute Unix paths are cleaned and existing
-symlinks are resolved before comparison. A relative target is found through the service
-manager's search path, so it never proves ownership and needs `--force`, even
-when it is a hand-edited `termp` (#729); no release has written one. Status
-surfaces a definition targeting a different executable as foreign; non-forced
-mutations refuse it, while forced install and uninstall may take it over or
-remove it. `TestUnixOwnDefinitionsStayOwned` holds the definitions v0.1.0 to
-v0.1.4 wrote. An unparseable definition, a definition
+variable called `Program` does not count. Two absolute Unix paths are the same when they are
+byte-equal after dropping doubled or trailing slashes and `.` names, which name the same file,
+or when following their symlinks on disk ends at the same file (`sameUnixExecutable`). Nothing
+else is normalised (#938): white space is part of a file name, case counts, and a path with a
+`..` name is only followed on disk, because after a symlink `..` leads somewhere else than the
+text says. The plist reader still trims white space around its target, and termp's own path with
+it. A relative target is found through the service manager's search path, so it never proves
+ownership and needs `--force`, even when it is a hand-edited `termp` (#729); no release has
+written one. Status surfaces a definition targeting a different executable as foreign;
+non-forced mutations refuse it, while forced install and uninstall may take it over or remove
+it. `TestUnixOwnDefinitionsStayOwned` holds the definitions v0.1.0 to v0.1.4 wrote. An
+unparseable definition, a definition
 that cannot be read, or a running executable that could not itself be resolved
 (`ResolveExecutable` failing and `NewManager` storing `""`) are all the same
 case: ownership cannot be verified. Each sets `ForeignTask` with an actionable
@@ -334,9 +338,14 @@ without `=`, `.include`, a section header without its `]` or with a character sy
 NUL, byte-order mark or invalid UTF-8, a line of 1 MiB or more, an empty unit file (it masks
 the unit), and any other non-empty `Exec*=` setting (a user's `ExecStartPre=` hook would be
 lost in a rewrite). Every non-empty `ExecStart=` is read to its end when it is met
-(`systemdCommandExecutable`), also one that a later reset removes. The systemd 256 `|` shell
-prefix is not stripped, so such a target is foreign. Other `[Service]` settings, `RootDirectory=`
-included, do not affect ownership.
+(`systemdCommandExecutable`), also one that a later reset removes. In the unit and in drop-ins
+alike, a command path whose last name is empty, `.` or `..` (`/opt/termp/termp/`, `/bin/.`,
+`..`) means unknown ownership (#938): every version read (v247 to v258) refuses one ending in
+`/`, and v256 and later refuse the others too (`path_implies_directory`; v255 and earlier check
+only for a final `/`). The words are compared as systemd decodes them. The escapes systemd knows
+and termp does not (`\x20`, `\040`, `\s`, `\t`) are not decoded but mean unknown ownership. The
+systemd 258 `|` shell prefix is not stripped, so such a target is foreign. Other `[Service]`
+settings, `RootDirectory=` included, do not affect ownership.
 systemd stops reading a file at a line it refuses (`config_parse` returns at the first error;
 checked against the v255 source). For the unit file that refuses the whole unit and nothing
 runs. For a drop-in `unit_load_dropin` ignores the error, so the lines above stay in force and
@@ -350,11 +359,15 @@ a drop-in with no `ExecStart=` below it in that file. In a drop-in, an `ExecStar
 any `[Unit]`, `[Service]` or `[Install]` setting means unknown ownership, because systemd
 refuses some values outright (`WorkingDirectory=`, `User=`, `Group=` and others return
 `-ENOEXEC`) and termp does not model them; and a non-empty `ExecStart=` must be one
-`config_parse_exec` is sure to take: no prefix, an absolute path of valid length that does not
-end in `/` and has no character `string_is_safe` refuses. The unit file is spared that last
-check because termp has released units whose quoted path holds a quote or backslash; systemd
-refuses such a unit, so it never starts. The cost: a drop-in that sets something above its own
-`ExecStart=` lines needs `--force` even when those lines only repeat termp's command.
+`config_parse_exec` is sure to take: no prefix, an absolute path of valid length that has no
+character `string_is_safe` refuses. The unit file is spared that last check because termp has
+released units whose quoted path holds a quote or backslash; systemd refuses such a unit, so it
+never starts. Known limit: a prefix that systemd refuses in the unit file, such as `@@`, `+!` or
+`--`, or an `@` without its argv[0], also still reads as termp's own; systemd then runs nothing
+from that line. The costs: `ExecStart=-/bin/.` above a reset in the unit needs `--force`,
+although systemd skips a refused line that starts with `-`; and a drop-in that sets something
+above its own `ExecStart=` lines needs `--force` even when those lines only repeat termp's
+command.
 The unit file must be termp's own by itself. Then the `.conf` files in `termp.service.d/`
 beside it are applied through the same reading, in file-name order as systemd does, each with
 its own sections and continuations. The unit stays owned, with no `--force` needed, when termp

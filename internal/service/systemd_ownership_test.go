@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -68,6 +69,27 @@ func TestSystemdOwnershipFollowsWhatSystemdRuns(t *testing.T) {
 			"10-replace.conf", replace, "20-restore.conf", "[Service]\nExecStart=@/bin/true\n" + restore}},
 		{name: "restore below a setting systemd refuses", content: ownSystemdUnit, dropIns: []string{
 			"10-replace.conf", replace, "20-restore.conf", "[Service]\nWorkingDirectory=not/absolute\n" + restore}},
+		// systemd v256 and later refuse a path ending in "/." or "/..", every version one ending in "/" (#938).
+		{name: "restore below a command path ending in /.", content: ownSystemdUnit, dropIns: []string{
+			"10-replace.conf", replace, "20-restore.conf", "[Service]\nExecStart=/bin/.\n" + restore}},
+		{name: "restore below a command path ending in /..", content: ownSystemdUnit, dropIns: []string{
+			"10-replace.conf", replace, "20-restore.conf", "[Service]\nExecStart=/bin/..\n" + restore}},
+		{name: "own path ending in /. in a drop-in", content: ownSystemdUnit, dropIns: []string{
+			"a.conf", "[Service]\nExecStart=\nExecStart=" + systemdTestExe + "/. start\n"}},
+		{name: "own path ending in / in the unit", content: "[Service]\nExecStart=" + systemdTestExe + "/ start\n"},
+		{name: "own path ending in /. in the unit", content: "[Service]\nExecStart=" + systemdTestExe + "/. start\n"},
+		{name: "own path ending in /.. in the unit", content: "[Service]\nExecStart=" + systemdTestExe + "/x/.. start\n"},
+		{name: "command path ending in /. that is reset in the unit", content: "[Service]\nExecStart=/bin/.\nExecStart=\n" + own},
+		{name: "command . that is reset in the unit", content: "[Service]\nExecStart=.\nExecStart=\n" + own},
+		// systemd keeps every character inside the quotes, and any space other than " " and tab outside them (#938).
+		{name: "quoted trailing space in the path", content: "[Service]\nExecStart=\"" + systemdTestExe + " \" start\n"},
+		{name: "quoted trailing tab in the path", content: "[Service]\nExecStart='" + systemdTestExe + "\t' start\n"},
+		{name: "quoted line continuation in the path", content: "[Service]\nExecStart=\"" + systemdTestExe + "\\\n\" start\n"},
+		{name: "no-break space after the path", content: "[Service]\nExecStart=" + systemdTestExe + "\u00a0 start\n"},
+		{name: "quoted trailing space in a drop-in", content: ownSystemdUnit, dropIns: []string{
+			"a.conf", "[Service]\nExecStart=\nExecStart=\"" + systemdTestExe + " \" start\n"}},
+		{name: "path in another case", content: "[Service]\nExecStart=/opt/termp/Termp start\n"},
+		{name: "escaped space in the path", content: "[Service]\nExecStart=" + systemdTestExe + "\\x20 start\n"},
 		{name: "section header with a quote in the unit", content: "[Service]\n" + own + "[X-Don't edit]\n"},
 		{name: "unclosed quote in an argument", content: "[Service]\nExecStart=" + systemdTestExe + " start \"--foreground\n"},
 		{name: "unclosed quote in a command that is reset", content: "[Service]\nExecStart=/bin/true \"unclosed\nExecStart=\n" + own},
@@ -135,6 +157,72 @@ func TestSystemdReleasedUnitsStayOwned(t *testing.T) {
 					t.Fatalf("state = %+v, error = %v, want no --force needed", state, err)
 				}
 			})
+		}
+	}
+}
+
+// Every path BuildSystemdUnit accepts and systemdLogicalLines can read comes back byte for byte.
+func TestSystemdUnitRoundTripsInstallPaths(t *testing.T) {
+	random := rand.New(rand.NewSource(938))
+	alphabet := []rune("aZ0.-_ \t%;#@:+!|=$\"'\\[]\u00a0\u3000éßñ日🙂")
+	for i := 0; i < 5000; i++ {
+		exe := ""
+		for range 1 + random.Intn(4) {
+			name := ""
+			for range 1 + random.Intn(8) {
+				name += string(alphabet[random.Intn(len(alphabet))])
+			}
+			if name == "." || name == ".." { // ResolveExecutable returns a clean path
+				name = "termp"
+			}
+			exe += "/" + name
+		}
+		unit, err := BuildSystemdUnit(exe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := systemdUnitExecutable(unit)
+		if err != nil || got != exe || isForeignUnixExecutable(got, exe) {
+			t.Fatalf("path %q reads back as %q, foreign %v, error %v", exe, got, isForeignUnixExecutable(got, exe), err)
+		}
+	}
+}
+
+// The kernel follows ".." from where a link leads, so dropping "link/.." as text names another file (#938).
+func TestSystemdPathComparisonKeepsTheFileSystemdRuns(t *testing.T) {
+	requireSymlink(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("needs Unix paths")
+	}
+	dir := t.TempDir()
+	for _, folder := range []string{"bin", "elsewhere/sub"} {
+		if err := os.MkdirAll(filepath.Join(dir, folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"bin/termp", "elsewhere/termp"} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"bin/link": "elsewhere/sub", "termp": "bin/termp"} {
+		if err := os.Symlink(filepath.Join(dir, target), filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, own := range map[string]bool{
+		"/bin/termp":             true,
+		"//bin/.///termp":        true,
+		"/termp":                 true, // a link to it
+		"/elsewhere/../termp":    true,
+		"/bin/link/../termp":     false,
+		"/bin/missing/../termp":  false,
+		"/bin/link/../sub/termp": false,
+	} {
+		writeDefinition(t, "linux", "[Service]\nExecStart=\""+dir+path+"\" start\n")
+		state := Manager{GOOS: "linux", Runner: activeSystemdRunner(), Executable: filepath.Join(dir, "bin", "termp")}.Status()
+		if state.Installed != own || state.ForeignTask == own {
+			t.Errorf("%s: Status() = %+v, want own %v", path, state, own)
 		}
 	}
 }
@@ -497,6 +585,28 @@ func TestSystemdForceStillTakesOverUnitWithDropIn(t *testing.T) {
 	}
 	if got, err := os.ReadFile(dropIn); err != nil || string(got) != override {
 		t.Errorf("drop-in = %q, %v; want it untouched", got, err)
+	}
+}
+
+func TestSystemdForceTakesOverUnitWithRefusedPath(t *testing.T) {
+	for _, value := range []string{systemdTestExe + "/. start", `"` + systemdTestExe + ` " start`} {
+		path := writeDefinition(t, "linux", "[Service]\nExecStart="+value+"\n")
+		manager := Manager{GOOS: "linux", Runner: &recordingRunner{}, Executable: systemdTestExe}
+		if _, err := manager.Install(systemdTestExe, true); err != nil {
+			t.Fatalf("%s: Install(force) error = %v", value, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != ownSystemdUnit {
+			t.Errorf("%s: unit after Install(force) = %q, %v", value, got, err)
+		}
+		if err := os.WriteFile(path, []byte("[Service]\nExecStart="+value+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manager.Uninstall(true); err != nil {
+			t.Fatalf("%s: Uninstall(force) error = %v", value, err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s: Uninstall(force) left the unit: %v", value, err)
+		}
 	}
 }
 

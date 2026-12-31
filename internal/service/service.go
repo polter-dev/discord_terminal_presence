@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -478,13 +479,12 @@ func systemdEscapeExecArg(arg string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(arg) + `"`
 }
 
+// sameUnixExecutable compares two absolute paths. As text it ignores only "." names and
+// doubled or trailing slashes: a space is part of a file name, and ".." after a link
+// leads elsewhere.
 func sameUnixExecutable(definitionExecutable, currentExecutable string) bool {
-	definitionExecutable = filepath.Clean(strings.TrimSpace(definitionExecutable))
-	currentExecutable = filepath.Clean(strings.TrimSpace(currentExecutable))
-	if definitionExecutable == "." || currentExecutable == "." {
-		return false
-	}
-	if definitionExecutable == currentExecutable {
+	if !slices.Contains(strings.Split(definitionExecutable, "/"), "..") &&
+		filepath.Clean(definitionExecutable) == filepath.Clean(currentExecutable) {
 		return true
 	}
 

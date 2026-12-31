@@ -460,10 +460,11 @@ func systemdUnsafe(r rune) bool {
 }
 
 // systemdCommandExecutable reads one ExecStart= value to its end and returns its
-// executable. A command line it cannot follow is one systemd may refuse. For a drop-in
-// (sure) it must also be one config_parse_exec is certain to take: no prefix, and an
-// absolute path that passes its checks. The unit file is spared that, because termp
-// has released units whose quoted path systemd refuses; such a unit never starts.
+// executable. A command line it cannot follow is one systemd may refuse, as is a path
+// that can only name a folder. For a drop-in (sure) it must also be one
+// config_parse_exec is certain to take: no prefix, and an absolute path that passes
+// its other checks. The unit file is spared that, because termp has released units
+// whose quoted path systemd refuses; such a unit never starts.
 func systemdCommandExecutable(value string, sure bool) (string, error) {
 	first, rest, err := systemdFirstWord(value)
 	if err != nil {
@@ -474,7 +475,9 @@ func systemdCommandExecutable(value string, sure bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if sure && (path != first || !strings.HasPrefix(executable, "/") || strings.HasSuffix(executable, "/") ||
+	// Every version refuses a path ending in "/"; v256 and later also one whose last name is "." or "..".
+	last := executable[strings.LastIndex(executable, "/")+1:]
+	if last == "" || last == "." || last == ".." || sure && (path != first || !strings.HasPrefix(executable, "/") ||
 		len(executable) >= 4096 || strings.ContainsFunc(executable, systemdUnsafe) ||
 		slices.ContainsFunc(strings.Split(executable, "/"), func(name string) bool { return len(name) > 255 })) {
 		return "", fmt.Errorf("systemd may refuse the command %q", first)
