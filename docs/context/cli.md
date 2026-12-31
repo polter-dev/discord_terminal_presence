@@ -1060,7 +1060,7 @@ writer. A detector reload that renders exactly what the writer was handed last h
 and leaves publishing to the scan it forces. Detections go through `Under` too, because one may
 have been buffered before the reload. `last` keeps the whole detection, not the reduced one: `Under`
 starts from it at every reload, so a tool that is switched off and on again before the scan of the
-first reload ends is shown again without waiting for that scan (run by hand; no test guards this).
+first reload ends is shown again without waiting for that scan (`TestToolAllowedAgainNeedsNoScan`).
 Start times are kept.
 
 Guarantee: once `config reloaded` is logged, the writer starts no write that carries a tool or a
@@ -1082,15 +1082,19 @@ writes 15 s apart. The reload path hands the writer a clear in two cases:
    over by another entry or has a new `id`. This case does not look at what Discord shows.
 2. *The shown tool is forbidden.* The new activity is not empty, the loop holds the detection of the
    activity Discord shows (`Writer.Shown`; an activity that is being sent counts), and the new
-   config no longer allows that tool, the pin aside. This clear also drops what was handed over
-   before it, the new activity of this reload included. The scan of a detector reload hands over
-   the next one; a display-only reload scans nothing.
+   config no longer allows that tool, the pin aside. The clear goes first and the new activity of
+   the reload follows it, so the next tool does not depend on a scan, and the clear does not land on
+   that tool's write (#1048, `TestReloadShowsAllowedToolAfterRefusedWrite`,
+   `TestReloadClearsBeforeItShowsAnotherTool`). The loop checks what Discord shows once more after the
+   hand-over, because the writer may have started or lost an older write in between. If that check
+   finds a forbidden tool, it clears and hands the same activity over again.
 
 The writer carries out a clear when it is free: an open connect or write returns first. When
 neither case applies, Discord keeps what it shows until the next allowed write, which carries the
 activity handed over last. Examples are a pin change, a hidden or changed detail, and an edit to a
 tool that is not shown yet while the last detection still holds another tool that may be shown. A
-detail that Discord already shows stays until that write, as before #981.
+detail that Discord already shows stays until that write, as before #981 (before #981 a detection
+buffered just before the reload could clear it earlier).
 
 A clear closes the connection to Discord. Presence then stays empty until the next activity has
 been handed over, the 15 s since the last accepted write have passed, and a new connect and the
@@ -1124,12 +1128,18 @@ write for good (code 4000):
 - *A reload forbids A during the write of B, and B is refused.* The check saw B, which is allowed,
   and sent no clear. A stays until the next accepted write, so for as long as the next activity
   equals the refused one, which is not sent again. The same as before #981.
-- *The same, followed by a display-only reload: worse than before #981.* If nothing was handed over
-  during the write of B (the first reload renders the same activity, and its scan ends after the
-  refusal), the loop still holds the detection of A. The next reload then clears A (case 2) and
-  drops its own new activity with it. A display-only reload scans nothing, so presence stays empty
-  until the next detection or reload, although B is running and allowed. Before #981 that reload
-  showed B. Run: empty from that reload to the end of the run, 20 s later; review four saw 260 s.
+- *The same, followed by another reload.* If nothing was handed over during the write of B, the loop
+  still holds the detection of A. The next reload clears A (case 2) and hands B over again, also if
+  it is display-only and scans nothing. Run with a 0.2 s connect: cleared at 20.0 s, B shown at
+  20.2 s; before #981 B replaced A at 20.0 s. The clear also makes the writer forget the refusal, so
+  it sends B once more; if Discord refuses that too, presence stays empty, where A stayed before #981.
+- *Two reloads in a row.* If the write spacing has passed, the first reload clears A and B is written
+  at once. If the second one then forbids B, presence is empty for the rest of the 15 s since that
+  write (seen in random runs).
+- *The second check of a reload.* If an older write starts or is refused in the short time between the
+  first check and the hand-over, the clear of the second check can still land just after the new
+  activity was written; that tool then returns 15 s later. It needs a write spacing that has already
+  passed. Read from the code, not seen in a run.
 - *A reload forbids B during its write, and B is refused.* The clear meant for B lands after the
   call returns and removes A, which is still allowed. A returns with the next write, which the
   write spacing does not delay: the gap is one connect and one write. Before #981 there was no gap.
