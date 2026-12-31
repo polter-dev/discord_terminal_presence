@@ -56,7 +56,13 @@ files older than 30 seconds are reclaimed so a crashed process cannot suppress c
 the cache lifetime. The lock relies on `O_EXCL` never following a link. On Windows that holds
 only from Go 1.24.4 (CVE-2025-0913): before it, a dangling link at the lock path had its target
 created and the lock was granted. `go.mod` requires 1.24.13 for this, so do not lower it (#925).
-A dangling link there is refused and never reclaimed as stale, because its age cannot be read.
+Anything at the lock path ages by its own timestamp (`Lstat`), so a link, dangling or not, is held
+for 30 seconds and then removed like an old lock file. Its target is never read or touched. Before
+#929 the age was the target's, so a dangling link blocked every transaction for 2 seconds, for good.
+After removing a link, `acquireCacheLock` returns without the lock and the caller's next try (10 ms
+later) creates it, so a second process that saw the same link does not remove the new lock. An old
+regular lock file is still removed and recreated in one try, where that race exists. A non-empty
+folder at the lock path is never removed and still blocks.
 Release requests send only `termp/<version>` as User-Agent.
 
 `IsReleaseModuleVersion` decides which build-info module versions `cmd/termp` treats as a

@@ -465,11 +465,13 @@ func acquireCacheLock(cachePath string, now time.Time) (func(), bool) {
 		if !errors.Is(err, os.ErrExist) {
 			return nil, false
 		}
-		info, statErr := os.Stat(lockPath)
+		info, statErr := os.Lstat(lockPath) // a link ages by its own time, not its target's (#929)
 		if statErr != nil || now.Before(info.ModTime().Add(cacheLockStaleAfter)) {
 			return nil, false
 		}
-		if err := os.Remove(lockPath); err != nil {
+		// After removing a link, leave the create to the caller's next try: another
+		// process that also saw the link may be about to remove this path too.
+		if err := os.Remove(lockPath); err != nil || info.Mode()&os.ModeSymlink != 0 {
 			return nil, false
 		}
 	}
