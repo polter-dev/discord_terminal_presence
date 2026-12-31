@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
 type darwinService struct {
@@ -225,7 +227,7 @@ func (s darwinService) status(ctx context.Context, live bool) State {
 
 // unverified says why the plist at path is not provably termp's own, or "" when it is.
 func (s darwinService) unverified(path string) string {
-	definition, err := os.ReadFile(path)
+	definition, err := usage.ReadStateFile(path) // never waits on a pipe: status reads this before its time limit
 	if err != nil {
 		return fmt.Sprintf("launchd plist %s ownership could not be verified because the definition could not be read: %v", path, err)
 	}

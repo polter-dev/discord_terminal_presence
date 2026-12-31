@@ -328,12 +328,33 @@ continuation (an odd count), `#` and `;` comments including inside a continuatio
 section names (only `[Service]` counts, and it may repeat), an empty `ExecStart=` that resets
 the list, the `@ - : + !` prefixes, quotes, and the `\\`, `\'`, `\"` and `%%` escapes. Everything
 else means unknown ownership and needs `--force`: no command or more than one left (including
-` ; ` on one line), other escapes and `%` specifiers, a line without `=`, `.include`, a
-malformed section header, a bare carriage return, NUL, byte-order mark or invalid UTF-8, a
-line of 1 MiB or more, an empty unit file (it masks the unit), and any other non-empty
-`Exec*=` setting (a user's `ExecStartPre=` hook would be lost in a rewrite). The systemd 256 `|` shell
+` ; ` on one line), other escapes and `%` specifiers in any word, an unclosed quote, a line
+without `=`, `.include`, a section header without its `]` or with a character systemd's
+`string_is_safe` refuses (a quote, a backslash, a control character), a bare carriage return,
+NUL, byte-order mark or invalid UTF-8, a line of 1 MiB or more, an empty unit file (it masks
+the unit), and any other non-empty `Exec*=` setting (a user's `ExecStartPre=` hook would be
+lost in a rewrite). Every non-empty `ExecStart=` is read to its end when it is met
+(`systemdCommandExecutable`), also one that a later reset removes. The systemd 256 `|` shell
 prefix is not stripped, so such a target is foreign. Other `[Service]` settings, `RootDirectory=`
 included, do not affect ownership.
+systemd stops reading a file at a line it refuses (`config_parse` returns at the first error;
+checked against the v255 source). For the unit file that refuses the whole unit and nothing
+runs. For a drop-in `unit_load_dropin` ignores the error, so the lines above stay in force and
+the lines below never apply: a drop-in that restores termp's command below such a line restores
+nothing. `systemdCommands` therefore reads past a line only when systemd is sure to ignore it,
+or when stopping there could not change the command. What it still skips: blank lines and
+comments (systemd drops them before parsing); a line with `=` and no key, and any line before
+the first header or under a header other than exactly `[Unit]`, `[Service]` or `[Install]`
+(systemd ignores those for a service); every other setting in the unit file; and a setting in
+a drop-in with no `ExecStart=` below it in that file. In a drop-in, an `ExecStart=` line below
+any `[Unit]`, `[Service]` or `[Install]` setting means unknown ownership, because systemd
+refuses some values outright (`WorkingDirectory=`, `User=`, `Group=` and others return
+`-ENOEXEC`) and termp does not model them; and a non-empty `ExecStart=` must be one
+`config_parse_exec` is sure to take: no prefix, an absolute path of valid length that does not
+end in `/` and has no character `string_is_safe` refuses. The unit file is spared that last
+check because termp has released units whose quoted path holds a quote or backslash; systemd
+refuses such a unit, so it never starts. The cost: a drop-in that sets something above its own
+`ExecStart=` lines needs `--force` even when those lines only repeat termp's command.
 The unit file must be termp's own by itself. Then the `.conf` files in `termp.service.d/`
 beside it are applied through the same reading, in file-name order as systemd does, each with
 its own sections and continuations. The unit stays owned, with no `--force` needed, when termp
@@ -355,7 +376,10 @@ A `termp.service.d` that is a file, or lies below one, holds no drop-ins (`ENOTD
 like a missing folder, as #886 decided for definitions; systemd cannot open it either).
 A drop-in also counts when there is no unit: it would apply to the unit an install writes.
 An unforced `Install` or `InstallDefinition` therefore refuses, before it writes anything,
-when the drop-ins present would leave the new unit not provably termp's own; the error names
+when the unit is known to be absent (`os.Stat` says it does not exist; where the unit path
+cannot be looked at, the install fails as before with the real error, see
+`TestSystemdInstallBlamesNoDropInsForABrokenFolder`) and
+the drop-ins present would leave the new unit not provably termp's own; the error names
 the files and says to remove them or run `termp autostart install --force`, and the returned
 state has `ForeignTask` so setup skips with the same text. With `--force` the unit is written
 and the state's message names the drop-ins. `Status()` still reports no autostart there,
@@ -368,6 +392,11 @@ Drop-ins elsewhere
 `~/.config/systemd/user.control` and its runtime twin from `systemctl set-property`) are not
 seen; `systemctl --user cat` would show them but needs a live user manager, and is not called.
 `TestSystemdReleasedUnitsStayOwned` holds every escaping the released template produced.
+`definition()` reads the unit and the launchd plist through `usage.ReadStateFile` (a
+non-blocking open, a regular file of at most 1 MiB), because `termp status` calls it before
+its time limit starts: a named pipe in the definition's place reads as present and not
+verified instead of holding `status` forever (#830), and an unforced install refuses it.
+`snapshotDefinition`, which a forced install reaches, still waits on a pipe, as before #830.
 The macOS launch agent runs `start --foreground --internal-daemon-log` and sends
 launchd-managed stdout/stderr to `/dev/null`; the daemon opens and rotates
 `~/Library/Logs/termp.log` itself, preventing launchd from retaining a renamed inode.

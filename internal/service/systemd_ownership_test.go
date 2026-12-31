@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +20,8 @@ const ownSystemdUnit = "[Unit]\nDescription=termp Discord Rich Presence daemon\n
 func TestSystemdOwnershipFollowsWhatSystemdRuns(t *testing.T) {
 	const own = "ExecStart=" + systemdTestExe + " start --foreground\n"
 	const foreign = "ExecStart=/opt/foreign/daemon\n"
+	const replace = "[Service]\nExecStart=\n" + foreign
+	const restore = "[Service]\nExecStart=\n" + own
 	for _, unit := range []struct {
 		name, content string
 		dropIns       []string // name, content pairs
@@ -51,6 +54,23 @@ func TestSystemdOwnershipFollowsWhatSystemdRuns(t *testing.T) {
 		{name: "invalid UTF-8", content: "[Service]\n" + own + "[Inst\xffall]\nExecStart=\n" + foreign},
 		{name: "over-long line", content: "[Service]\n" + own + "Environment=" + strings.Repeat("a", 1<<20) + "\n"},
 		{name: "bare carriage return", content: "[Service]\n" + own + "Nice=5\rExecStart=\n"},
+		// systemd stops reading a file at a line it refuses (v255 config_parse). In a drop-in
+		// the lines above stay in force and the lines below, here the restore, never apply.
+		{name: "restore below a section header with a quote", content: ownSystemdUnit, dropIns: []string{
+			"10-replace.conf", replace, "20-restore.conf", "[X-Don't edit]\n" + restore}},
+		{name: "restore below a section header with a control character", content: ownSystemdUnit, dropIns: []string{
+			"10-replace.conf", replace, "20-restore.conf", "[X-a\tb]\n" + restore}},
+		{name: "restore below a command with an unclosed quote", content: ownSystemdUnit, dropIns: []string{
+			"10-replace.conf", replace, "20-restore.conf", "[Service]\nExecStart=/bin/true \"unclosed\n" + restore}},
+		{name: "restore below a command path systemd refuses", content: ownSystemdUnit, dropIns: []string{
+			"10-replace.conf", replace, "20-restore.conf", "[Service]\nExecStart=\"/opt/a\\\"b\" run\n" + restore}},
+		{name: "restore below a command without its argv[0]", content: ownSystemdUnit, dropIns: []string{
+			"10-replace.conf", replace, "20-restore.conf", "[Service]\nExecStart=@/bin/true\n" + restore}},
+		{name: "restore below a setting systemd refuses", content: ownSystemdUnit, dropIns: []string{
+			"10-replace.conf", replace, "20-restore.conf", "[Service]\nWorkingDirectory=not/absolute\n" + restore}},
+		{name: "section header with a quote in the unit", content: "[Service]\n" + own + "[X-Don't edit]\n"},
+		{name: "unclosed quote in an argument", content: "[Service]\nExecStart=" + systemdTestExe + " start \"--foreground\n"},
+		{name: "unclosed quote in a command that is reset", content: "[Service]\nExecStart=/bin/true \"unclosed\nExecStart=\n" + own},
 	} {
 		for action, run := range unforcedActions {
 			t.Run(unit.name+"/"+action, func(t *testing.T) {
@@ -132,15 +152,17 @@ var unforcedActions = map[string]func(Manager) (State, error){
 func TestSystemdHarmlessDropInsStayOwned(t *testing.T) {
 	const own = "[Service]\nExecStart=\nExecStart=" + systemdTestExe + " start --foreground\n"
 	for name, dropIns := range map[string][]string{
-		"environment":             {"override.conf", "[Service]\nEnvironment=DISCORD_IPC_PATH=/run/user/1000/app\n"},
-		"restart":                 {"override.conf", "[Service]\nRestart=always\nRestartSec=5\n"},
-		"unit section only":       {"override.conf", "[Unit]\nAfter=graphical-session.target\n"},
-		"empty file":              {"override.conf", ""},
-		"comments only":           {"override.conf", "### Editing\n; note \\\n"},
-		"own command again":       {"override.conf", own},
-		"foreign then own":        {"10.conf", "[Service]\nExecStart=\nExecStart=/opt/foreign/daemon\n", "20.conf", own},
-		"section is per file":     {"10.conf", "[Service]\nNice=5\n", "20.conf", "ExecStart=/opt/foreign/daemon\n"},
-		"continuation is by file": {"10.conf", "[Service]\nNice=5 \\", "20.conf", "[Service]\nNice=6\n"},
+		"environment":                {"override.conf", "[Service]\nEnvironment=DISCORD_IPC_PATH=/run/user/1000/app\n"},
+		"restart":                    {"override.conf", "[Service]\nRestart=always\nRestartSec=5\n"},
+		"unit section only":          {"override.conf", "[Unit]\nAfter=graphical-session.target\n"},
+		"empty file":                 {"override.conf", ""},
+		"comments only":              {"override.conf", "### Editing\n; note \\\n"},
+		"own command again":          {"override.conf", own},
+		"foreign then own":           {"10.conf", "[Service]\nExecStart=\nExecStart=/opt/foreign/daemon\n", "20.conf", own},
+		"section is per file":        {"10.conf", "[Service]\nNice=5\n", "20.conf", "ExecStart=/opt/foreign/daemon\n"},
+		"continuation is by file":    {"10.conf", "[Service]\nNice=5 \\", "20.conf", "[Service]\nNice=6\n"},
+		"settings below the command": {"override.conf", own + "WorkingDirectory=not/absolute\nEnvironment=A=1\n"},
+		"section systemd ignores":    {"override.conf", "[X-Note]\nWorkingDirectory=not/absolute\nExecStart=/opt/foreign/daemon\n" + own},
 	} {
 		for action, run := range unforcedActions {
 			t.Run(name+"/"+action, func(t *testing.T) {
@@ -383,6 +405,68 @@ func TestSystemdDropInFolderThatIsNotAFolderHoldsNoDropIns(t *testing.T) {
 			t.Errorf("Install() = %+v, %v; want it installed", state, err)
 		}
 	})
+}
+
+// #830: with no unit and no drop-in, whatever is wrong with a folder on the way to the
+// unit must give what it gave before drop-ins were looked at: the check has blamed
+// drop-in files that do not exist for "not a directory" and for "permission denied".
+func TestSystemdInstallBlamesNoDropInsForABrokenFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs Unix permissions and symbolic links")
+	}
+	const user = "HOME/.config/systemd/user"
+	const limit = "the known limit" // a drop-in folder that exists and cannot be listed may hold drop-ins systemd reads
+	for _, level := range []struct {
+		path                                  string
+		notADirectory, noPermission, linkLoop string // what the install said before drop-ins were looked at
+	}{
+		{".config", "mkdir HOME/.config: not a directory", "mkdir HOME/.config/systemd: permission denied", "mkdir HOME/.config: file exists"},
+		{".config/systemd", "mkdir HOME/.config/systemd: not a directory", "mkdir " + user + ": permission denied", "mkdir HOME/.config/systemd: file exists"},
+		{".config/systemd/user", "mkdir " + user + ": not a directory", "snapshot systemd unit definition: stat " + user + "/termp.service: permission denied", "mkdir " + user + ": file exists"},
+		{".config/systemd/user/termp.service.d", "<nil>", limit, limit},
+	} {
+		for name, broken := range map[string]struct {
+			want  string
+			build func(t *testing.T, path string) error
+		}{
+			"does not exist":  {"<nil>", func(*testing.T, string) error { return nil }},
+			"not a directory": {level.notADirectory, func(_ *testing.T, path string) error { return os.WriteFile(path, nil, 0o600) }},
+			"permission denied": {level.noPermission, func(t *testing.T, path string) error {
+				if os.Geteuid() == 0 {
+					t.Skip("root reads every folder")
+				}
+				t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
+				return os.Mkdir(path, 0)
+			}},
+			"link loop": {level.linkLoop, func(_ *testing.T, path string) error { return os.Symlink(filepath.Base(path), path) }},
+		} {
+			t.Run(filepath.Base(level.path)+"/"+name, func(t *testing.T) {
+				install := func(force bool) (State, string) {
+					home := fakeHome(t)
+					path := filepath.Join(home, level.path)
+					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := broken.build(t, path); err != nil {
+						t.Fatal(err)
+					}
+					state, err := Manager{GOOS: "linux", Runner: activeSystemdRunner(), Executable: systemdTestExe}.Install(systemdTestExe, force)
+					return state, strings.ReplaceAll(fmt.Sprint(err), home, "HOME")
+				}
+				state, unforced := install(false)
+				_, forced := install(true)
+				if broken.want == limit {
+					if !state.ForeignTask || !strings.Contains(unforced, "termp.service.d") || forced != "<nil>" {
+						t.Errorf("Install() = %+v, %s; with --force: %s; want a refusal naming the folder that --force gets past", state, unforced, forced)
+					}
+					return
+				}
+				if unforced != broken.want || forced != broken.want || state.ForeignTask {
+					t.Errorf("Install() = %+v, %s; with --force: %s; want both: %s", state, unforced, forced, broken.want)
+				}
+			})
+		}
+	}
 }
 
 func TestSystemdForceStillTakesOverUnitWithDropIn(t *testing.T) {

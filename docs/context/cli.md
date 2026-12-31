@@ -132,7 +132,11 @@ does not answer within `statusTimeout`, `runStatusProbes` falls back to
 `DefinitionState()`: on macOS and Linux `Installed`, the path, the ownership verdict and its
 reason still come from the definition file, only `Loaded` and `Enabled` read "unknown", and
 the message ends with "status probe timed out"; on Windows `Installed` reads "unknown". It
-prints `Installed no` after a timeout only when the definition file is known to be absent.
+prints `Installed no` after a timeout when the definition file cannot be found, which is also
+what a definition folder the user cannot read looks like while autostart runs (open limit:
+#923, where the same happens without a timeout).
+`DefinitionState()` runs before the time limit starts, so it must not block: a named pipe in
+the definition's place prints as "yes, but not verified" (#830).
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.

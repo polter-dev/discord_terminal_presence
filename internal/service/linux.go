@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
 type linuxService struct {
@@ -33,13 +36,17 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true}, err
 	}
-	if unit, err := BuildSystemdUnit(exe); err == nil && !force && !status.Installed {
+	// Only for a unit known to be absent: where the unit cannot be looked at, the steps
+	// below fail with the true reason.
+	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) && !force {
 		// Drop-ins left beside a missing unit apply to the one written here, and it
 		// would be enabled without being provably termp's own (#830).
-		if dropIns := (linuxService{executable: exe}).unverifiedDropIns(path, unit); len(dropIns) > 0 {
-			status.ForeignTask = true
-			status.Message = fmt.Sprintf("systemd unit %s would not be provably termp's own %s: %s", path, dropInReason, strings.Join(dropIns, ", "))
-			return status, fmt.Errorf("%s; remove them, or run `termp autostart install --force` to install it all the same", status.Message)
+		if unit, err := BuildSystemdUnit(exe); err == nil {
+			if dropIns := (linuxService{executable: exe}).unverifiedDropIns(path, unit); len(dropIns) > 0 {
+				status.ForeignTask = true
+				status.Message = fmt.Sprintf("systemd unit %s would not be provably termp's own %s: %s", path, dropInReason, strings.Join(dropIns, ", "))
+				return status, fmt.Errorf("%s; remove them, or run `termp autostart install --force` to install it all the same", status.Message)
+			}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -245,7 +252,7 @@ func (s linuxService) status(ctx context.Context, live bool) State {
 
 // unverified says why the unit at path is not provably termp's own, or "" when it is.
 func (s linuxService) unverified(path string) string {
-	definition, err := os.ReadFile(path)
+	definition, err := usage.ReadStateFile(path) // never waits on a pipe: status reads this before its time limit
 	if err != nil {
 		return fmt.Sprintf("systemd unit %s ownership could not be verified because the definition could not be read: %v", path, err)
 	}
@@ -378,9 +385,9 @@ func systemdExecutable(files ...[]byte) (string, error) {
 		return "", fmt.Errorf("the empty file masks the unit")
 	}
 	var commands []string
-	for _, file := range files {
+	for i, file := range files {
 		var err error
-		if commands, err = systemdCommands(file, commands); err != nil {
+		if commands, err = systemdCommands(file, commands, i > 0); err != nil {
 			return "", err
 		}
 	}
@@ -390,31 +397,28 @@ func systemdExecutable(files ...[]byte) (string, error) {
 	if len(commands) > 1 {
 		return "", fmt.Errorf("it runs %d ExecStart commands", len(commands))
 	}
-	executable, arguments, err := systemdFirstWord(commands[0])
-	if err != nil {
-		return "", fmt.Errorf("parse systemd ExecStart: %w", err)
-	}
-	for _, argument := range strings.Fields(arguments) {
-		if argument == ";" {
-			return "", fmt.Errorf("it runs several commands on one ExecStart line")
-		}
-	}
-	return decodeSystemdPercentEscapes(strings.TrimLeft(executable, "-@:+!"))
+	return commands[0], nil
 }
 
-// systemdCommands applies one file's ExecStart lines to the commands so far.
-func systemdCommands(file []byte, commands []string) ([]string, error) {
+// systemdCommands applies one file's ExecStart lines to the executables of the commands
+// so far. systemd stops reading a file at a line it refuses (config_parse, v255). For
+// the unit file that refuses the whole unit. For a drop-in the lines above stay in
+// force and the lines below never apply, so there no ExecStart= is read below a line
+// systemd may refuse.
+func systemdCommands(file []byte, commands []string, dropIn bool) ([]string, error) {
 	lines, err := systemdLogicalLines(string(file))
 	if err != nil {
 		return nil, err
 	}
 	section := ""
+	mayHaveStopped := false // at a setting above, whose value systemd may refuse
 	for _, line := range lines {
 		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "[") {
-			if !strings.HasSuffix(line, "]") {
+			// parse_line refuses a header without its "]" or with a character that fails string_is_safe.
+			if !strings.HasSuffix(line, "]") || strings.ContainsFunc(line, systemdUnsafe) {
 				return nil, fmt.Errorf("invalid section header %q", line)
 			}
 			section = line[1 : len(line)-1]
@@ -426,16 +430,68 @@ func systemdCommands(file []byte, commands []string) ([]string, error) {
 		}
 		key, value = strings.Trim(key, " \t"), strings.Trim(value, " \t")
 		switch {
-		case section != "Service":
-		case key == "ExecStart" && value == "":
-			commands = nil
-		case key == "ExecStart":
-			commands = append(commands, value)
-		case strings.HasPrefix(key, "Exec") && value != "":
+		case key == "", section != "Unit" && section != "Service" && section != "Install":
+			// systemd ignores a line without a key, before any section, or in a section a service does not have.
+		case section == "Service" && key == "ExecStart":
+			if dropIn && mayHaveStopped {
+				return nil, fmt.Errorf("it sets ExecStart= below a setting at which systemd may stop reading the file")
+			}
+			if value == "" {
+				commands = nil
+				continue
+			}
+			executable, err := systemdCommandExecutable(value, dropIn)
+			if err != nil {
+				return nil, fmt.Errorf("parse systemd ExecStart: %w", err)
+			}
+			commands = append(commands, executable)
+		case section == "Service" && strings.HasPrefix(key, "Exec") && value != "":
 			return nil, fmt.Errorf("it sets %s=, which termp does not write", key)
+		default:
+			mayHaveStopped = true
 		}
 	}
 	return commands, nil
+}
+
+// systemdUnsafe reports a character that systemd's string_is_safe refuses.
+func systemdUnsafe(r rune) bool {
+	return r < ' ' || r == 0x7f || strings.ContainsRune("\"'\\", r)
+}
+
+// systemdCommandExecutable reads one ExecStart= value to its end and returns its
+// executable. A command line it cannot follow is one systemd may refuse. For a drop-in
+// (sure) it must also be one config_parse_exec is certain to take: no prefix, and an
+// absolute path that passes its checks. The unit file is spared that, because termp
+// has released units whose quoted path systemd refuses; such a unit never starts.
+func systemdCommandExecutable(value string, sure bool) (string, error) {
+	first, rest, err := systemdFirstWord(value)
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimLeft(first, "-@:+!")
+	executable, err := decodeSystemdPercentEscapes(path)
+	if err != nil {
+		return "", err
+	}
+	if sure && (path != first || !strings.HasPrefix(executable, "/") || strings.HasSuffix(executable, "/") ||
+		len(executable) >= 4096 || strings.ContainsFunc(executable, systemdUnsafe) ||
+		slices.ContainsFunc(strings.Split(executable, "/"), func(name string) bool { return len(name) > 255 })) {
+		return "", fmt.Errorf("systemd may refuse the command %q", first)
+	}
+	for rest = strings.TrimLeft(rest, " \t"); rest != ""; rest = strings.TrimLeft(rest, " \t") {
+		if rest[0] == ';' && (len(rest) == 1 || rest[1] == ' ' || rest[1] == '\t') {
+			return "", fmt.Errorf("it runs several commands on one ExecStart line")
+		}
+		var word string
+		if word, rest, err = systemdFirstWord(rest); err != nil {
+			return "", err
+		}
+		if _, err := decodeSystemdPercentEscapes(word); err != nil {
+			return "", err
+		}
+	}
+	return executable, nil
 }
 
 const systemdLineLimit = 1 << 20 // LONG_LINE_MAX
