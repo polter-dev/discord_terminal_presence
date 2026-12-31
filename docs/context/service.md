@@ -25,12 +25,19 @@ A refusal on macOS and Linux names only what works for what is at the path (`uni
 `definitionAdvice`, #939). For a readable regular file that is "re-run autostart install or
 uninstall with --force". Anything else (an unreadable file, a pipe, a socket, a link to a folder
 or a device) cannot be read back for a rollback, so `install --force` refuses it too, before any
-service-manager call and without opening a pipe; the advice is "remove it or run `termp autostart
-uninstall --force`", which removes the file or the link, never what a link points at. Before, the
-forced install failed, wrote into the device, or waited on the pipe forever. For a folder the
-advice is to move or remove it yourself. `uninstall --force` still removes an empty folder, and
-refuses one with contents before it asks the service manager, because they are not termp's. A
-dangling link reads as no definition (an install replaces it), and a link loop fails with the
+service-manager call and without opening a pipe; the advice is "run `termp autostart uninstall
+--force` to remove it", which removes the file or the link, never what a link points at. Removing
+the file by hand is not advised, because launchd keeps running a loaded job without its plist. For
+a folder the advice adds to move or remove it yourself if it is still there: `uninstall --force`
+turns the service off, removes an empty folder, and leaves one with contents in place and says so
+(`folderLeftBehind`, exit 0), because they are not termp's. On macOS a forced removal of any of
+these unloads the job by its label (`unloadLabel`, `launchctl bootout gui/<uid>/<label>`) and gives
+`launchctl` no path: `launchctl bootout gui/<uid> <path>` never returned for a pipe on a real
+runner. Every other unload still passes the path. "Check 5" in
+`.github/workflows/macos-launchd.yml` runs all of this against the real `launchctl` with a loaded
+job, each command under a time limit. What the real `systemctl disable --now` does with a pipe or
+a masked unit in the unit's place is not tested. Before, a forced install failed, wrote into the
+device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces it), and a link loop fails with the
 operating system's error; neither gets this advice. Windows keeps its definition in Task
 Scheduler, so it has no such states: a denied query keeps the `--force` advice.
 

@@ -154,7 +154,7 @@ func (s linuxService) rollbackInstall(path string, previous definitionSnapshot, 
 
 func (s linuxService) Uninstall(force bool) (State, error) {
 	status := s.Status()
-	if status.ForeignTask && (!force || isFilledFolder(status.Path)) {
+	if status.ForeignTask && !force {
 		return status, linuxRefusal(status)
 	}
 	path, err := systemdUnitPath()
@@ -169,7 +169,9 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	if out, err := s.runner.Run("systemctl", "--user", "disable", "--now", ServiceName); err != nil && !isBenignSystemctlDisableError(out) {
 		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("systemctl disable failed; service definition kept at %s so uninstall can be retried: %w: %s", path, err, strings.TrimSpace(string(out)))
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(path); err != nil && isFolder(path) {
+		return folderLeftBehind(path, err), nil
+	} else if err != nil && !os.IsNotExist(err) {
 		return State{Supported: true, Path: path}, err
 	}
 	if out, err := s.runner.Run("systemctl", "--user", "daemon-reload"); err != nil {

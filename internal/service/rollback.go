@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -39,10 +40,11 @@ func unixRefusal(status State) error {
 }
 
 // definitionAdvice says how to clear a definition that no install can replace, because it
-// cannot be read back for a rollback. It is "" for a readable regular file.
+// cannot be read back for a rollback. It is "" for a readable regular file. Removing the
+// file by hand is not advised: launchd would keep running a loaded job.
 func definitionAdvice(path string) string {
-	if info, err := os.Lstat(path); err == nil && info.IsDir() {
-		return "it is a folder, so move or remove it yourself"
+	if isFolder(path) {
+		return "it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there"
 	}
 	// Opening a pipe would wait for a writer.
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
@@ -51,16 +53,19 @@ func definitionAdvice(path string) string {
 			return ""
 		}
 	}
-	return "remove it or run `termp autostart uninstall --force`"
+	return "run `termp autostart uninstall --force` to remove it"
 }
 
-// isFilledFolder reports a folder that --force must not remove: its contents are not termp's.
-func isFilledFolder(path string) bool {
-	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
-		return false
-	}
-	entries, err := os.ReadDir(path)
-	return err != nil || len(entries) > 0
+func isFolder(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
+}
+
+// folderLeftBehind is the state after a forced uninstall that turned the service off but
+// could not remove the folder in the definition's place. Its contents are not termp's.
+func folderLeftBehind(path string, err error) State {
+	return State{Supported: true, Path: path, Loaded: "false", Enabled: "false",
+		Message: fmt.Sprintf("%v, so the folder was left in place; move or remove it yourself", err)}
 }
 
 func restoreDefinition(path string, snapshot definitionSnapshot) error {

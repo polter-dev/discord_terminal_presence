@@ -131,7 +131,7 @@ jobs:
             echo "--- $kind ---"
             bounded autostart install || bad "install failed: $(cat termp.out)"
             job_is loaded
-            advice='remove it or run `termp autostart uninstall --force`'
+            advice='; run `termp autostart uninstall --force` to remove it'
             rm -rf "$HOME/folder"
             mkdir "$HOME/folder"
             touch "$HOME/folder/mine"
@@ -142,7 +142,7 @@ jobs:
               socket) (cd "${plist%/*}" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' "${plist##*/}") ;;
               null-link) ln -s /dev/null "$plist" ;;
               folder-link) ln -s "$HOME/folder" "$plist" ;;
-              *-folder) mkdir "$plist"; advice='it is a folder, so move or remove it yourself' ;;
+              *-folder) mkdir "$plist"; advice='; it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there' ;;
             esac
             [ "$kind" != filled-folder ] || touch "$plist/mine"
             ls -ld "$plist"
@@ -150,21 +150,20 @@ jobs:
             if bounded autostart install --force; then bad "install --force succeeded"; fi
             grep -qF "$advice" termp.out || bad "install --force does not advise: $advice"
             job_is loaded
+            bounded autostart uninstall --force || bad "uninstall --force failed"
+            job_is gone
+            [ -e "$HOME/folder/mine" ] || bad "the file in the linked folder is gone"
             if [ "$kind" = filled-folder ]; then
-              if bounded autostart uninstall --force; then bad "uninstall --force succeeded"; fi
-              grep -qF "$advice" termp.out || bad "uninstall --force does not advise: $advice"
-              job_is loaded
+              grep -qF "left in place; move or remove it yourself" termp.out || bad "uninstall --force does not say the folder stayed"
               [ -e "$plist/mine" ] || bad "the file in the folder is gone"
               rm -rf "$HOME/moved"
               mv "$plist" "$HOME/moved"
-            else
-              bounded autostart uninstall --force || bad "uninstall --force failed"
-              job_is gone
-              if [ -e "$plist" ] || [ -L "$plist" ]; then bad "something is still at the plist path"; rm -rf "$plist"; fi
-              [ -e "$HOME/folder/mine" ] || bad "the file in the linked folder is gone"
-              bounded autostart uninstall || bad "a second uninstall failed"
             fi
-            # The refused command, run again.
+            if [ -e "$plist" ] || [ -L "$plist" ]; then bad "something is still at the plist path"; rm -rf "$plist"; fi
+            # Every refused command, run again.
+            for action in uninstall disable enable; do
+              bounded autostart "$action" || bad "$action failed after following the advice"
+            done
             bounded autostart install || bad "install failed after following the advice"
             job_is loaded
           done
