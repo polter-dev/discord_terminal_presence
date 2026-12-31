@@ -255,8 +255,8 @@ func (m SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if m.step == 0 && m.tooShort() {
-			return m, nil // no choice is on screen, so no key may act on one (#813)
+		if m.step == 0 && m.tooSmall() != "" {
+			return m, nil // no choice is on screen, so no key may act on one (#813, #851)
 		}
 		switch msg.String() {
 		case "up", "k":
@@ -327,7 +327,7 @@ func (m SetupModel) View() string {
 			b.WriteString("\n\n")
 			b.WriteString(banner)
 		}
-		if m.height > 0 && lipgloss.Height(b.String()) > m.height {
+		if m.tooSmall() != "" || m.height > 0 && lipgloss.Height(b.String()) > m.height {
 			return m.fitView(m.tightView(label, banner))
 		}
 	case 1:
@@ -373,13 +373,21 @@ func (m SetupModel) keyHint() string {
 		"↑/↓ · space · enter apply · q quit"))
 }
 
-// tooShort reports whether the choices screen has no room for one choice, the line that
-// counts the rows out of view, and the key hint or the error.
-func (m SetupModel) tooShort() bool {
-	return m.height > 0 && m.height < 3
+// tooSmall returns what the choices screen says when it has no room for one choice, the line
+// that counts the rows out of view, and the key hint or the error, or is too narrow to show a
+// recognisable question next to its state (#851). It returns "" when there is room.
+func (m SetupModel) tooSmall() string {
+	const minWidth = stateColumns + 17 // "Show working dir…"
+	switch {
+	case m.height > 0 && m.height < 3:
+		return "terminal too short for setup"
+	case m.width > 0 && m.width < minWidth:
+		return ansi.Wrap("terminal too narrow for setup", m.width, "")
+	}
+	return ""
 }
 
-// tightView is the choices screen when the whole one is taller than the terminal. The keys
+// tightView is the choices screen when the whole one does not fit the terminal. The keys
 // act on the choices, so the row under the cursor always stays, and the error (banner, or
 // "") is cut to the height left (#776, #813).
 func (m SetupModel) tightView(label, banner string) string {
@@ -387,6 +395,10 @@ func (m SetupModel) tightView(label, banner string) string {
 	table := m.choicesTable(true)
 	button := m.actionButton(label, m.setupActionFocused()).UnsetBorderStyle().String()
 	view := table + "\n" + m.keyHint() + "\n" + button
+	tooSmall := m.tooSmall()
+	if tooSmall != "" {
+		view = tooSmall
+	}
 	room := m.height - lipgloss.Height(view)
 	var lines []string
 	if banner != "" {
@@ -401,8 +413,8 @@ func (m SetupModel) tightView(label, banner string) string {
 		}
 	}
 	switch {
-	case m.tooShort():
-		return strings.Join(append([]string{"terminal too short for setup"}, lines...), "\n")
+	case tooSmall != "":
+		// The message stands alone, with the error under it.
 	case room < 0:
 		return m.choicesWindow(table, button, lines)
 	case room == 0 && banner != "":
@@ -454,9 +466,13 @@ func (m SetupModel) setupActionFocused() bool {
 	return m.cursor == len(m.choices)
 }
 
+// stateColumns is what a choice row needs besides its label to show the whole state: cursor (2),
+// left border and label padding (3), middle border and state padding (2) and the state (5).
+const stateColumns = 12
+
 // labelFits reports whether a choice label leaves room for the State column.
 func (m SetupModel) labelFits(label string) bool {
-	const rest = 14 // cursor (2), cell padding (4), borders (3) and the state (5)
+	const rest = stateColumns + 2 // and the right padding and border
 	return m.width <= 0 || lipgloss.Width(terminaltext.Sanitize(label))+rest <= m.width
 }
 
@@ -469,7 +485,8 @@ func (m SetupModel) choicesTable(interactive bool) string {
 	for i, choice := range m.choices {
 		label := choice.label
 		if !m.labelFits(label) {
-			label = choice.short
+			// The right border may go off the edge, but never the state (#851).
+			label = ansi.Truncate(choice.short, m.width-stateColumns, "…")
 		}
 		if interactive && i == m.cursor {
 			label = "› " + label

@@ -727,7 +727,10 @@ func TestSetupKeepsStateColumnWithinTerminal(t *testing.T) {
 				}
 
 				model.choices[model.completionChoice].value = true
-				updated, _ = model.Update(key("enter"))
+				// Opened in a wide terminal: a very narrow one does not take Enter (#851).
+				updated, _ = model.Update(tea.WindowSizeMsg{Width: 200, Height: 24})
+				updated, _ = updated.Update(key("enter"))
+				updated, _ = updated.Update(tea.WindowSizeMsg{Width: width, Height: 24})
 				confirm := updated.(SetupModel).View()
 				if got := lipgloss.Width(confirm); got > width {
 					t.Fatalf("%s %s: confirmation width = %d, terminal width = %d:\n%s", shell, home, got, width, confirm)
@@ -870,6 +873,103 @@ func TestSetupShortTerminalKeepsTheCursorRowVisible(t *testing.T) {
 	}
 }
 
+// Space acts on the row under the cursor, so at every size that row shows its whole question or
+// a recognisable part of it, and its whole state; or setup says that the terminal is too small
+// and the keys do nothing (#851).
+func TestSetupNeverChangesAChoiceWhoseStateIsCut(t *testing.T) {
+	const minWidth, minHeight = 29, 3
+	row := regexp.MustCompile(`(?m)^│ ([› ]) (.+?) +│ (○ Off|● On)(?: |$)`)
+	for _, choices := range []int{3, 4} {
+		// Built anew for each case: copies of a model share one choices slice.
+		build := func(states, cursor, width, height int, err error) tea.Model {
+			model := NewSetupModel(config.Default(), nil, nil, nil, nil)
+			if choices == 4 {
+				model = model.WithCompletion("bash", "/home/al/.local/share/bash-completion/completions/termp", "", func() ([]string, error) { return nil, nil })
+			}
+			for i := range model.choices {
+				model.choices[i].value = states>>i&1 == 1
+			}
+			model.cursor, model.err = cursor, err
+			updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: height})
+			return updated
+		}
+		check := func(cursor, states, width, height int, err error) {
+			model := build(states, cursor, width, height, err)
+			view := model.View()
+			where := fmt.Sprintf("%dx%d, cursor %d of %d choices, states %b, error %v", width, height, cursor, choices, states, err != nil)
+			if lipgloss.Width(view) > width || lipgloss.Height(view) > height {
+				t.Fatalf("%s: view is %dx%d:\n%s", where, lipgloss.Width(view), lipgloss.Height(view), view)
+			}
+			if width < minWidth || height < minHeight {
+				message := "terminal too narrow for setup"
+				if height < minHeight {
+					message = "terminal too short for setup"
+				}
+				// Only the size of the terminal may cut the message.
+				shown := strings.Join(strings.Fields(view), " ")
+				if shown == "" || err == nil && !strings.HasPrefix(strings.ReplaceAll(message, " ", ""), strings.ReplaceAll(shown, " ", "")) ||
+					width >= 8 && height >= 5 && !strings.HasPrefix(shown, message) {
+					t.Fatalf("%s: want %q:\n%s", where, message, view)
+				}
+				// No key in this order undoes the others, so one look at the end is enough.
+				for _, press := range []string{" ", "down", "right", "j", "down", "up", "k", "enter"} {
+					var cmd tea.Cmd
+					if model, cmd = model.Update(key(press)); cmd != nil {
+						t.Fatalf("%s: %q returned a command", where, press)
+					}
+				}
+				model, _ = model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+				if after := model.View(); after != build(states, cursor, 120, 40, err).View() {
+					t.Fatalf("%s: a key changed the model behind the message:\n%s", where, after)
+				}
+				return
+			}
+			selected, seen := 0, map[string]bool{}
+			for _, match := range row.FindAllStringSubmatch(view, -1) {
+				if match[1] == "›" {
+					selected++
+				}
+				if seen[match[2]] {
+					t.Fatalf("%s: two choices read %q:\n%s", where, match[2], view)
+				}
+				seen[match[2]] = true
+			}
+			if len(seen) != strings.Count(view, "○")+strings.Count(view, "●") {
+				t.Fatalf("%s: a visible state does not read On or Off:\n%s", where, view)
+			}
+			if cursor < choices && selected != 1 || cursor == choices && !strings.Contains(view, "› Apply") {
+				t.Fatalf("%s: the row under the cursor and its state are not visible:\n%s", where, view)
+			}
+			if cursor == 2 && !regexp.MustCompile(`› Show (your )?working dir`).MatchString(view) {
+				t.Fatalf("%s: the working directory choice is not recognisable:\n%s", where, view)
+			}
+			if updated, _ := model.Update(key(" ")); updated.View() == view {
+				t.Fatalf("%s: space changed nothing on screen:\n%s", where, view)
+			}
+		}
+		cases := (choices + 1) << choices // cursor positions times On/Off combinations
+		for _, width := range []int{35, 34, minWidth, minWidth - 1} {
+			for _, height := range []int{24, minHeight} {
+				for n := range cases {
+					check(n>>choices, n%(1<<choices), width, height, nil)
+				}
+			}
+		}
+		// Every case at every size takes minutes, so each size takes the next one.
+		n := 0
+		for width := 120; width >= 1; width-- {
+			for height := 30; height >= 1; height-- {
+				var err error
+				if n%7 == 0 {
+					err = errors.New("permission denied")
+				}
+				check(n%cases>>choices, n%(1<<choices), width, height, err)
+				n++
+			}
+		}
+	}
+}
+
 func TestSetupResizeKeepsTheCursorOnItsChoice(t *testing.T) {
 	var model tea.Model = NewSetupModel(config.Default(), nil, nil, nil, nil)
 	unsized := model.View()
@@ -880,11 +980,17 @@ func TestSetupResizeKeepsTheCursorOnItsChoice(t *testing.T) {
 	for range 2 {
 		model, _ = model.Update(tea.KeyMsg{Type: tea.KeyDown})
 	}
-	for _, height := range []int{24, 13, 7, 3, 1, 3, 4, 9, 24} {
-		model, _ = model.Update(tea.WindowSizeMsg{Width: 80, Height: height})
-		if visible := strings.Contains(model.View(), "› Show your working directory"); visible != (height >= 3) {
-			t.Fatalf("%d rows: cursor row visible = %v:\n%s", height, visible, model.View())
+	model, _ = model.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	before := model.View()
+	for _, size := range [][2]int{{80, 13}, {80, 7}, {80, 3}, {80, 1}, {80, 3}, {80, 4}, {40, 24}, {29, 24}, {28, 24}, {1, 24}, {1, 1}, {29, 3}, {80, 24}} {
+		width, height := size[0], size[1]
+		model, _ = model.Update(tea.WindowSizeMsg{Width: width, Height: height})
+		if visible := strings.Contains(model.View(), "› Show "); visible != (width >= 29 && height >= 3) {
+			t.Fatalf("%dx%d: cursor row visible = %v:\n%s", width, height, visible, model.View())
 		}
+	}
+	if model.View() != before {
+		t.Fatalf("resizing changed a choice:\n%s", model.View())
 	}
 }
 
