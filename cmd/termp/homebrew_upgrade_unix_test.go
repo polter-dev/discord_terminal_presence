@@ -18,7 +18,7 @@ import (
 // upgrade order (cask/installer.rb): the old version folder is renamed to
 // ".upgrading", the new version is linked, then the old folder is deleted (#717).
 func TestDaemonSurvivesHomebrewUpgrade(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(buildTermp(t), "termp"))
+	data, err := os.ReadFile(filepath.Join(buildTermp(t, lifelineTag), "termp"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,9 +67,10 @@ func TestDaemonSurvivesHomebrewUpgrade(t *testing.T) {
 				must(os.WriteFile(filepath.Join(dir, "termp"), data, 0o700))
 				must(os.Symlink(filepath.Join(dir, "termp"), link))
 			}
+			alive := lifeline(t)
 			run := func(args ...string) (string, error) {
 				cmd := exec.Command(link, args...)
-				cmd.Env = env
+				cmd.Env, cmd.ExtraFiles = env, alive
 				output, err := cmd.CombinedOutput()
 				return string(output), err
 			}
@@ -91,7 +92,7 @@ func TestDaemonSurvivesHomebrewUpgrade(t *testing.T) {
 				args = []string{"start", "--foreground", "--internal-daemon-log"}
 			}
 			daemon := exec.Command(started, args...)
-			daemon.Env = env
+			daemon.Env, daemon.ExtraFiles = env, alive
 			must(daemon.Start())
 			exited := make(chan struct{})
 			go func() { _ = daemon.Wait(); close(exited) }()
@@ -237,6 +238,10 @@ func TestUpgradedRecordRejectsOtherProcesses(t *testing.T) {
 // whose binary is deleted while it is still launching.
 func startUpgradeHelper(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
+	// For helpers that are not this test binary: they end when it closes (#901).
+	if _, err := cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

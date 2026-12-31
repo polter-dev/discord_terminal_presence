@@ -30,7 +30,7 @@ import (
 func TestInstalledUpdateRestartsTheRealDaemon(t *testing.T) {
 	builds := t.TempDir()
 	for _, v := range []string{"1.0.0", "1.1.0"} {
-		build := exec.Command("go", "build", "-ldflags", "-X main.version="+v, "-o", filepath.Join(builds, v), ".")
+		build := exec.Command("go", "build", lifelineTag, "-ldflags", "-X main.version="+v, "-o", filepath.Join(builds, v), ".")
 		build.Env = append(hostEnviron, "GOFLAGS=-buildvcs=false")
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("build termp %s: %v\n%s", v, err, out)
@@ -91,9 +91,10 @@ INSTALLER
 				"XDG_STATE_HOME=" + mkdir("state"), "XDG_DATA_HOME=" + mkdir("data"),
 				replacedPIDEnv + "=1", // stale, never the daemon's PID (issue #826)
 			}
+			alive := lifeline(t)
 			command := func(args ...string) *exec.Cmd {
 				cmd := exec.Command(termp, args...)
-				cmd.Env = env
+				cmd.Env, cmd.ExtraFiles = env, alive
 				return cmd
 			}
 			stderrPath := filepath.Join(root, "stderr.log")

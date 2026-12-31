@@ -17,17 +17,21 @@ import (
 )
 
 // TestDarwinUnrelatedProgramThroughMovedSymlink is #726: the kernel names
-// /bin/sleep, so a symlink that now leads to termp must not make it termp.
+// /bin/cat, so a symlink that now leads to termp must not make it termp.
 func TestDarwinUnrelatedProgramThroughMovedSymlink(t *testing.T) {
 	current, err := currentProcessExecutablePath()
 	if err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(t.TempDir(), "termp")
-	if err := os.Symlink("/bin/sleep", link); err != nil {
+	if err := os.Symlink("/bin/cat", link); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(link, "30")
+	cmd := exec.Command(link)
+	// cat ends when this pipe closes, even if this test binary is killed (#901).
+	if _, err := cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -42,28 +46,28 @@ func TestDarwinUnrelatedProgramThroughMovedSymlink(t *testing.T) {
 	}
 
 	pid := cmd.Process.Pid
-	if image, err := darwinKernelProcessImage(pid); err != nil || image != "/bin/sleep" {
-		t.Fatalf("darwinKernelProcessImage() = %q, %v; want /bin/sleep", image, err)
+	if image, err := darwinKernelProcessImage(pid); err != nil || image != "/bin/cat" {
+		t.Fatalf("darwinKernelProcessImage() = %q, %v; want /bin/cat", image, err)
 	}
 	startTime, err := processStartTime(pid)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if processLooksLikeTermpAtPath(pid, current) {
-		t.Error("/bin/sleep was identified as termp")
+		t.Error("/bin/cat was identified as termp")
 	}
 	if processIsUpgradedDaemon(pid, current, startTime) {
-		t.Error("/bin/sleep was identified as an upgraded termp")
+		t.Error("/bin/cat was identified as an upgraded termp")
 	}
 	// The only process these can signal is the child started above.
 	for _, known := range []bool{false, true} {
 		if err := signalTermpProcessAtPath(pid, current, startTime, known); err == nil {
-			t.Errorf("signaled /bin/sleep (start time known: %v)", known)
+			t.Errorf("signaled /bin/cat (start time known: %v)", known)
 		}
 	}
 	select {
 	case err := <-exited:
-		t.Errorf("/bin/sleep did not survive: %v", err)
+		t.Errorf("/bin/cat did not survive: %v", err)
 	case <-time.After(200 * time.Millisecond):
 	}
 }
@@ -280,7 +284,7 @@ func TestDarwinProcessImageOnlyStricter(t *testing.T) {
 	}
 	// macOS kills copies of its own programs, so the unrelated one is built.
 	source := filepath.Join(t.TempDir(), "main.go")
-	if err := os.WriteFile(source, []byte("package main\n\nimport (\"os\"; \"time\")\n\nfunc main() { os.Stdout.WriteString(\"ready\\n\"); time.Sleep(time.Minute) }\n"), 0o600); err != nil {
+	if err := os.WriteFile(source, []byte("package main\n\nimport \"os\"\n\nfunc main() { os.Stdout.WriteString(\"ready\\n\"); os.Stdin.Read(make([]byte, 1)) }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	unrelated := filepath.Join(filepath.Dir(source), "unrelated")
