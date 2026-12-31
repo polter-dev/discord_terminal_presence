@@ -106,7 +106,7 @@ func wrapCardText(text string, width int) string {
 		for lipgloss.Width(row) > width {
 			space := strings.LastIndexByte(row, ' ')
 			if space < 0 || lipgloss.Width(row[space:]) > 1 {
-				break // a wide character in one column
+				break // no space left, or a stray U+FE0F widened the last word: keep the spaces inside the row
 			}
 			row = row[:space] + row[space+1:]
 		}

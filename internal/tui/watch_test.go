@@ -319,6 +319,7 @@ func TestWatchCardKeepsRightBorder(t *testing.T) {
 		"customer billing service for prod - staging",
 		"界界 -a  --  é   -   🚀 – b — c",
 		"foo  \u0301 bar baz   \u200d qux   \u200c \u0301 end",
+		// No lone U+FE0F: after a space it can still make a row too wide (docs/context/tui.md).
 	} {
 		model := NewWatchModelWithClock(func() time.Time { return time.Unix(0, 0) })
 		model.connected = true
@@ -340,6 +341,15 @@ func TestWatchCardKeepsRightBorder(t *testing.T) {
 				t.Errorf("%d columns: card text is not %q:\n%s", width, details, view)
 			}
 		}
+	}
+}
+
+// Lip Gloss drops the space before the stray U+FE0F, which then joins the é, and the width library
+// measures the pair as two columns. No space at the end made this row too wide, so the one inside
+// it must stay (#946).
+func TestWrapCardTextKeepsSpacesInsideRow(t *testing.T) {
+	if got, want := wrapCardText("a é \ufe0f", 3), "a é\ufe0f"; got != want {
+		t.Errorf("got %+q, want %+q", got, want)
 	}
 }
 
