@@ -266,15 +266,16 @@ func (w *rotatingLogWriter) rotateLocked() error {
 	return w.openCurrentLocked()
 }
 
-// copyLogToSlot copies the whole live log to a slot that must still be empty:
-// O_EXCL refuses whatever has appeared there, links included. An incomplete
-// copy is removed.
+// copyLogToSlot copies the whole live log to a slot that must still be empty.
+// It creates the slot as the PID file is created, which refuses whatever has
+// appeared there: os.OpenFile with O_EXCL follows a dangling link on Windows in
+// Go 1.24.2. An incomplete copy is removed.
 func copyLogToSlot(live *os.File, slot string) error {
 	info, err := live.Stat()
 	if err != nil {
 		return err
 	}
-	backup, err := os.OpenFile(slot, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	backup, err := createPIDFile(slot)
 	if err != nil {
 		return err
 	}
