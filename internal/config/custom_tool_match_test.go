@@ -47,6 +47,10 @@ func TestCustomToolPatternsMatchWhatTheDocsSay(t *testing.T) {
 		{"documented regex, script path as typed", documented, "", python("mytool.py"), true},
 		{"documented regex, node script", documented, "", run("/usr/bin/node", "node", "/x/bin/mytool"), true},
 		{"documented regex, module", documented, "", python("-m", "mytool"), true},
+		{"documented regex, deno run", documented, "", run("/opt/bin/deno", "deno", "run", "/x/mytool"), false},
+		{"documented regex, bun run", documented, "", run("/opt/bin/bun", "bun", "run", "/x/mytool"), false},
+		{"deno run is seen as run", `{ regex = '^run$' }`, "", run("/opt/bin/deno", "deno", "run", "/x/mytool"), true},
+		{"bun run is seen as run", `{ regex = '^run$' }`, "", run("/opt/bin/bun", "bun", "run", "/x/mytool"), true},
 		{"documented regex, longer name", documented, "", run("/opt/bin/mytool2", "mytool2"), false},
 
 		{"process name", `{ regex = '^renamed$' }`, "", registry.ProcessInfo{Name: "renamed", Exe: "/opt/bin/mytool"}, true},
@@ -82,23 +86,24 @@ func TestCustomToolPatternsMatchWhatTheDocsSay(t *testing.T) {
 }
 
 // TestAnnotatedSampleCustomToolWorksWhenUncommented checks both match forms
-// that the sample config shows.
+// that the sample config shows, with the first # of every line removed, as an
+// editor's toggle-comment command does.
 func TestAnnotatedSampleCustomToolWorksWhenUncommented(t *testing.T) {
-	head, block, found := strings.Cut(AnnotatedSample(), "# [[custom_tools]]\n")
-	if !found {
+	sample := AnnotatedSample()
+	start := strings.Index(sample, "# [[custom_tools]]\n")
+	if start < 0 {
 		t.Fatal("the sample has no custom tool block")
 	}
-	block = "[[custom_tools]]\n" + regexp.MustCompile(`(?m)^# (\w+ = )`).ReplaceAllString(block, "$1")
+	head, block := sample[:start], regexp.MustCompile(`(?m)^# ?`).ReplaceAllString(sample[start:], "")
 	regexForm := regexp.MustCompile(`\{ regex = '[^']*' \}`).FindString(block)
-	if regexForm == "" {
-		t.Fatal("the sample shows no regex match")
-	}
-
 	for name, doc := range map[string]string{
 		"name":  head + block,
 		"regex": head + strings.Replace(block, `{ name = "lazygit" }`, regexForm, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "regex" && regexForm == "" {
+				t.Fatal("the sample shows no regex match")
+			}
 			path := filepath.Join(t.TempDir(), "config.toml")
 			writeConfig(t, path, doc)
 			for arg, want := range map[string]bool{"--debug": true, "--helper": false} {

@@ -386,7 +386,7 @@ Each of these is tested on its own, never joined into one command line:
 
 - the process name, the program as typed, and the path of the executable
 - for a program run by a runtime such as `python` or `node`, the script path as
-  typed or the module name
+  typed or the module name (with `deno run` and `bun run`, only the word `run`)
 - for `exclude` only, the first argument after the program or script
 
 So `regex = 'mytool --serve'` does not match the command `mytool --serve`. A
