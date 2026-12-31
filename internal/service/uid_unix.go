@@ -8,7 +8,8 @@ import (
 	"syscall"
 )
 
-func currentUID() string {
+// CurrentUID names the launchd domain gui/<uid>. Tests replace it to act as root.
+var CurrentUID = func() string {
 	return strconv.Itoa(os.Getuid())
 }
 

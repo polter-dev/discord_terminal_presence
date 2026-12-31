@@ -21,6 +21,7 @@ func TestExecRunnerRunContextEnforcesWaitDelay(t *testing.T) {
 		t.Skip("uses a POSIX shell to fork a lingering grandchild")
 	}
 
+	allowRealCommands(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
@@ -47,6 +48,7 @@ func TestExecRunnerRunContextReturnsContextErrOnTimeout(t *testing.T) {
 		t.Skip("uses a POSIX shell command")
 	}
 
+	allowRealCommands(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 

@@ -28,10 +28,6 @@ func notAFolderHome(t *testing.T) string {
 	return root
 }
 
-type silentRunner struct{}
-
-func (silentRunner) Run(string, ...string) ([]byte, error) { return nil, nil }
-
 // runDefaultUninstall runs full uninstall with the production targets, daemon stop, autostart
 // removal and completion removal. The autostart commands go nowhere.
 func runDefaultUninstall(t *testing.T) (string, error) {
@@ -41,7 +37,7 @@ func runDefaultUninstall(t *testing.T) (string, error) {
 		goos = "linux" // the Windows one needs real schtasks output
 	}
 	oldManager := newAutostartManager
-	newAutostartManager = func() autostartManager { return service.Manager{GOOS: goos, Runner: silentRunner{}} }
+	newAutostartManager = func() autostartManager { return service.Manager{GOOS: goos, Runner: absentRunner{}} }
 	defer func() { newAutostartManager = oldManager }()
 	var out bytes.Buffer
 	deps := stubbedUninstallDeps(&out, defaultUninstallTargets)

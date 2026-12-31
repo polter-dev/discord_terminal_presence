@@ -4,7 +4,7 @@ package service
 
 import "os"
 
-func currentUID() string {
+var CurrentUID = func() string {
 	return "-1"
 }
 

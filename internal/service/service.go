@@ -41,14 +41,18 @@ type contextRunner interface {
 	RunContext(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
+// ExecCommand starts every service-manager program. Tests replace it, because a real
+// launchctl acts on the developer's own job, which has the same label (#1012).
+var ExecCommand = exec.CommandContext
+
 type ExecRunner struct{}
 
 func (ExecRunner) Run(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).CombinedOutput()
+	return ExecCommand(context.Background(), name, args...).CombinedOutput()
 }
 
 func (ExecRunner) RunContext(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := ExecCommand(ctx, name, args...)
 	cmd.WaitDelay = runContextWaitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() != nil {
@@ -77,6 +81,9 @@ type State struct {
 	// Unchecked comes with ForeignTask when the service manager could not be asked,
 	// so that even whether a definition exists is unknown.
 	Unchecked bool
+	// Orphaned: launchd has the job loaded although its plist is gone (macOS, #1012).
+	// From Uninstall and Disable: it had, and they unloaded it.
+	Orphaned bool
 }
 
 func NewManager() Manager {
@@ -323,7 +330,7 @@ func (m Manager) Enable() (State, error) {
 
 // Status is what every action decides from. A definition that is not provably
 // termp's own reads as not loaded and not enabled here, without the service manager
-// being asked, so that a refused action runs nothing. StatusContext is the one to show.
+// being asked, so that a refused action runs nothing; so does a missing one on macOS. StatusContext is the one to show.
 func (m Manager) Status() State {
 	return m.status(context.Background(), false)
 }

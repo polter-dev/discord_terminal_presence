@@ -174,6 +174,26 @@ func matrixDarwin(plist func(exe string) []byte, loaded bool, printFails string)
 	}
 }
 
+// matrixSudo is build run as root: gui/0 can hold no job, so it answers the same wherever the job is.
+func matrixSudo(build func(*testing.T, *matrixEnv)) func(*testing.T, *matrixEnv) {
+	return func(t *testing.T, env *matrixEnv) {
+		build(t, env)
+		service.CurrentUID = func() string { return "0" }
+		env.runner.answer = func(call string) (string, error) {
+			const unsupported = "125: Domain does not support specified action\n"
+			switch strings.Fields(call)[1] {
+			case "print":
+				return "Could not print domain: " + unsupported, matrixExit(125)
+			case "bootout":
+				return "Boot-out failed: " + unsupported, matrixExit(125)
+			case "bootstrap":
+				return "Bootstrap failed: " + unsupported, matrixExit(125)
+			}
+			return "", nil // load and unload use the system domain
+		}
+	}
+}
+
 func matrixPlist(target string) func(string) []byte {
 	return func(exe string) []byte {
 		if target != "" {
@@ -304,6 +324,11 @@ func matrixStates(goos string) []matrixState {
 		return []matrixState{
 			{name: "termp's own plist, job loaded", on: true, build: matrixDarwin(matrixPlist(""), true, "")},
 			{name: "no plist", build: matrixDarwin(nil, false, "")},
+			{name: "no plist, job loaded (the plist was deleted by hand)", build: matrixDarwin(nil, true, "")},
+			{name: "no plist, no login domain (over ssh)", build: matrixDarwin(nil, false, "Bad request.\nCould not find domain for user gui: 501\n")},
+			{name: "no plist, with sudo", build: matrixSudo(matrixDarwin(nil, false, ""))},
+			{name: "termp's own plist, with sudo", build: matrixSudo(matrixDarwin(matrixPlist(""), true, ""))},
+			{name: "no plist, launchctl print fails", build: matrixDarwin(nil, true, "Operation not permitted\n")},
 			{name: "plist of another install (two installs), job loaded", unverified: true, on: true, build: matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, "")},
 			{name: "damaged plist, job loaded", unverified: true, on: true, build: matrixDarwin(func(string) []byte { return []byte("not a plist") }, true, "")},
 			{name: "termp's own plist, launchctl print fails", build: matrixDarwin(matrixPlist(""), true, "Operation not permitted\n")},
@@ -362,6 +387,9 @@ func newMatrixEnv(t *testing.T, goos string, state matrixState) *matrixEnv {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("SHELL", "")
 	env := &matrixEnv{goos: goos, exe: matrixOwnExe(), home: home, runner: &matrixRunner{}}
+	oldUID := service.CurrentUID
+	service.CurrentUID = func() string { return "501" }
+	t.Cleanup(func() { service.CurrentUID = oldUID })
 	state.build(t, env)
 	env.manager = service.Manager{GOOS: goos, Runner: env.runner, Executable: env.exe}
 
@@ -622,6 +650,7 @@ func matrixRun(t *testing.T, goos string, state matrixState, command matrixComma
 		strconv.Quote(env.exe), `"EXE"`, env.exe, "EXE",
 		filepath.Join(env.home, "config", "termp"), "HOME/config/termp", // one spelling on every host
 		strconv.Quote(env.home), `"HOME"`, env.home, "HOME",
+		"gui/501/", "gui/UID/",
 	)
 	cell.text = strings.TrimSpace(replacer.Replace(cell.text))
 	return cell

@@ -13,6 +13,7 @@ import (
 )
 
 func TestWindowsSchtasksIntegration(t *testing.T) {
+	allowRealCommands(t)
 	manager := NewManager()
 	if manager.GOOS != "windows" {
 		t.Fatalf("NewManager().GOOS = %q, want windows", manager.GOOS)

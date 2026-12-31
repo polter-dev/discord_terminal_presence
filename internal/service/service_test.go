@@ -17,9 +17,10 @@ import (
 )
 
 type recordingRunner struct {
-	calls []string
-	fail  map[string]error
-	out   map[string]string
+	calls    []string
+	fail     map[string]error
+	out      map[string]string
+	unloaded bool // launchd's job, loaded until something unloads it
 }
 
 type blockingContextRunner struct {
@@ -208,6 +209,18 @@ func (r *recordingRunner) Run(name string, args ...string) ([]byte, error) {
 			return []byte(`"` + TaskName + `","N/A","Ready"` + "\n"), nil
 		}
 		return nil, nil
+	}
+	if name == "launchctl" {
+		switch args[0] {
+		case "bootout", "unload":
+			r.unloaded = true
+		case "bootstrap", "load":
+			r.unloaded = false
+		case "print":
+			if r.unloaded {
+				return []byte("Could not find service"), errors.New("exit status 113")
+			}
+		}
 	}
 	if name == "schtasks" && len(args) > 0 && args[0] == "/Delete" {
 		query := "schtasks /Query /TN " + TaskName + " /XML"
@@ -764,7 +777,8 @@ func TestDarwinInstallWritesPlistWithoutRealLaunchctl(t *testing.T) {
 		fail: map[string]error{
 			"launchctl bootout gui/" + userID() + " " + filepath.Join(home, "Library", "LaunchAgents", Label+".plist"): errors.New("not loaded"),
 		},
-		out: map[string]string{},
+		out:      map[string]string{},
+		unloaded: true,
 	}
 	manager := Manager{GOOS: "darwin", Runner: runner}
 	state, err := manager.Install("/bin/termp", false)
@@ -842,6 +856,8 @@ func TestDarwinInstallRollsBackDefinitionWhenLoadFails(t *testing.T) {
 			if tt.initiallyLoaded {
 				results[printCall] = []scriptedRunnerResult{{out: "service data\n"}}
 				results[bootstrapCall] = append(results[bootstrapCall], scriptedRunnerResult{})
+			} else {
+				results[printCall] = []scriptedRunnerResult{{out: "Could not find service\n", err: errors.New("exit status 113")}}
 			}
 			runner := &sequenceRunner{results: results}
 
@@ -1226,7 +1242,7 @@ func TestDarwinDisableAndEnableAreIdempotent(t *testing.T) {
 func TestDarwinDisableEnableMissingPlistReturnStatusWithoutLaunchctl(t *testing.T) {
 	requireGOOS(t, "darwin")
 	fakeHome(t)
-	runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}}
+	runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}, unloaded: true}
 	manager := Manager{GOOS: "darwin", Runner: runner}
 
 	state, err := manager.Disable()
@@ -1377,7 +1393,7 @@ func TestDarwinUninstallRemovesPlistWhenAlreadyUnloaded(t *testing.T) {
 func TestDarwinUninstallAbsentIsNoOp(t *testing.T) {
 	requireGOOS(t, "darwin")
 	fakeHome(t)
-	runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}}
+	runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}, unloaded: true}
 
 	state, err := (Manager{GOOS: "darwin", Runner: runner}).Uninstall(false)
 	if err != nil {
@@ -1386,8 +1402,8 @@ func TestDarwinUninstallAbsentIsNoOp(t *testing.T) {
 	if state.Installed {
 		t.Fatalf("Uninstall() state = %+v, want not installed", state)
 	}
-	if len(runner.calls) != 0 {
-		t.Fatalf("Uninstall() calls = %#v, want no launchctl calls", runner.calls)
+	if want := []string{"launchctl print gui/" + userID() + "/" + Label}; !slices.Equal(runner.calls, want) {
+		t.Fatalf("Uninstall() calls = %#v, want only %#v", runner.calls, want)
 	}
 }
 
@@ -3731,7 +3747,7 @@ func TestUninstallBelowARegularFileIsNoOp(t *testing.T) {
 			if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}}
+			runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}, unloaded: true}
 			state, err := (Manager{GOOS: goos, Runner: runner}).Uninstall(false)
 			if err != nil || state.Installed {
 				t.Fatalf("Uninstall() = %+v, %v; want not installed and no error", state, err)
@@ -3749,7 +3765,7 @@ func TestUninstallBelowARegularFileIsNoOp(t *testing.T) {
 }
 
 func userID() string {
-	return currentUID()
+	return CurrentUID()
 }
 
 func hasCall(calls []string, want string) bool {
