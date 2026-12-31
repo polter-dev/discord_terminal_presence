@@ -477,11 +477,12 @@ func containsAnyFold(text string, needles ...string) bool {
 // launchAgentExecutable returns what launchd runs: the job's own Program key, or
 // the first ProgramArguments entry without one (launchd.plist(5)). Nested values
 // are skipped, because an environment variable may also be called Program. White space
-// in keys and values stays, as in Apple's parser: it is part of the name (#1044).
+// in keys and values stays, as in Apple's parser: it is part of the name (#1044). Like that
+// parser it reads one plist, or one bare dict, and nothing after it (#1053).
 func launchAgentExecutable(plist []byte) (string, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(plist))
-	var key, program, argument string
-	inJob := false
+	var root, key, program, argument string
+	inJob, afterJob, valueDue := false, false, false
 	for {
 		token, err := decoder.Token()
 		if err == io.EOF {
@@ -490,35 +491,52 @@ func launchAgentExecutable(plist []byte) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("parse launchd plist: %w", err)
 		}
-		start, ok := token.(xml.StartElement)
-		if !ok {
+		start, isStart := token.(xml.StartElement)
+		end, isEnd := token.(xml.EndElement)
+		if valueDue && (isEnd || start.Name.Local == "key") {
+			return "", fmt.Errorf("launchd plist has a key without a value")
+		}
+		if isEnd {
+			if end.Name.Local == root {
+				break
+			}
+			if end.Name.Local == "dict" {
+				afterJob = true
+			}
+		}
+		if !isStart {
 			continue
 		}
+		name := start.Name.Local
 		switch {
-		case start.Name.Local == "plist":
-		case start.Name.Local == "dict" && !inJob:
+		case root == "" && (name == "plist" || name == "dict"):
+			root, inJob = name, name == "dict"
+		case name == "dict" && !inJob:
 			inJob = true
-		case start.Name.Local == "key":
-			if err := decoder.DecodeElement(&key, &start); err != nil {
+		case !inJob || afterJob || name == "plist":
+			return "", fmt.Errorf("launchd plist is not a single dict")
+		case name == "key":
+			if key, err = launchAgentText(plist, decoder, start); err != nil {
 				return "", fmt.Errorf("parse launchd plist key: %w", err)
 			}
 			if key == "ProgramArguments" {
-				if argument, err = launchAgentFirstProgramArgument(decoder); err != nil {
+				if argument, err = launchAgentFirstProgramArgument(plist, decoder); err != nil {
 					return "", err
 				}
 			}
 		case key == "Program":
-			if err := decoder.DecodeElement(&program, &start); err != nil {
+			if program, err = launchAgentText(plist, decoder, start); err != nil {
 				return "", fmt.Errorf("parse launchd Program: %w", err)
 			}
 			if program == "" {
 				return "", fmt.Errorf("launchd Program is empty")
 			}
 		default:
-			if err := decoder.Skip(); err != nil {
+			if _, err := launchAgentText(plist, decoder, start); err != nil {
 				return "", fmt.Errorf("parse launchd plist: %w", err)
 			}
 		}
+		valueDue = name == "key" && key != "ProgramArguments" // whose value is read with the key
 	}
 	if program != "" {
 		return program, nil
@@ -529,11 +547,56 @@ func launchAgentExecutable(plist []byte) (string, error) {
 	return argument, nil
 }
 
-func launchAgentFirstProgramArgument(decoder *xml.Decoder) (string, error) {
+// launchAgentText reads the element that start opened to its end and returns its own text. As in
+// Apple's parser, only an array or a dict may hold a comment or another element (#1053).
+func launchAgentText(plist []byte, decoder *xml.Decoder, start xml.StartElement) (string, error) {
+	var text []byte
+	isContainer := func(e xml.StartElement) bool { return e.Name.Local == "array" || e.Name.Local == "dict" }
+	container := isContainer(start) // whether the innermost open element is one
+	for depth := 1; ; {
+		from := decoder.InputOffset()
+		token, err := decoder.Token()
+		if err != nil {
+			return "", err
+		}
+		switch element := token.(type) {
+		case xml.CharData:
+			// The decoder turns a raw carriage return into a line feed; Apple's parser keeps it.
+			raw := plist[from:decoder.InputOffset()]
+			if cdata, ok := bytes.CutPrefix(raw, []byte("<![CDATA[")); ok {
+				element = bytes.TrimSuffix(cdata, []byte("]]>"))
+			} else if bytes.ContainsRune(raw, '\r') {
+				again, _ := xml.NewDecoder(bytes.NewReader(bytes.ReplaceAll(raw, []byte("\r"), []byte("&#13;")))).Token()
+				element, _ = again.(xml.CharData)
+			}
+			if depth == 1 {
+				text = append(text, element...)
+			}
+		case xml.EndElement:
+			if depth--; depth == 0 {
+				return string(text), nil
+			}
+			container = true // or it could not have held the child that ends here
+		default:
+			if !container {
+				return "", fmt.Errorf("a value holds a comment or an element")
+			}
+			if child, ok := element.(xml.StartElement); ok {
+				depth++
+				container = isContainer(child)
+			}
+		}
+	}
+}
+
+func launchAgentFirstProgramArgument(plist []byte, decoder *xml.Decoder) (string, error) {
 	for {
 		token, err := decoder.Token()
 		if err != nil {
 			return "", fmt.Errorf("parse launchd ProgramArguments: %w", err)
+		}
+		if _, ok := token.(xml.EndElement); ok {
+			return "", fmt.Errorf("launchd ProgramArguments has no value")
 		}
 		start, ok := token.(xml.StartElement)
 		if !ok {
@@ -552,8 +615,8 @@ func launchAgentFirstProgramArgument(decoder *xml.Decoder) (string, error) {
 				if element.Name.Local != "string" {
 					return "", fmt.Errorf("launchd ProgramArguments first value is not a string")
 				}
-				var executable string
-				if err := decoder.DecodeElement(&executable, &element); err != nil {
+				executable, err := launchAgentText(plist, decoder, element)
+				if err != nil {
 					return "", fmt.Errorf("parse launchd executable: %w", err)
 				}
 				if executable == "" {

@@ -486,7 +486,8 @@ so the `IsAbs` check and the `Clean` of termp's own path matter only to a caller
 `Manager` by hand, as the install path tests do.
 The plist reader takes keys, the `Program` value and the first `ProgramArguments` entry as Apple's
 parser yields them, with their white space, and compares them with termp's own path as it is
-(#1044; checked with `plutil`, and with real launchd on a macOS CI runner). A padded key is another
+(#1044; checked with `plutil`, and with real launchd on a macOS CI runner, except the two link
+cases named below, which were not run there). A padded key is another
 key, which launchd ignores, and a padded path is another file, so such a hand-written plist is
 foreign when what launchd would run is not termp. Until #1044 the reader trimmed all of these. It
 also refused some plists that launchd runs as termp, which are own now: a padded key naming another
@@ -494,6 +495,22 @@ program beside the real key, a link to termp when the link's name or termp's own
 white space, and a value of only white space before the `Program` that counts. Of two equal keys
 the last one counts, for the reader as for launchd. The plists of every release still read as own,
 also for a termp whose file name ends in white space.
+The reader also stops where Apple's parser stops (#1053): it reads one `plist` element, or a bare
+`dict`, and nothing after its end tag, so what follows neither proves nor disproves ownership. Before,
+keys after `</plist>` that named termp made another program's plist read as own. Apple's parser
+rejects the whole file for another element between the job's `</dict>` and `</plist>`, for a key
+without a value, and for a comment, a processing instruction or an element inside a key or inside a
+value that is not an array or a dict. The reader returns an error for these, so ownership cannot be
+verified and `--force` is needed. A comment between elements is fine. A raw carriage return in a value
+stays, although Go's decoder turns it into a line feed (`launchAgentText`). Three rules were right
+before and now have tests: an empty `Program` does not fall through to `ProgramArguments`, the last of
+two `ProgramArguments` counts, and `program` is not `Program`. All of this was judged by `plutil`. Real
+launchd on a runner agreed on keys or a second `plist` after `</plist>` (it refuses the file, so nothing
+runs), keys after `</dict>`, comments, and the three rules (it refuses an empty `Program`); a bare
+`dict`, a key without a value, a processing instruction and a carriage return were not run there.
+The reader does not check everything Apple's parser does. It skips stray text between elements, an
+unknown element and a second value after a key, for which Apple's parser rejects the file, and it
+reads a `Program` that is not a `string` as text.
 In a unit file systemd ignores the same white space as termp, around a line, a key and a
 value (read in the v255 source, not run). A hand-written plist whose program path ends in `/` or `/.` reads as own only when the rest
 of it is the running termp's own path: through a different link to the same file it read as own
