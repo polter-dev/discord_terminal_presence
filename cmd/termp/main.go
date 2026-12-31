@@ -2781,7 +2781,7 @@ func watchSnapshot(now time.Time) (string, []string, error) {
 		warnings = append([]string{configLoadFallbackWarning(loadErr)}, warnings...)
 	}
 	return tui.RenderCard(tui.CardState{
-		Activity:  activity,
+		Activity:  presence.PublishedActivity(activity),
 		Connected: connected,
 		Now:       now,
 		Recent:    recent,

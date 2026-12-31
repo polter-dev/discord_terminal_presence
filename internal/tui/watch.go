@@ -66,7 +66,7 @@ func newWatchModel(accentColor string, nowFunc func() time.Time) WatchModel {
 	}
 }
 
-// CurrentActivity returns the currently displayed activity.
+// CurrentActivity returns the currently displayed activity, as Discord receives it.
 func (m WatchModel) CurrentActivity() *presence.Activity {
 	return m.activity
 }
@@ -100,7 +100,7 @@ func (m WatchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case ActivityMsg:
-		m.activity = msg.Activity
+		m.activity = presence.PublishedActivity(msg.Activity)
 		name := msg.FeaturedName
 		if name == "" && msg.Activity != nil {
 			name = msg.Activity.LargeImage.Text

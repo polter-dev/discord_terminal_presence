@@ -114,6 +114,8 @@ command is not yet supported on the platform.
 Status trusts a fresh connected publisher instead of probing Discord and exposes
 concurrent PID/publisher faults. Internal command errors are phrased to compose after the
 CLI adds its user-facing prefix while retaining proper-noun capitalization.
+`watchSnapshot` (`watch --once`) passes `buildActivity`'s result through
+`presence.PublishedActivity` before rendering; the live watch model does it itself (#889).
 The live watch preview uses the same validated publisher fallback as status and daemon
 lifecycle, including when the PID file is unavailable (#509). This matters on Windows:
 probing Discord directly while the active-tool daemon already owns IPC can fail and used

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestWatchModelActivityAndConnection(t *testing.T) {
 
 	updated, _ := model.Update(ActivityMsg{Activity: activity, FeaturedName: "Neovim"})
 	model = updated.(WatchModel)
-	if model.CurrentActivity() != activity {
+	if !reflect.DeepEqual(model.CurrentActivity(), activity) {
 		t.Fatal("activity was not stored")
 	}
 	if got := model.Recent(); len(got) != 1 || got[0].Name != "Neovim" || !got[0].At.Equal(now) {
@@ -59,6 +60,19 @@ func TestWatchModelActivityAndConnection(t *testing.T) {
 	}
 	if view := model.View(); !strings.Contains(view, "termp watch - live Discord preview") || !strings.Contains(view, "Neovim") {
 		t.Fatalf("view missing header or activity:\n%s", view)
+	}
+}
+
+// Discord drops one-rune text and cuts text over 128 runes, so the preview does too (#889).
+func TestWatchModelShowsPublishedText(t *testing.T) {
+	updated, _ := NewWatchModelWithClock(time.Now).Update(ActivityMsg{Activity: &presence.Activity{
+		Name:    "Neovim",
+		State:   "🚀",
+		Details: strings.Repeat("界", 129),
+	}})
+	view := updated.(WatchModel).View()
+	if strings.Contains(view, "🚀") || !strings.Contains(view, strings.Repeat("界", 127)+"… ") {
+		t.Fatalf("view does not show the published text:\n%s", view)
 	}
 }
 

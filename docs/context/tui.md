@@ -139,6 +139,14 @@ the others in its first 16 columns. The short completion label omits the target 
 as the height allows.
 Rows stay one line high, so a narrow terminal costs no table height (#774).
 
+The card shows the text that is sent, not the text the mapper built (#889):
+`presence.PublishedActivity` runs the client's own normalization once when `ActivityMsg`
+arrives, not on the one-second redraw, and `watch --once` runs it before `RenderCard`.
+`RenderCard` does not apply Discord's limits, so any other caller must do the same. A
+one-character line is therefore missing, and a `…` at the end of a line is Discord's limit
+(or the user's own text): the card never shortens a line to the terminal's width, it wraps.
+`cmd/termp/watch_payload_unix_test.go` compares the card with what a fake Discord receives.
+
 `RenderCard` does no I/O and never renders a raw asset URL. `imageNameFromURL` sanitizes the
 name it returns, because `url.Parse` percent-decodes the path and so can create control
 characters in a string that was already sanitized (#728). Any later decoding step needs the same. The card title is the large

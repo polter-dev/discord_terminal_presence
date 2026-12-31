@@ -124,7 +124,8 @@ only computes the **sanitized** length to decide whether to report an omission â
 longer truncates, so bounding happens exactly once, at the choke point, and the two
 layers can no longer disagree about what "omitted" means. `ActivityFromDetection` (and
 `ActivityFromDetectionWithOmissions`) can therefore return a field longer than Discord's
-bound; only after `normalizeActivity` runs (as `SetActivity` always does) is the result
+bound; only after `normalizeActivity` runs (as `SetActivity` always does, and
+`PublishedActivity` does for the `termp watch` preview, #889) is the result
 guaranteed bounded â€” callers that inspect a mapped `Activity` directly without normalizing
 it first (as several tests now do) see the raw, unbounded value.
 
