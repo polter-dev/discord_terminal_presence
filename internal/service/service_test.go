@@ -2514,6 +2514,12 @@ func TestWindowsInstallRollbackReadsSignedLastRunResult(t *testing.T) {
 		{"-2147483648", true},
 		{"2147942402", true}, // 0x80070002 unsigned
 		{"0x80070002", true},
+		{"-2147216609", false}, // 0x8004131F, an instance is already running (#960)
+		{"2147750687", false},
+		{"0x8004131F", false},
+		{"-2147020576", false}, // 0x800710E0, refused, also while an instance runs (#960)
+		{"2147946720", false},
+		{"0x800710E0", false},
 		{"-2147483649", false}, // below 32 bits
 		{"-0x1", false},
 		{"-", false},
@@ -2547,6 +2553,28 @@ func TestWindowsInstallRollbackReadsSignedLastRunResult(t *testing.T) {
 				t.Errorf("error carries a raw control character: %q", err)
 			}
 		})
+	}
+}
+
+func TestWindowsTaskCSVRunningStateOverSeveralRows(t *testing.T) {
+	for _, tt := range []struct {
+		results        []string
+		running, known bool
+	}{
+		{[]string{"-2147024894", "267009"}, true, true}, // a negative row does not end the scan
+		{[]string{"-2147024894", "1"}, false, true},
+		{[]string{"-2147216609", "267009"}, true, true},
+		{[]string{"-2147216609", "-1"}, false, false},
+		{[]string{"-1", "-2147020576"}, false, false},
+		{[]string{"0x800710E0", "1"}, false, false},
+	} {
+		var out strings.Builder
+		for _, result := range tt.results {
+			out.WriteString(`"PC","` + TaskName + `","N/A","Ready","Interactive only","N/A","` + result + `"` + "\r\n")
+		}
+		if running, known := windowsTaskCSVRunningState([]byte(out.String())); running != tt.running || known != tt.known {
+			t.Errorf("%q: running, known = %t, %t, want %t, %t", tt.results, running, known, tt.running, tt.known)
+		}
 	}
 }
 

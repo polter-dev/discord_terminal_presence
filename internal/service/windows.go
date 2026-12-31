@@ -631,6 +631,11 @@ func windowsTaskCSVRunningState(data []byte) (running, known bool) {
 	// Verbose CSV column names and status text are localized. The numeric Last
 	// Run Result is not; SCHED_S_TASK_RUNNING is 0x41301 on every locale.
 	const schedSTaskRunning = uint64(0x00041301)
+	// Results that can also mean an earlier instance is still running, so a task
+	// with one is not known to be stopped (#960).
+	const schedEAlreadyRunning = uint64(0x8004131f)
+	const requestRefused = uint64(0x800710e0) // ERROR_REQUEST_REFUSED
+	maybeRunning := false
 	reader := csv.NewReader(bytes.NewReader(data))
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
@@ -644,19 +649,32 @@ func windowsTaskCSVRunningState(data []byte) (running, known bool) {
 		}
 		value := strings.TrimSpace(record[windowsLastRunResultColumn])
 		// schtasks prints 0x80000000 and up, every failure HRESULT, as a negative number (#885).
-		if strings.HasPrefix(value, "-") {
-			if _, err := strconv.ParseInt(value, 10, 32); err == nil {
-				known = true
+		negative := strings.HasPrefix(value, "-")
+		var result uint64
+		if negative {
+			signed, err := strconv.ParseInt(value, 10, 32)
+			if err != nil {
+				continue
 			}
-			continue
+			result = uint64(uint32(signed))
+		} else {
+			base := 10
+			if strings.HasPrefix(strings.ToLower(value), "0x") {
+				base = 0
+			}
+			if result, err = strconv.ParseUint(value, base, 32); err != nil {
+				continue
+			}
 		}
-		base := 10
-		if strings.HasPrefix(strings.ToLower(value), "0x") {
-			base = 0
-		}
-		if result, err := strconv.ParseUint(value, base, 32); err == nil {
-			return result == schedSTaskRunning, true
+		switch {
+		case result == schedEAlreadyRunning || result == requestRefused:
+			maybeRunning = true
+		case negative:
+			known = true
+		default:
+			running = result == schedSTaskRunning
+			return running, running || !maybeRunning
 		}
 	}
-	return false, known
+	return false, known && !maybeRunning
 }
