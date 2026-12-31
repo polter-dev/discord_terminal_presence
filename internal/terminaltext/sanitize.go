@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/parser"
 )
 
 // IsControlOrBidi reports whether r is a C0/C1 control character, DEL, a
@@ -100,7 +101,7 @@ func Sanitize(value string) string {
 // stripANSIWithBoundedSequences removes properly terminated string sequences
 // whole. An ESC, CAN, SUB, or end-of-input aborts one instead: only the
 // introducer is removed, then its payload is processed again as ordinary
-// input. Other terminal sequences retain ansi.Strip's behavior, except that an
+// input. Other terminal sequences are left to stripANSI, except that an
 // incomplete sequence is bounded in the same way at end-of-input.
 func stripANSIWithBoundedSequences(value string) string {
 	var bounded strings.Builder
@@ -109,7 +110,7 @@ func stripANSIWithBoundedSequences(value string) string {
 	for len(value) > 0 {
 		if introducerLen := stringSequenceIntroducerLen(value); introducerLen > 0 {
 			payload := value[introducerLen:]
-			terminator, terminated := stringSequenceTerminator(payload)
+			terminator, terminated := stringSequenceTerminator(payload, true)
 			if terminated {
 				value = payload[terminator:]
 			} else {
@@ -121,7 +122,7 @@ func stripANSIWithBoundedSequences(value string) string {
 		sequence, _, n, state := ansi.DecodeSequence(value, ansi.NormalState, nil)
 		if n == 0 {
 			// DecodeSequence can make no progress on an invalid UTF-8 byte.
-			// Retain it here so ansi.Strip preserves its existing handling.
+			// Retain it here for stripANSI to handle.
 			bounded.WriteByte(value[0])
 			value = value[1:]
 			continue
@@ -141,7 +142,51 @@ func stripANSIWithBoundedSequences(value string) string {
 		value = value[n:]
 	}
 
-	return ansi.Strip(bounded.String())
+	return stripANSI(bounded.String())
+}
+
+// stripANSI is ansi.Strip, except that an unterminated string sequence loses
+// only its introducer. The loop above cannot find them all: an introducer may
+// have controls inside it (ESC BEL P), and removing a sequence can join the
+// two halves of one (#908).
+func stripANSI(value string) string {
+	var stripped strings.Builder
+	stripped.Grow(len(value))
+
+	state := parser.GroundState
+	for len(value) > 0 {
+		next, action := parser.Table.Transition(state, value[0])
+		size := 1
+		switch next {
+		case parser.DcsEntryState, parser.OscStringState, parser.SosStringState, parser.PmStringState, parser.ApcStringState:
+			// Without a terminator only the introducer goes; the payload is read as text.
+			if n, terminated := stringSequenceTerminator(value[1:], next == parser.OscStringState); terminated {
+				size += n
+				stripped.WriteString(ansi.Strip("\x1b" + value[:size]))
+			}
+			next = parser.GroundState
+		case parser.Utf8State:
+			// Like ansi.Strip, trust the lead byte for the length of the rune.
+			size = 2
+			if value[0] >= 0xe0 {
+				size++
+			}
+			if value[0] >= 0xf0 {
+				size++
+			}
+			size = min(size, len(value))
+			stripped.WriteString(value[:size])
+			next = parser.GroundState
+		default:
+			if action == parser.PrintAction || action == parser.ExecuteAction {
+				stripped.WriteByte(value[0])
+			}
+		}
+		state = next
+		value = value[size:]
+	}
+
+	return stripped.String()
 }
 
 func stringSequenceIntroducerLen(value string) int {
@@ -163,14 +208,18 @@ func stringSequenceIntroducerLen(value string) int {
 }
 
 // stringSequenceTerminator returns the number of payload bytes through a
-// legitimate BEL or ST terminator. ESC not followed by '\', CAN, SUB, and
-// end-of-input abort the sequence.
-func stringSequenceTerminator(payload string) (n int, terminated bool) {
+// legitimate ST terminator, or BEL if bel is set. ESC not followed by '\', CAN,
+// SUB, and end-of-input abort the sequence.
+func stringSequenceTerminator(payload string, bel bool) (n int, terminated bool) {
 	// Advancing by utf8.DecodeRuneInString's size keeps the ansi.ST byte
 	// comparison safe from UTF-8 continuation bytes that equal 0x9C.
 	for offset := 0; offset < len(payload); {
 		switch payload[offset] {
-		case ansi.BEL, ansi.ST:
+		case ansi.BEL:
+			if bel {
+				return offset + 1, true
+			}
+		case ansi.ST:
 			return offset + 1, true
 		case ansi.ESC:
 			if offset+1 < len(payload) && payload[offset+1] == '\\' {

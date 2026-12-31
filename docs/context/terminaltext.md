@@ -84,10 +84,20 @@ privacy resolution. Single-line status fields, log records, and the watch TUI's 
 banner use `SanitizeSingleLine`; multi-step values remain readable without joining tokens,
 changing label-column alignment, or allowing a line break to inject another log record.
 `Sanitize` itself continues to strip all control characters, including newlines. Complete,
-properly terminated string sequences are removed whole. An aborted string sequence can
-never swallow the remainder of the string: ESC (unless it begins ST), CAN, SUB, and
+properly terminated string sequences are removed whole. An aborted string sequence does
+not swallow the remainder of the string: ESC (unless it begins ST), CAN, SUB, and
 end-of-input abort it, its explicit 7-bit or 8-bit introducer is discarded, and its
-payload is decoded again as ordinary input. Non-string terminal sequences continue to be
+payload is decoded again as ordinary input. Two passes enforce this, and both are needed.
+The first uses Charm's decoder. The second, `stripANSI`, follows the transition table of
+`ansi.Strip`, which sees introducers the decoder does not: with a control inside
+(`ESC BEL P`), joined when the first pass removed what stood between the halves, or a C1
+byte exposed by a truncated rune. Until #908 the second pass was `ansi.Strip` itself,
+which dropped everything after such an introducer, including the reason in an error
+message. Do not put a plain `ansi.Strip` back over text that is not bounded.
+Two limits remain, because the sanitizer cannot see where untrusted text ends. A
+non-string sequence left open at the end of a value takes the few bytes that complete it
+(`ESC [` followed by `: b`). A string opened in one value and terminated in a later one is
+a terminated sequence, so the text between them goes too. Non-string terminal sequences continue to be
 recognized by Charm's decoder; an incomplete non-string sequence at end-of-input receives
 the same bounded treatment. `SanitizeSingleLine` always calls `Sanitize` last —
 substitution can only ever break an escape sequence apart, never assemble or preserve one.
