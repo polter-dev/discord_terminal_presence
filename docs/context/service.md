@@ -31,14 +31,16 @@ the file by hand is not advised, because launchd keeps running a loaded job with
 a folder the advice adds to move or remove it yourself if it is still there: `uninstall --force`
 turns the service off, removes an empty folder, and leaves one with contents in place and says so
 (`folderLeftBehind`, exit 0), because they are not termp's. On macOS a forced removal of any of
-these unloads the job by its label (`unloadLabel`, `launchctl bootout gui/<uid>/<label>`) and gives
-`launchctl` no path: `launchctl bootout gui/<uid> <path>` never returned for a pipe on a real
-runner. Every other unload still passes the path. "Check 5" in
+these gives `launchctl` a temporary plist with termp's label instead of the path
+(`unloadUnreadable`), because `launchctl bootout gui/<uid> <path>` never returned for a pipe on a
+real runner. `launchctl bootout gui/<uid>/<label>` needs no plist, but it returns before the daemon
+has ended, and the stop that follows then failed in 12 of 80 runs there, against 0 of 80 with a
+plist. Every other unload still passes the path. "Check 5" in
 `.github/workflows/macos-launchd.yml` runs all of this against the real `launchctl` with a loaded
 job, each command under a time limit. What the real `systemctl disable --now` does with a pipe or
 a masked unit in the unit's place is not tested. Before, a forced install failed, wrote into the
-device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces it), and a link loop fails with the
-operating system's error; neither gets this advice. Windows keeps its definition in Task
+device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces
+it), and a link loop fails with the operating system's error; neither gets this advice. Windows keeps its definition in Task
 Scheduler, so it has no such states: a denied query keeps the `--force` advice.
 
 Install snapshots the prior platform definition and activation state before replacing it.

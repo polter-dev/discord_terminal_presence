@@ -143,7 +143,7 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 	}
 	unload := s.unload
 	if definitionAdvice(path) != "" {
-		unload = s.unloadLabel
+		unload = s.unloadUnreadable
 	}
 	if err := unload(path); err != nil {
 		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("%w; service definition kept at %s so uninstall can be retried", err, path)
@@ -299,14 +299,24 @@ func (s darwinService) unload(path string) error {
 	return nil
 }
 
-// unloadLabel is unload for a plist launchctl must not be given, because it opens the path
-// and waits on a pipe forever (#939).
-func (s darwinService) unloadLabel(string) error {
-	out, err := s.runner.Run("launchctl", "bootout", "gui/"+currentUID()+"/"+Label)
-	if err != nil && !isBenignLaunchctlUnloadError(out) {
-		return fmt.Errorf("launchctl bootout failed: %w: %s", err, strings.TrimSpace(string(out)))
+// unloadUnreadable unloads the job when launchctl cannot be given the plist at its path: it
+// waits on a pipe forever (#939). launchctl finds the job by the label, so any plist with it
+// will do. `bootout <domain>/<label>` needs none, but returns before the daemon has ended.
+func (s darwinService) unloadUnreadable(string) error {
+	content, err := BuildLaunchAgentPlist(s.executable)
+	if err != nil {
+		return err
 	}
-	return nil
+	file, err := os.CreateTemp("", Label+"-*.plist")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(content)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return s.unload(file.Name())
 }
 
 func isBenignLaunchctlLoadError(out []byte) bool {

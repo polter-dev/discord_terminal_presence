@@ -171,7 +171,7 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 				if err != nil || state.ForeignTask {
 					t.Fatalf("state = %+v, error = %v; want autostart removed", state, err)
 				}
-				if off := len(calls) > 0 && (strings.Contains(calls[0], " disable --now ") || strings.HasSuffix(calls[0], "/"+Label)); !off {
+				if off := len(calls) > 0 && (strings.Contains(calls[0], " disable --now ") || strings.HasPrefix(calls[0], "launchctl bootout ")); !off {
 					t.Errorf("service manager calls = %q, want the service turned off first", calls)
 				}
 				if fixture.leftOver {
