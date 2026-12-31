@@ -416,11 +416,24 @@ the systemd unit's `ExecStart` or the launchd plist. In a plist that is the job'
 as launchd itself chooses; only the job's own keys are read, so an environment
 variable called `Program` does not count. Two absolute Unix paths are the same when they are
 byte-equal after dropping doubled or trailing slashes and `.` names, which name the same file,
-or when following their symlinks on disk ends at the same file (`sameUnixExecutable`). Nothing
+or when following their symlinks on disk ends at the same path (`sameUnixExecutable`). Nothing
 else is normalised (#938): white space is part of a file name, case counts, and a path with a
 `..` name is only followed on disk, because after a symlink `..` leads somewhere else than the
-text says. The plist reader still trims white space around its target, and termp's own path with
-it. A hand-written plist whose program path ends in `/` or `/.` reads as own only when the rest
+text says. So a hard link to termp's file, and `TERMP` for `termp` on a disk that ignores case, are
+foreign although they are the same file (#1040). `os.SameFile` decides only when
+`filepath.EvalSymlinks` fails for a path the system itself can follow, such as a macOS symlink that
+the user may not read; a hard link then reads as own. Three parts of the comparison cannot change
+an answer: `EvalSymlinks` already returns clean paths, so the two `filepath.Clean` calls after it do
+nothing; and `NewManager` stores what `filepath.Abs` returns, which is always absolute and clean,
+so the `IsAbs` check and the `Clean` of termp's own path matter only to a caller that builds a
+`Manager` by hand, as the install path tests do. (Trimming a macOS file name of only white space
+leaves a trailing slash, but then both paths are the same folder on disk.)
+The plist reader still trims white space around its target, and termp's own path with
+it. It also trims the keys. Known limit (#1040): Apple's plist parser keeps white space in both, so
+a hand-written plist with a padded `Program` key or a padded path can read as termp's own although
+launchd would look for another program, and a plain `uninstall` then removes it. No test asserts
+that. In a unit file systemd ignores the same white space as termp, around a line, a key and a
+value (read in the v255 source, not run). A hand-written plist whose program path ends in `/` or `/.` reads as own only when the rest
 of it is the running termp's own path: through a different link to the same file it read as own
 before #938 and needs `--force` now, because such a path cannot be followed on disk. No release
 has written one, and macOS cannot run one (#962). A relative target is found through the service
