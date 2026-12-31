@@ -171,15 +171,15 @@ func checkBrake(t *testing.T, manager *Manager, reads *atomic.Int64, path string
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(path); err != nil {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	writeDeletedTest(t, path, "enabled = false\n")
-	awaitEnabled(t, manager, false, "replacing the refused config")
+	awaitEnabled(t, manager, false, "a good config after the events")
 }
 
 // #983: see checkBrake. Windows reports a new file in a folder at the config path as a change of
-// the config; on the other systems TestWatchBrakesPipeEvents makes the events.
+// the config; macOS has TestWatchBrakesPipeEvents.
 func TestWatchBrakesFolderEvents(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("no events for this here")
@@ -195,6 +195,20 @@ func TestWatchBrakesFolderEvents(t *testing.T) {
 	checkBrake(t, manager, reads, path, func() error {
 		return errors.Join(os.WriteFile(file, nil, 0o600), os.Remove(file))
 	})
+}
+
+// #983: see checkBrake. The link is gone, but its former target is still written to.
+func TestWatchBrakesFormerTargetEvents(t *testing.T) {
+	t.Parallel()
+	path, target := filepath.Join(t.TempDir(), "config.toml"), filepath.Join(t.TempDir(), "target")
+	writeDeletedTest(t, target, "enabled = true\n")
+	symlinkOrSkip(t, target, path)
+	manager, reads := countingManager(path)
+	watchForTest(t, manager)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	checkBrake(t, manager, reads, path, func() error { return os.WriteFile(target, []byte("x"), 0o600) })
 }
 
 // An edit that keeps size and time is noticed from its event: the content counts.

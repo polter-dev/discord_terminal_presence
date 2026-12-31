@@ -854,8 +854,8 @@ a linked parent) and `config.toml` links to a sibling, the two watched paths are
 directory. inotify then reports every event under the path added first, and so does kqueue
 when the directory link's text is already the resolved path. Those names matched neither the
 link nor the resolved target, so saves were ignored. If the directories really differ, an
-unrelated file in the link's directory with the target's base name causes a redundant
-reload, which is harmless. `TestWatchReloadsForEveryConfigLayout` (Unix-only) runs save by
+unrelated file in the link's directory with the target's base name causes events that do not
+concern the config; since #983 they do nothing (below). `TestWatchReloadsForEveryConfigLayout` (Unix-only) runs save by
 rename, edit in place, and delete and recreate for each layout. Its root is canonical on
 purpose, since macOS's `/var` link hides the bug.
 
@@ -881,19 +881,38 @@ between that `Stat` and the read, and moved back before the next check, counted 
 - Since #898, time and size count only for a regular file. For a device, pipe, socket or folder, only
   another file (device and inode number) or another kind is a change: any program that writes to
   `/dev/null` changes its time, so a config linked there was reported again at almost every check, and
-  a folder was whenever a file in it was added. While a target of that kind was the last thing read
-  and is still there, events are skipped too, because they report such time changes as well: on macOS
+  a folder was whenever a file in it was added. Events report such time changes as well: on macOS
   when the link was made while Watch runs, on Windows when a file is added to a folder at the config
-  path. An explicit `Manager.Reload` still reports. Nothing new is opened, the look
-  is a `Stat`. `TestWatchReportsRefusedTargetOnce` (Unix-only) and `TestWatchReportsFolderOnce` (all
-  OSes) cover it. One change that causes several events can still be reported several times within
-  about a second when the result is a good, invalid or unreadable file or a link loop.
+  path. They do nothing (next point). An explicit `Manager.Reload` still reports. `TestWatchReportsRefusedTargetOnce` (Unix-only) and `TestWatchReportsFolderOnce` (all
+  OSes) cover it.
+- Since #983 an event applies and reports a reload only if the path then leads to something else than
+  the last reload read (`reload(true)`: another file or kind, another time or size of a file, other
+  content or error). The event may be about a file the config no longer leads to. On macOS the library
+  opens a `config.toml` link's target and keeps that watch, under the name `config.toml`, after
+  something else replaced the link; on Linux and Windows the folder of the target the link had at the
+  start stays watched. So any write to the former target, a dotfiles file as well as `/dev/null`,
+  reloaded the new config, or reported its error again, for as long as Watch ran. The name cannot tell
+  such an event apart on macOS, and removing the watch has the race described below for `Close`, so
+  what the path leads to decides. Several events for one change, or for a config that stays missing,
+  now give one report.
+- The read and its settle wait still happen for every event. Skipping before them missed changes: a
+  second event for one edit often settles while the next one is made, such as a `chmod`, which gives
+  no event of its own that Watch acts on. The wait is also what keeps a fast writer to such a target
+  from keeping the loop busy; a config that stays missing settles without one, so `reload(true)` adds
+  it. The library's channel holds no events on macOS and Linux and 50 on Windows; the rest wait in the
+  system, where macOS merges those of one file and Linux equal ones in a row. A long queue delays
+  little, because each event looks at the path as it is then, and the check runs in between. A full
+  queue (Linux, Windows) arrives as a watcher error, not as a reload.
+  `TestWatchIgnoresFormerTarget`, `TestWatchReadsFileWithSameSizeAndTime`,
+  `TestWatchReportsNextRefusedTargetFromEvent` and `TestWatchBrakesFormerTargetEvents` run on all OSes,
+  `TestWatchBrakesPipeEvents` on Unix (Linux gives no events for writing to a pipe, so it proves
+  something on macOS only) and `TestWatchBrakesFolderEvents` on Windows.
 
 The fsnotify watcher is never closed or reopened while the daemon runs, on purpose:
 fsnotify v1.10.1's kqueue `Close` can close a descriptor twice when it overlaps the handling
 of a delete, which in a daemon could hit an unrelated file. So after a repoint the check, not
 events, finds edits of the new file (within about 1 s). An edit of the old file may still
-cause a reload through the old watch; it loads the file the path leads to now, so nothing changes.
+give an event through the old watch, which does nothing (#983, above).
 
 Since #806, Watch adds each folder through `addDir`. On macOS the library opens every entry of a
 watched folder, following links and without a non-blocking flag. One link to a named pipe in it

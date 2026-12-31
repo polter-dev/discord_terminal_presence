@@ -409,8 +409,8 @@ func TestWatchReportsRefusedTargetOnce(t *testing.T) {
 	}
 }
 
-// #983: see checkBrake. The pipe takes the place of the link's file, which gives events on macOS
-// (the link's own watch) and on Linux (the watch on that file's folder).
+// #983: see checkBrake. The pipe takes the place of the link's file, so that macOS watches it.
+// Linux gives no events for writing to a pipe, so it passes there either way.
 func TestWatchBrakesPipeEvents(t *testing.T) {
 	t.Parallel()
 	path, target := filepath.Join(t.TempDir(), "config.toml"), filepath.Join(t.TempDir(), "target")
