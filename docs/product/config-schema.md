@@ -133,7 +133,7 @@ that names it, as does an unknown `pin`; the rest of the config still applies.
 | `id` | yes | Stable ID; reusing a built-in ID replaces it |
 | `display_name` | yes | User-facing name, 2–128 characters |
 | `match.name` or `match.regex` | one | Exact or regex match against process identity |
-| `exclude` | no | Regex rejecting an immediate helper subcommand |
+| `exclude` | no | Regex rejecting a process by the same identity or by an immediate helper subcommand |
 | `image_url`, `image_key`, or `icon_slug` | one | Image source |
 | `icon_source` | no | `simpleicons`, `lobehub`, `url`, or `key` |
 | `priority` | no | Higher-priority match and selection tie-breaker |

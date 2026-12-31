@@ -369,8 +369,8 @@ pairs that replace that tool's defaults.
 | `id` | string | yes | Tool ID. Reusing a built-in ID overrides it. |
 | `display_name` | string | yes | Name shown in Discord. |
 | `match.name` | string | one match | Exact program name, ignoring case. |
-| `match.regex` | string | one match | Pattern matched against the program path and command line, ignoring case. |
-| `exclude` | string | no | Pattern that rejects matching process paths or command lines, ignoring case. |
+| `match.regex` | string | one match | Pattern tested on the program's name and path, not on its arguments, ignoring case. |
+| `exclude` | string | no | Pattern that rejects a process, tested on the same names and paths plus the first argument, ignoring case. |
 | `image_url` | string | one image | URL of an image to use. |
 | `image_key` | string | one image | Key of an image uploaded to Discord. |
 | `icon_slug` | string | one image | Logo name that termp looks up automatically. |
@@ -380,6 +380,23 @@ pairs that replace that tool's defaults.
 
 Choose one image setting. If several are present, termp prefers `image_url`,
 then `image_key`, then `icon_slug`.
+
+`match.regex` and `exclude` are [Go regular expressions](https://pkg.go.dev/regexp/syntax).
+Each of these is tested on its own, never joined into one command line:
+
+- the process name, the program as typed, and the path of the executable
+- for a program run by a runtime such as `python` or `node`, the script path as
+  typed or the module name (with `deno run` and `bun run`, only the word `run`)
+- for `exclude` only, the first argument after the program or script
+
+So `regex = 'mytool --serve'` does not match the command `mytool --serve`. A
+pattern can match any part of a name or path; use `(^|/)` and `$` to match a whole
+name. Windows paths are tested with `/` instead of `\`. This rule matches
+`mytool`, `mytool.exe` and `python3 /path/to/mytool.py`, with any arguments:
+
+```toml
+match = { regex = '(^|/)mytool(\.py|\.exe)?$' }
+```
 
 ### Example config
 
