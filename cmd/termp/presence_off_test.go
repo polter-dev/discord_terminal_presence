@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"maps"
 	"os"
@@ -25,6 +26,8 @@ import (
 type fakeDaemonWorld struct {
 	// gate, if set, holds every scan open until the test sends to it.
 	gate chan struct{}
+	// connect, if set, holds the connection to Discord open until it is closed.
+	connect chan struct{}
 
 	mu        sync.Mutex
 	logged    bytes.Buffer
@@ -56,8 +59,13 @@ func (w *fakeDaemonWorld) log() string {
 	return w.logged.String()
 }
 
-func (w *fakeDaemonWorld) Login(string) error { return nil }
-func (w *fakeDaemonWorld) Logout() error      { return nil }
+func (w *fakeDaemonWorld) Login(string) error {
+	if w.connect != nil {
+		<-w.connect
+	}
+	return nil
+}
+func (w *fakeDaemonWorld) Logout() error { return nil }
 func (w *fakeDaemonWorld) SetActivity(activity presence.Activity) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -314,6 +322,55 @@ func TestPresenceOffDropsDetectionInFlight(t *testing.T) {
 	}
 	if got := readState(t, detector.EpisodeStatePath()); strings.Contains(got, "claude") {
 		t.Errorf("presence.json names the tool:\n%s", got)
+	}
+}
+
+// TestPresenceOffDuringSlowConnectSendsNothing turns presence off while the
+// daemon waits for Discord: the update it was connecting for must not be sent or
+// logged afterwards, nor one that came in between (#975).
+func TestPresenceOffDuringSlowConnectSendsNothing(t *testing.T) {
+	const on, off = "enabled = true\nscan_interval = \"10ms\"\n", "enabled = false\nscan_interval = \"10ms\"\n"
+	for _, another := range []bool{false, true} {
+		t.Run(fmt.Sprintf("another tool starts first=%t", another), func(t *testing.T) {
+			world := &fakeDaemonWorld{connect: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(world.connect) })
+			world.startTool(101, "claude")
+			world.startTool(102, "codex")
+			manager, configPath, stop := startRunLoop(t, world, on, nil)
+			t.Cleanup(release) // runs before the loop is stopped, which waits for it
+			eventually(t, "the connect attempt", func() bool { return strings.Contains(world.log(), "presence connect attempt") })
+			if another {
+				world.startTool(103, "gemini")
+				eventually(t, "the third tool", func() bool { return strings.Count(world.log(), "scan result: featured=") == 2 })
+			}
+
+			reloadConfig(t, manager, configPath, off)
+			// A daemon stuck behind Discord never gets there, and fails below.
+			reached := func(ok func() bool) {
+				for deadline := time.Now().Add(5 * time.Second); !ok() && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+				}
+			}
+			reached(func() bool { return strings.Contains(world.log(), "scan result: none") })
+			// Taking one more reload proves the loop has handed over the clear.
+			reloadConfig(t, manager, configPath, off+"[display]\nelapsed_timer = false\n")
+			reached(func() bool { return len(manager.Reloads()) == 0 })
+			release()
+			eventually(t, "the clear", func() bool { return strings.Contains(world.log(), "presence clear") })
+			logged := stop()
+
+			if _, published := world.counts(); published != 0 {
+				t.Errorf("%d activities were sent after presence went off, want none: %+v", published, world.published)
+			}
+			_, after, reloaded := strings.Cut(logged, "config reloaded")
+			if !reloaded {
+				t.Fatalf("precondition: the reload was not applied:\n%s", logged)
+			}
+			for _, name := range []string{"presence push", "claude", "codex", "gemini"} {
+				if strings.Contains(strings.ToLower(after), name) {
+					t.Errorf("the log says %q after presence went off:\n%s", name, after)
+				}
+			}
+		})
 	}
 }
 

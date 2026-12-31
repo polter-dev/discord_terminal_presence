@@ -17,8 +17,9 @@ probes. `internal/presence/conn_unix.go` and `conn_windows.go` discover, validat
 dial IPC endpoints. `internal/presence/writer.go` owns client lifecycle.
 
 **Invariants / gotchas:** Directory display is off by default and callers pass only an
-allowlisted display directory. Buttons are capped at two. One writer goroutine owns all
-client calls; the default activity write throttle remains 15 seconds. Final rendered
+allowlisted display directory. Buttons are capped at two. One writer loop owns all
+client calls and makes them one at a time; the default activity write throttle remains 15
+seconds. Final rendered
 details, state, and large/small image tooltip text are capped at 128 runes with an
 ellipsis. One-rune optional values are omitted, and the mapper returns omission diagnostics
 for callers to route through their verbose-gated debug logger, so mapped output is either
@@ -135,6 +136,18 @@ by the push after a requested reconnect) prints the `details` and `state` of
 activity: it could show a one-rune value that was dropped, and it could hold more of a
 folder name than Discord ever received. The writer normalizes for this record only when
 `WithDebugf` was given. The values are printed with `%q`, so the record is always one line.
+
+After any wait on Discord the writer acts on the newest state it was handed, not the one it
+started with (#975). `wait` (`writer.go`) runs each `Login` and `SetActivity` in a goroutine
+and keeps receiving activities until the call returns, because the daemon hands them over on
+an unbuffered channel: without that, one unread change would hold back the next one, such as
+presence going off. `refresh` runs before connecting and before every `SetActivity`: a clear or
+a stop drops the update, a newer activity takes its place in the same write. A clear is never
+skipped, even when another activity follows it. If the state changed while `SetActivity`
+itself was open, the payload has left and stays until the clear lands (at once after the call
+returns) or the next allowed write; the writer then leaves out the `presence push:` or
+`presence push failed:` record, which would name what the user just hid. A test that sends two
+activities in a row must wait for the first publish, or the second one replaces it.
 
 Residual, stated plainly: the two URL fields (`Image.URL`, `Button.URL`) are the one part
 of the outbound payload `normalizeActivity` does not sanitize or bound. That is deliberate
