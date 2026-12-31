@@ -18,6 +18,7 @@ reporting. `gopsutil.go` preserves structured argv and enriches selected identit
 `gopsutil_identity_darwin.go` lists identities from one retained `kern.proc.all` snapshot,
 while `gopsutil_identity_other.go` keeps the gopsutil listing path on Linux and Windows.
 `tty_*.go` and `idle_cpu_*.go` own platform presence. `episode.go` owns persistence.
+`known_exe.go` remembers executable paths between scans.
 
 **Invariants / gotchas:** Registry matching is restricted to process identity:
 name/executable/argv0 and recognized runtime entrypoints. Catalog regexes never inspect
@@ -112,6 +113,26 @@ still shown as before and nothing is sent to Discord. While the home folder is m
 is shown, as for any unresolvable home. Shared limit: the `Lstat` can block a scan if a marked path is
 on a dead network mount. `gopsutil_cwd_linux_test.go` covers the lister, and `cmd/termp/deleted_cwd_linux_test.go`
 follows the marker from a fake `/proc` to the Discord client.
+
+An upgrade can also change the path itself (#1033). npm renames a package folder to a hidden one
+(`cli` to `.cli-kGEO4K7y`), and macOS reports no path at all once the file is deleted. Amp, Grok Build and
+custom tools matched only by a path left Discord, and a program excluded by its path (the crush shell,
+gravityblast/fresh) appeared as the wrong tool. `knownExecutables` (`known_exe.go`), used by
+`Detector.run` on every scan, puts the remembered path back before matching. It never skips a read. The rule:
+- *Same program:* same pid, known creation time, name, argv0, command line and arguments. `exec` keeps the
+  first two and changes the others, so the new program is seen in the same scan.
+- *When:* only if the fresh path is empty, or is the remembered one with one or more folders under npm's
+  hidden name. Any other path is taken and remembered, because a launcher can exec the real tool under the
+  same name and arguments, as rustup's proxies do. "Always the first path" would hide that tool for good.
+- *Kept:* a path and a hash per running process, about 50 to 100 bytes, rebuilt every scan. The match itself
+  is not kept, so a reload that disables or excludes the tool applies at once.
+
+Limits: a process first seen after the change is matched on what the system says then, so on macOS a daemon
+started after the upgrade does not know Amp. `termp status` and `watch --once` scan once and have the same
+limit even while the daemon still shows the tool. Another updater that renames the running file to some other
+name is not covered, nor a program that rewrites its title after its path is lost. Windows is left out: it
+does not delete the file of a running program, and no path change has been seen there.
+`known_exe_test.go` covers the rule, and `cmd/termp/npm_upgrade_test.go` the daemon loop.
 
 Presence and featured eligibility differ on Windows. Losing foreground starts
 the terminal idle clock; the window's last foreground time is retained across
