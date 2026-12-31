@@ -18,6 +18,8 @@ import (
 // the service manager brings the daemon back between the first stop and the removal of autostart
 // (#736). No process is started or signalled: this test's parent stands in for the first daemon
 // and this process for the relaunched one, and one that "exited" has another start time.
+// Once autostart is gone nothing may take over: a daemon that does so during the second stop is
+// an error (#949). The parent stands in for that one too.
 func TestUninstallAllSurvivesRelaunchBeforeAutostartRemoval(t *testing.T) {
 	first, relaunched := os.Getppid(), os.Getpid()
 	parent, err := process.NewProcess(int32(first))
@@ -38,14 +40,17 @@ func TestUninstallAllSurvivesRelaunchBeforeAutostartRemoval(t *testing.T) {
 	for name, tt := range map[string]struct {
 		newOwnerPath string
 		removalStops bool // removing autostart ends the relaunched daemon
+		lateOwner    bool // another verified daemon takes the PID file during the second stop
 		wantSignals  []int
 		wantOutput   string
 		wantErr      string
 	}{
-		"removal stops the relaunched daemon": {ownPath, true, []int{first}, firstLine, ""},
-		"relaunched daemon is still running":  {ownPath, false, []int{first, relaunched}, firstLine + relaunchedLine, ""},
-		"new owner is not a verified daemon": {filepath.Join(t.TempDir(), "other"), false, []int{first}, "",
+		"removal stops the relaunched daemon": {ownPath, true, false, []int{first}, firstLine, ""},
+		"relaunched daemon is still running":  {ownPath, false, false, []int{first, relaunched}, firstLine + relaunchedLine, ""},
+		"new owner is not a verified daemon": {filepath.Join(t.TempDir(), "other"), false, false, []int{first}, "",
 			"PID file changed ownership and was not removed"},
+		"new owner during the second stop": {ownPath, false, true, []int{first, relaunched}, firstLine,
+			"confirm daemon remained stopped after removing autostart: daemon exited, but PID file changed ownership and was not removed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			notAFolderHome(t)
@@ -82,6 +87,9 @@ func TestUninstallAllSurvivesRelaunchBeforeAutostartRemoval(t *testing.T) {
 				exited[pid] = true
 				if pid == first {
 					writeRecord(relaunched, tt.newOwnerPath)
+				} else if tt.lateOwner {
+					exited[first] = false
+					writeRecord(first, firstPath)
 				}
 				return nil
 			}
@@ -102,20 +110,36 @@ func TestUninstallAllSurvivesRelaunchBeforeAutostartRemoval(t *testing.T) {
 			if !reflect.DeepEqual(signals, tt.wantSignals) {
 				t.Errorf("signalled pids = %v, want %v", signals, tt.wantSignals)
 			}
+			_, printed, _ := strings.Cut(out.String(), "Afterward, remove it with: ")
+			_, printed, _ = strings.Cut(printed, "\n")
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Errorf("uninstall --all error = %v, want %q", err, tt.wantErr)
 				}
-				if owner, readErr := readPID(pidPath); readErr != nil || owner != relaunched || autostartRemoved {
-					t.Errorf("PID file owner = %d, %v, autostart removed = %t; want everything left alone", owner, readErr, autostartRemoved)
+				wantOwner := relaunched
+				if tt.lateOwner {
+					wantOwner = first
+				}
+				if owner, readErr := readPID(pidPath); readErr != nil || owner != wantOwner || autostartRemoved != tt.lateOwner {
+					t.Errorf("PID file owner = %d, %v, autostart removed = %t; want %d, nil, %t", owner, readErr, autostartRemoved, wantOwner, tt.lateOwner)
+				}
+				if printed != tt.wantOutput {
+					t.Errorf("output after the plan = %q, want %q", printed, tt.wantOutput)
+				}
+				targets, targetsErr := defaultUninstallTargets()
+				if targetsErr != nil {
+					t.Fatal(targetsErr)
+				}
+				for _, target := range targets {
+					if _, statErr := os.Stat(target.path); statErr != nil {
+						t.Errorf("%s was not left alone: %v", target.label, statErr)
+					}
 				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("uninstall --all error = %v (autostart removed: %t)", err, autostartRemoved)
 			}
-			_, printed, _ := strings.Cut(out.String(), "Afterward, remove it with: ")
-			_, printed, _ = strings.Cut(printed, "\n")
 			if !strings.HasPrefix(printed, tt.wantOutput+"Removed config: ") {
 				t.Errorf("output after the plan = %q, want it to start with %q", printed, tt.wantOutput)
 			}
