@@ -218,13 +218,15 @@ func (s darwinService) Enable() (State, error) {
 	if err != nil {
 		return State{Supported: true}, err
 	}
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return s.status(context.Background(), true), nil
-	} else if errors.Is(err, syscall.ENOTDIR) {
-		// Status has asked launchd here, but marks an orphan only for a plist that is missing.
-		status.Message = blockedBy(path)
-		if status.Loaded == "true" {
-			status.Orphaned, status.Message = true, orphanMessage+"; "+status.Message
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		if errors.Is(err, os.ErrNotExist) {
+			status = s.status(context.Background(), true) // Status has asked launchd only for ENOTDIR
+		}
+		if blocked := blockedBy(path); blocked != "" {
+			status.Message = blocked
+			if status.Loaded == "true" { // status marks an orphan only for a plist that is missing
+				status.Orphaned, status.Message = true, orphanMessage+"; "+blocked
+			}
 		}
 		return status, nil
 	} else if err != nil {

@@ -129,17 +129,31 @@ func folderLeftBehind(path string, err error) State {
 		Message: fmt.Sprintf("%v, so the folder was left in place; move or remove it yourself", err)}
 }
 
-// blockedBy names what is in the place of a folder above path, or returns "" when nothing is.
-// An install fails until it is gone, so enable and disable say this instead of advising one (#913).
+// blockedBy names what is in the place of a folder above path, or the link in path that leads
+// nowhere (#1061), or returns "" when nothing is in the way. An install fails until it is gone, so
+// enable and disable say this instead of advising one (#913).
 func blockedBy(path string) string {
+	const brokenLink = " is a link that leads nowhere; remove it, or restore what it points to, to set autostart up"
+	// Not for a target that is only missing: an install replaces a dangling link at path itself.
+	if _, err := os.Stat(path); errors.Is(err, syscall.ENOTDIR) && exists(path) {
+		return path + brokenLink
+	}
 	for folder := filepath.Dir(path); folder != path; path, folder = folder, filepath.Dir(folder) {
 		if info, err := os.Stat(folder); err == nil && !info.IsDir() {
 			return folder + " is not a folder; move or remove it to set autostart up"
 		} else if err == nil {
 			break
+		} else if exists(folder) {
+			return folder + brokenLink
 		}
 	}
 	return ""
+}
+
+// exists reports whether something is at path, even a link that leads nowhere.
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 func restoreDefinition(path string, snapshot definitionSnapshot) error {
