@@ -69,8 +69,13 @@ platform opener.
 `Saved()` and the green "saved" banner mean "the screen matches the last save": both are gated on
 `!m.dirty()` in `Saved()`, so no code that changes `m.cfg` has to clear a flag, and "saved" never
 shows while `q` would ask to save (#880). An edit that returns to the saved value shows the
-banner again. `termp settings` ignores the final model, so nothing depends on `Saved()` after exit;
-a caller that needs "a save happened in this session" must add its own flag.
+banner again, except when the save landed while the screen differed from what it wrote: that save
+never shows "saved", even if the edit is undone later. An edit undone before the save lands does
+show it (#946). Hiding the banner gives its two rows back to the table. In a terminal so short that
+the table scrolls (60x14), a move made under the banner can therefore leave the table at a different
+scroll position than without the save; the selected row stays visible. `termp settings` ignores the
+final model, so nothing depends on `Saved()` after exit; a caller that needs "a save happened in
+this session" must add its own flag.
 
 A text row may carry a `validate` hook; the duration fields (Scan interval, Spotlight
 idle timeout) wire it to `config.ValidateDurationField` so parsing is never
@@ -208,13 +213,22 @@ below 39, 20 and 11, the quit hint below 15 (`q quit`) and 6 (`q`). A cut banner
 row still names the warning. At exactly 19 columns with one spare row it is still the pointer alone.
 Below 8 columns the card has no frame, because one would leave no room for a wide character.
 
-Every card row is as wide as the card and ends in its border, at every width from 8 columns (#932).
+Every card row is as wide as the card and ends in its border, at every width from 8 columns (#932),
+except with a stray U+FE0F (below).
 At a line break Lip Gloss drops all spaces, except before a hyphen that starts the new line
 (`prod - staging`) or a lone zero-width character (a joiner or combining mark after a space). There
 it writes them at the end of the old row, even past the width, and one such row widened the whole
 card. `wrapCardText` therefore wraps before the frame is drawn and removes those spaces from a row
 that is too wide. It must not cut the row at the width instead: that loses the zero-width character.
-The hyphen is the only break point besides whitespace.
+The hyphen is the only break point besides whitespace. When no space is left, a combining mark that
+sat on a space at the end of the row is on the previous letter.
+
+Known limit (#946): a U+FE0F after a space is stray, because it follows no emoji. At the end of a
+full row that space is dropped, and U+FE0F joins the character before it. After a one-column
+character outside ASCII (`é`, `·`), a letter with a combining mark, a joiner or another U+FE0F, the
+width library measures the result one or two columns wider than its parts. That row is still too
+wide and the card loses its right border. `wrapCardText` then leaves the spaces inside the row alone,
+because removing them would join words.
 
 `truncateBlock` cuts what is still too wide: the title below 5 columns, a wide character at
 1 column, and those same spaces in the banner, which has no frame.

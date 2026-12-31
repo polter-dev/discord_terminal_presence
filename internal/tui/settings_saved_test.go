@@ -103,6 +103,11 @@ func TestSettingsSavedAcrossExitSequences(t *testing.T) {
 		{"failed save, edit back", []string{toggle, "s", toggle, "fail", "s", toggle}, false, false, 1, false},
 		{"edit during a second save", []string{toggle, "s", toggle, "hold", "s", toggle, "land"}, false, false, 2, true},
 		{"edit during a save, save again", []string{toggle, "hold", "s", toggle, "land", "s"}, true, false, 2, true},
+		// A save that lands over a different screen never counts, so undoing the edit shows no banner (#946).
+		{"edit during a save, edit back after it", []string{toggle, "hold", "s", toggle, "land", toggle}, false, false, 1, false},
+		{"edit during a save, edit back before it lands", []string{toggle, "hold", "s", toggle, toggle, "land"}, true, false, 1, false},
+		// The screen matches the first save here, but the second is about to replace it.
+		{"edit back while a second save is in flight", []string{toggle, "s", toggle, "hold", "s", toggle}, false, false, 1, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var writes []config.Config
@@ -147,6 +152,9 @@ func TestSettingsSavedAcrossExitSequences(t *testing.T) {
 			}
 			if model.Saved() != tt.saved || model.quitting != tt.quit || len(writes) != tt.writes {
 				t.Errorf("saved=%t quitting=%t writes=%d, want %t %t %d", model.Saved(), model.quitting, len(writes), tt.saved, tt.quit, tt.writes)
+			}
+			if !model.quitting { // a quit model draws nothing
+				assertSaved(t, "at the end", model, tt.saved)
 			}
 			if last := writes[len(writes)-1]; last.Enabled != tt.onDisk || !reflect.DeepEqual(last, model.savedCfg) {
 				t.Errorf("last write Enabled=%t, want %t and equal to the saved snapshot", last.Enabled, tt.onDisk)
