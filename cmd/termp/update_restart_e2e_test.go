@@ -395,3 +395,59 @@ func TestSkippedRestartHappensOnceTheConfigAllowsIt(t *testing.T) {
 		})
 	}
 }
+
+// SIGTERM during the version check, through the real start command: the stop is
+// not held up, and the next start installs the release again, once (issue #828).
+func TestSIGTERMDuringConfirmationLeavesTheReleaseToTheNextStart(t *testing.T) {
+	logs := inProcessDaemonState(t)
+	execDaemon = func(string, []string, []string) error {
+		t.Error("restarted onto an unconfirmed release")
+		return errors.New("exec refused")
+	}
+	const installed = "automatic update installed v1.1.0"
+	for starts := 1; starts <= 2; starts++ {
+		checking := make(chan struct{})
+		var checks atomic.Int32
+		nextDaemonVersion = func(ctx context.Context) (string, error) {
+			if checks.Add(1) == 1 {
+				return "1.0.0", nil // before the install
+			}
+			close(checking)
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		done := make(chan error, 1)
+		go func() { done <- start([]string{"--foreground", "--verbose"}) }()
+		inWindow := false
+		select {
+		case <-checking:
+			inWindow = true
+		case <-time.After(10 * time.Second):
+			t.Errorf("start %d never checked an install:\n%s", starts, logs)
+		}
+		// What a process that is gone at once leaves behind.
+		attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(updatepkg.DefaultCachePath())
+		if !ok || attempt.Error == "" || attempt.Confirmed {
+			t.Errorf("record during the check = %+v, %t, want an unconfirmed release", attempt, ok)
+		}
+		stopped := time.Now()
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("start() = %v after SIGTERM", err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("daemon did not stop on SIGTERM")
+		}
+		t.Logf("start %d stopped in %s", starts, time.Since(stopped))
+		if got := strings.Count(logs.String(), installed); !inWindow || got != starts {
+			t.Fatalf("%d installs after %d starts, want one each", got, starts)
+		}
+		if after, _ := updatepkg.ReadAutomaticUpdateAttempt(updatepkg.DefaultCachePath()); after != attempt {
+			t.Errorf("the stop changed the record from %+v to %+v", attempt, after)
+		}
+	}
+}

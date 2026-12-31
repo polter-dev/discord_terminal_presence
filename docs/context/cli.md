@@ -379,7 +379,7 @@ Two surfaces carry the fix, one per path:
   | armed, waiting for its moment | the daemon switches by itself when no tool is detected or the featured tool changes |
   | restart tried and refused (`Unapplied`), or restarts off in this process after a refusal | run `termp stop` then `termp start` |
   | Windows (nil `updateRestart`) | run `termp stop` then `termp start` |
-  | installed, not confirmed yet (seconds) | run `termp stop` then `termp start` |
+  | installed, not confirmed yet (seconds; `Unapplied`, #828) | run `termp stop` then `termp start` |
   | `auto_update` off, config unreadable, no daemon, or a daemon started after the install | no row |
 
 **Start-generation evidence for the pending-restart notice (#606).** As shipped for #584
@@ -466,7 +466,11 @@ detected or the featured tool's ID changes, whichever comes first.
   be checked (`Unapplied` without `Confirmed`, #760), is tried again at the next daemon
   start, once per start. A restart needs `checkNextDaemon` to have seen the release on disk,
   so such an install never causes one, and the success recorded before every restart is
-  what the new process seeds its guard from. A failed confirmation or exec is not retried
+  what the new process seeds its guard from. No record claims more than is known (#828): when
+  the installer exits 0 the attempt is written as `errUnconfirmedUpdate` (`Unapplied`), and
+  only `confirmAutomaticUpdate` turns it into a success, after writing `LastUpdate`. A daemon
+  that ends in between, killed or stopped, therefore leaves an attempt the next start
+  retries; the shutdown path writes nothing. A failed confirmation or exec is not retried
   in that process. The reason goes to the daemon log and `update-check.json`
   (`automatic_update.error`). `termp status` shows it only while the binary on disk is
   still older than the target; once the target is on disk (always so after a failed exec)
@@ -497,6 +501,9 @@ detected or the featured tool's ID changes, whichever comes first.
   confirmed" after a real upgrade, because that path is gone; plain `termp` is unaffected.
 - *Last update:* automatic and manual updates that are confirmed on disk write
   `LastUpdate`; `termp update` prints it as `Last updated: v0.1.5 on 2026-12-29 18:40`.
+  If the daemon ended before it could confirm, `settleUnconfirmedUpdate` writes it later with
+  the install time, once exactly that version is seen: at the next daemon start or the next
+  `termp update` (#828). That record has an empty `previous_version`, which nothing displays.
 
 `TestInstalledUpdateRestartsTheRealDaemon` runs real binaries through all three start
 modes, and a typed bare `termp` with another one landing earlier on PATH, with a stand-in downloader and the test process as supervisor. Real launchd and

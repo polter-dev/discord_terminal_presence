@@ -2401,8 +2401,8 @@ func TestAutomaticManagedWindowsUpdatesRemainEnabled(t *testing.T) {
 				t.Fatalf("%s Windows automatic update invoked runner %d times, want 1", method, runner.calls)
 			}
 			attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath)
-			if !ok || attempt.Skipped || attempt.Error != "" {
-				t.Fatalf("%s Windows automatic update attempt = (%+v, %t), want success", method, attempt, ok)
+			if !ok || attempt.Skipped || attempt.Error != errUnconfirmedUpdate.Error() {
+				t.Fatalf("%s Windows automatic update attempt = (%+v, %t), want installed but unconfirmed", method, attempt, ok)
 			}
 		})
 	}
@@ -2477,8 +2477,7 @@ func TestAutomaticUpdateFailuresDoNotEscape(t *testing.T) {
 }
 
 func TestAutomaticUpdateFailureIsReportedAndLaterSuccessClearsIt(t *testing.T) {
-	_ = os.Unsetenv("NO_UPDATE_CHECK")
-	statePath := filepath.Join(t.TempDir(), "update-check.json")
+	statePath := isolateUpdateState(t, "1.0.0")
 	source := &staticReleaseSource{latest: "v1.1.0"}
 	checker := updatepkg.NewChecker(source, statePath)
 	checker.DetectInstall = func() updatepkg.InstallMethod { return updatepkg.InstallGo }
@@ -2500,7 +2499,11 @@ func TestAutomaticUpdateFailureIsReportedAndLaterSuccessClearsIt(t *testing.T) {
 	}
 
 	runner.err = nil
-	runAutomaticUpdateWithStatePath(context.Background(), cfg, "1.0.0", checker, runner, statePath)
+	target, _ := runAutomaticUpdateWithStatePath(context.Background(), cfg, "1.0.0", checker, runner, statePath)
+	stubNextDaemonVersion(t, "1.1.0")
+	if !confirmAutomaticUpdate(context.Background(), "1.0.0", target) {
+		t.Fatal("the installed release was not confirmed")
+	}
 	if failure := automaticUpdateFailure(statePath, "1.0.0"); failure != "" {
 		t.Fatalf("successful automatic update left stale failure %q", failure)
 	}
