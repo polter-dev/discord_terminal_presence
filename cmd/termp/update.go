@@ -110,6 +110,7 @@ func printCommandUpdateAlert(command string, args []string, stderrTerminal bool,
 func runPeriodicAutomaticUpdate(ctx context.Context, currentConfig func() (config.Config, error), current string, checker automaticUpdateChecker, runner updatepkg.CommandRunner, interval time.Duration, restart *updateRestart) {
 	gate := &installOncePerTarget{inner: checker, attempted: installedReleases(updatepkg.DefaultCachePath())}
 	refresh := func() {
+		defer restart.refreshDone()
 		cfg, err := currentConfig()
 		if err != nil {
 			debugf("update refresh skipped: config unreadable: %v", err)
