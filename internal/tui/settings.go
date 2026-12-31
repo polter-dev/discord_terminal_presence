@@ -182,9 +182,9 @@ func (m Model) Config() config.Config {
 	return m.cfg
 }
 
-// Saved reports whether the model successfully saved.
+// Saved reports whether the last save succeeded and the config on screen still matches it.
 func (m Model) Saved() bool {
-	return m.saved
+	return m.saved && !m.dirty()
 }
 
 // Err returns the latest save error.
@@ -391,7 +391,7 @@ func (m Model) belowColumnsView() string {
 		b.WriteString("\n")
 		b.WriteString(renderTerminalText(m.styles.error.Width(m.width), "save failed: "+m.err.Error()))
 		b.WriteByte('\n')
-	} else if m.saved {
+	} else if m.Saved() {
 		b.WriteString("\n")
 		b.WriteString(m.styles.success.Render("saved"))
 		b.WriteByte('\n')
