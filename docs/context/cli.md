@@ -212,6 +212,16 @@ next word when the cursor stands before it, so the bash script takes the prefix 
 command (`cat fi|le` becomes `cat filele`), so `termp config in|it` becomes `initit`. zsh
 moves the cursor to the end of the word first and completes the whole word.
 
+readline replaces the word it passes as `$2`, not the script's prefix. The bash script
+therefore offers nothing unless the two are the same (apart from an opening quote): in a
+word with a quoted or escaped space, `termp status > ~/My\ `, a match for the part after the
+space would delete the rest. It also offers nothing for the file name after a redirection.
+The script is registered without `-o default`, so bash does not complete file names there
+either. Two limits in old bash: until 4.2 `COMP_POINT` counts bytes, so after a non-ASCII
+word TAB may offer nothing when text follows the cursor; and bash 3.2 passes `COMP_CWORD=-2`
+for an empty word followed only by spaces (`termp start | `), so the top-level commands are
+offered there, as before #834.
+
 `TestCompletionOffersOnlyWordsTheCommandAccepts` holds one table of cursor positions
 (the top level, `uninstall`, `start` and the `config`, `autostart` and `completion` forms)
 and checks every script against it. Its `bash` and `zsh` subtests call the generated

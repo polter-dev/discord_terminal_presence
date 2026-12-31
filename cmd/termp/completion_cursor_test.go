@@ -26,13 +26,14 @@ type tabResult struct {
 }
 
 // The prompt counts the lines, so the driver knows when the shell is ready for the next one.
-// Enter records the last TAB. In zsh it does not run the line; in bash termp is a function.
+// Enter records the last TAB but never runs the line: bash gets it as a comment.
 const (
 	bashRecord = `
-HISTCONTROL= HISTTIMEFORMAT= N=0 PS1='@$N@ '
+HISTCONTROL= HISTTIMEFORMAT= N=-1 PS1='@$N@ '
 offers() { _termp_complete "$@"; OFFERED=("${COMPREPLY[@]}"); }
 complete -F offers termp
-termp() { { echo "${OFFERED[*]}"; history 1; } >> ~/tabs; OFFERED=(); N=$((N+1)); }
+record() { if ((++N)); then { echo "${OFFERED[*]}"; history 1; } >> ~/tabs; fi; OFFERED=(); }
+PROMPT_COMMAND=record
 `
 	zshRecord = `
 bindkey -e; setopt promptsubst; N=0 PS1='@$N@ '
@@ -58,7 +59,7 @@ zpty -r tab out "*@$N@"
 `
 )
 
-var historyNumber = regexp.MustCompile(`^ *\d+  `)
+var historyNumber = regexp.MustCompile(`^ *\d+  #`)
 
 // pressTabs starts one interactive shell on a terminal, loads the script the way name says,
 // and presses TAB once on each line. For fish it does not record the options.
@@ -87,10 +88,14 @@ func pressTabs(t *testing.T, name string, lines []cursorLine) map[cursorLine]tab
 	}[shell]
 	version, _ := exec.Command(path, "--version").Output()
 	t.Logf("%s", strings.SplitN(string(version), "\n", 2)[0])
+	enter := "\r"
+	if shell == "bash" {
+		enter = "\x01#\r"
+	}
 	var keys strings.Builder
 	for _, l := range lines {
 		// Ctrl-B moves the cursor back over the text after it.
-		keys.WriteString(l.before + l.after + strings.Repeat("\x02", len(l.after)) + "\t\r\n")
+		keys.WriteString(l.before + l.after + strings.Repeat("\x02", len(l.after)) + "\t" + enter + "\n")
 	}
 	for file, content := range map[string]string{".zshrc": startup, "keys": keys.String()} {
 		if err := os.WriteFile(filepath.Join(home, file), []byte(content), 0o600); err != nil {
@@ -101,8 +106,9 @@ func pressTabs(t *testing.T, name string, lines []cursorLine) map[cursorLine]tab
 	defer cancel()
 	command := exec.CommandContext(ctx, zsh, "-f", "-c", driveTerminal, "zsh", path+arguments)
 	command.WaitDelay = time.Second
+	command.Dir = home
 	command.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"HOME=" + home, "ZDOTDIR=" + home, "TERM=dumb"}
+		"HOME=" + home, "ZDOTDIR=" + home, "TERM=dumb", "LC_ALL=C.UTF-8"}
 	out, runErr := command.CombinedOutput()
 	recorded, err := os.ReadFile(filepath.Join(home, "tabs"))
 	records := strings.Split(strings.TrimSuffix(string(recorded), "\n"), "\n")
@@ -193,6 +199,22 @@ var cursorTable = []struct{ before, after, bash, zsh string }{
 	{"termp completion ", " bash", "termp completion  bash", "termp completion  bash"},
 	{"termp autostart ", "status", "termp autostart status", "termp autostart status "},
 	{"termp autostart sta", "tus", "termp autostart statustus", "termp autostart status "},
+
+	// A word with a quoted space, and a file name after a redirection, stay as typed.
+	{`termp foo\ sta`, "", `termp foo\ sta`, `termp foo\ sta`},
+	{`termp start notes\ --ver`, "", `termp start notes\ --ver`, `termp start notes\ --ver`},
+	{`termp "a b"st`, "", `termp "a b"st`, `termp "a b"st`},
+	{`termp "a "`, "", `termp "a "`, `termp "a "`},
+	{`termp completion zsh > ~/My\ `, "", `termp completion zsh > ~/My\ `, `termp completion zsh > ~/My\ `},
+	{`termp status > "~/My `, "", `termp status > "~/My `, `termp status > "~/My `},
+	{`termp status > '~/My `, "", `termp status > '~/My `, `termp status > '~/My `},
+	{`termp status > "~/My `, `"`, `termp status > "~/My "`, `termp status > "~/My "`},
+	{"termp completion zsh > ", "", "termp completion zsh > ", "termp completion zsh > "},
+	{"termp completion >ba", "", "termp completion >ba", "termp completion >ba"},
+	{"termp status 2> --v", "", "termp status 2> --v", "termp status 2> --v"},
+	{`termp "setu`, "", `termp "setup" `, `termp "setup" `},
+	{"termp completion ééé ", "bash", "termp completion ééé bash", "termp completion ééé bash "},
+	{"termp ééé --h", "", "termp ééé --help ", "termp ééé --h"},
 }
 
 func checkCursorTable(t *testing.T, name string) {

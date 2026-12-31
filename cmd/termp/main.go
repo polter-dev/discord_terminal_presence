@@ -733,10 +733,19 @@ func completionScript(shell string) (string, error) {
 # Enable in the current session: eval "$(termp completion bash)"
 # Or install permanently: termp completion bash > ~/.local/share/bash-completion/completions/termp
 _termp_complete() {
-  local cur="${COMP_LINE:0:COMP_POINT}"
-  cur="${cur##*[[:space:]]}" # COMP_WORDS has the whole word, also after the cursor
+  local before="${COMP_LINE:0:COMP_POINT}" # COMP_WORDS also has the text after the cursor
+  local cur="${before##*[[:space:]]}"
   local command=""
   local i
+
+  # readline replaces $2, so a match for any other text would delete what the user typed.
+  case "$cur" in
+    "$2"|[\"\']"$2") ;;
+    *) return 0 ;;
+  esac
+  if [[ $before =~ [\<\>][[:space:]]*[^[:space:]]*$ ]]; then
+    return 0 # a redirection takes a file name
+  fi
 
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
