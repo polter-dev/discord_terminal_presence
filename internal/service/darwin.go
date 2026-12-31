@@ -26,8 +26,8 @@ func (s darwinService) Install(exe string, force bool) (State, error) {
 
 func (s darwinService) install(exe string, launch, force bool) (State, error) {
 	status := s.Status()
-	if status.ForeignTask && !force {
-		return status, foreignTaskError(status.Message)
+	if status.ForeignTask && (!force || definitionAdvice(status.Path) != "") {
+		return status, unixRefusal(status)
 	}
 	if launch && status.ForeignTask {
 		// Status reports a foreign job as not loaded; rollback needs the live state.
@@ -130,7 +130,7 @@ func (s darwinService) rollbackInstall(path string, previous definitionSnapshot,
 func (s darwinService) Uninstall(force bool) (State, error) {
 	status := s.Status()
 	if status.ForeignTask && !force {
-		return status, foreignTaskError(status.Message)
+		return status, unixRefusal(status)
 	}
 	path, err := launchAgentPath()
 	if err != nil {
@@ -141,10 +141,16 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
-	if err := s.unload(path); err != nil {
+	unload := s.unload
+	if definitionAdvice(path) != "" {
+		unload = s.unloadUnreadable
+	}
+	if err := unload(path); err != nil {
 		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("%w; service definition kept at %s so uninstall can be retried", err, path)
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(path); err != nil && isFolder(path) {
+		return folderLeftBehind(path, err), nil
+	} else if err != nil && !os.IsNotExist(err) {
 		return State{Supported: true, Path: path}, err
 	}
 	return s.Status(), nil
@@ -153,7 +159,7 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 func (s darwinService) Disable() (State, error) {
 	status := s.Status()
 	if status.ForeignTask {
-		return status, foreignTaskError(status.Message)
+		return status, unixRefusal(status)
 	}
 	path, err := launchAgentPath()
 	if err != nil {
@@ -173,7 +179,7 @@ func (s darwinService) Disable() (State, error) {
 func (s darwinService) Enable() (State, error) {
 	status := s.Status()
 	if status.ForeignTask {
-		return status, foreignTaskError(status.Message)
+		return status, unixRefusal(status)
 	}
 	path, err := launchAgentPath()
 	if err != nil {
@@ -291,6 +297,26 @@ func (s darwinService) unload(path string) error {
 		)
 	}
 	return nil
+}
+
+// unloadUnreadable unloads the job when launchctl cannot be given the plist at its path: it
+// waits on a pipe forever (#939). launchctl finds the job by the label, so any plist with it
+// will do. `bootout <domain>/<label>` needs none, but returns before the daemon has ended.
+func (s darwinService) unloadUnreadable(string) error {
+	content, err := BuildLaunchAgentPlist(s.executable)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp("", Label+"-*.plist")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(content)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return s.unload(file.Name())
 }
 
 func isBenignLaunchctlLoadError(out []byte) bool {

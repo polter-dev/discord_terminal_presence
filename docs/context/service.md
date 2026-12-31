@@ -21,6 +21,28 @@ callers, including the Windows ownership check, can tell a timeout from a genuin
 failure. Installed definitions are owned by their executable command; foreign definitions,
 and definitions whose ownership cannot be verified, are not modified without force.
 
+A refusal on macOS and Linux names only what works for what is at the path (`unixRefusal`,
+`definitionAdvice`, #939). For a readable regular file that is "re-run autostart install or
+uninstall with --force". Anything else (an unreadable file, a pipe, a socket, a link to a folder
+or a device) cannot be read back for a rollback, so `install --force` refuses it too, before any
+service-manager call and without opening a pipe; the advice is "run `termp autostart uninstall
+--force` to remove it", which removes the file or the link, never what a link points at. Removing
+the file by hand is not advised, because launchd keeps running a loaded job without its plist. For
+a folder the advice adds to move or remove it yourself if it is still there: `uninstall --force`
+turns the service off, removes an empty folder, and leaves one with contents in place and says so
+(`folderLeftBehind`, exit 0), because they are not termp's. On macOS a forced removal of any of
+these gives `launchctl` a temporary plist with termp's label instead of the path
+(`unloadUnreadable`), because `launchctl bootout gui/<uid> <path>` never returned for a pipe on a
+real runner. `launchctl bootout gui/<uid>/<label>` needs no plist, but it returns before the daemon
+has ended, and the stop that follows then failed in 12 of 80 runs there, against 0 of 80 with a
+plist. Every other unload still passes the path. "Check 5" in
+`.github/workflows/macos-launchd.yml` runs all of this against the real `launchctl` with a loaded
+job, each command under a time limit. What the real `systemctl disable --now` does with a pipe or
+a masked unit in the unit's place is not tested. Before, a forced install failed, wrote into the
+device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces
+it), and a link loop fails with the operating system's error; neither gets this advice. Windows keeps its definition in Task
+Scheduler, so it has no such states: a denied query keeps the `--force` advice.
+
 Install snapshots the prior platform definition and activation state before replacing it.
 If post-write activation fails, macOS and Linux restore the prior file or remove a new one,
 then restore the prior loaded/enabled state; Windows restores or deletes the scheduled task
@@ -67,7 +89,8 @@ write did: a new definition's mode follows the umask, an existing one keeps its 
 owner (launchd refuses an agent its user does not own, so `sudo` must not take it over), a link
 to an existing regular file is written through, and a read-only definition is refused. It still
 writes in place, without the full-disk guarantee, when the path resolves to a non-regular file
-(a masked unit links to `/dev/null`, and root's rename would replace the device), when the
+(a masked unit links to `/dev/null`, and root's rename would replace the device; since #939 an
+install refuses such a definition earlier, so this is only a second guard), when the
 folder refuses the temporary directory with a permission error, when the owner cannot be kept,
 and when the rename reports `EBUSY` (a bind-mounted unit) or a permission error (an ACL that
 denies deletion). A full disk never takes that fallback. Rollback may find no file, because
@@ -334,7 +357,8 @@ that cannot be read, or a running executable that could not itself be resolved
 (`ResolveExecutable` failing and `NewManager` storing `""`) are all the same
 case: ownership cannot be verified. Each sets `ForeignTask` with an actionable
 `--force` message, exactly like a definition proven foreign, so non-forced
-mutations refuse it while forced install and uninstall still proceed. Before
+mutations refuse it while forced uninstall, and for a readable file forced install, still
+proceed. Before
 issues #556/#557, unparseable definitions and an unresolved executable instead
 skipped the ownership check silently, leaving `Installed` true and `ForeignTask`
 false, which read as a healthy owned install and let `Uninstall`/`Enable`/
@@ -393,20 +417,25 @@ above its own `ExecStart=` lines needs `--force` even when those lines only repe
 command.
 The writer puts a path with white space in double quotes and doubles every `%`; nothing else needs
 escaping, and an ordinary path is written as it is, as in every release. `systemdInstallUnit`
-refuses, before any `systemctl` call or write and also with `--force`, a path that no unit can
-carry (#941). systemd removes quotes and escapes first and then checks the result
+refuses, before any `systemctl` call or write and also with `--force`, a path that systemd or
+termp would not take from the unit unchanged (#941). systemd removes quotes and escapes first and then checks the result
 (`string_is_safe` in `config_parse_exec`, the same in v249, v255 and v257), so no spelling of a
 quote, a backslash or a control character (tab included) is accepted. Also refused: `$$` and
-`${`, because `replace_env_argv` expands them in argv[0], by which termp finds itself, while the
-path stays as written (a lone `$` or `$NAME` inside a word is not expanded; the `:` prefix that
-turns this off is not known to systemd v239); invalid UTF-8 and Unicode noncharacters
+`${`. That is termp's choice, not something systemd forces: systemd runs the right file, because
+the path itself is never expanded, but `replace_env_argv` expands both in argv[0], by which termp
+finds itself. A unit could carry such a path with the `@` prefix and an escaped argv[0], which
+termp does not write (a lone `$` or `$NAME` inside a word is not expanded; the `:` prefix that
+turns this off is not known to systemd v239). Also refused: invalid UTF-8 and Unicode noncharacters
 (`utf8_is_valid`); a path of 4096 bytes or a name over 255; and what termp's own reader does not
 take (a byte-order mark). The error wraps `ErrRefusedPath`, by which setup follows #664: it prints
 the refusal, skips autostart, saves the other choices and exits 0. The path is checked before
 ownership, with or without a foreign unit, which is left alone either way.
 `BuildSystemdUnit` itself still writes such paths; only `systemdInstallUnit` may be used to
 install. `systemdWouldRun` in the tests is a separate model of systemd's reading, and
-`TestSystemdInstallTakesWhatSystemdRuns` holds that exactly the paths it runs are taken.
+`TestSystemdInstallTakesWhatSystemdRuns` holds that every path taken is one it runs unchanged, and
+that every generated path it runs unchanged is taken, except one with a U+FEFF. The generator does
+not make the other exception: an unclosed `${`, or one with a `:` inside (`${a:b}`), is refused
+although systemd would leave it as it is.
 The unit file must be termp's own by itself. Then the `.conf` files in `termp.service.d/`
 beside it are applied through the same reading, in file-name order as systemd does, each with
 its own sections and continuations. The unit stays owned, with no `--force` needed, when termp
@@ -447,8 +476,8 @@ seen; `systemctl --user cat` would show them but needs a live user manager, and 
 `definition()` reads the unit and the launchd plist through `usage.ReadStateFile` (a
 non-blocking open, a regular file of at most 1 MiB), because `termp status` calls it before
 its time limit starts: a named pipe in the definition's place reads as present and not
-verified instead of holding `status` forever (#830), and an unforced install refuses it.
-`snapshotDefinition`, which a forced install reaches, still waits on a pipe, as before #830.
+verified instead of holding `status` forever (#830), and an install refuses it, also with
+`--force` (#939), so `snapshotDefinition` never opens one.
 The macOS launch agent runs `start --foreground --internal-daemon-log` and sends
 launchd-managed stdout/stderr to `/dev/null`; the daemon opens and rotates
 `~/Library/Logs/termp.log` itself, preventing launchd from retaining a renamed inode.
