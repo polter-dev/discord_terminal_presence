@@ -187,7 +187,7 @@ so an embedded line break renders as a visible separator instead of a raw newlin
 Watch wraps the banner, and the text inside the card, only when they are wider than the
 terminal; anything that fits is unchanged, and so is every view before the first size message
 (#777). The card wraps instead of shortening because the preview must show all that is
-published. `RenderCard` itself stays width-free: watch sets the width on the card style, so
+published. `RenderCard` takes no width of its own: watch sets it on the card style, so
 `watch --once` always prints the natural width. When the view is taller than the terminal,
 `tightView` gives up the title and blank rows, the oldest recent detections, the end of the
 banner (marked `… run termp status`) and last the end of the card (also marked), because Bubble
@@ -208,10 +208,16 @@ below 39, 20 and 11, the quit hint below 15 (`q quit`) and 6 (`q`). A cut banner
 row still names the warning. At exactly 19 columns with one spare row it is still the pointer alone.
 Below 8 columns the card has no frame, because one would leave no room for a wide character.
 
-`truncateBlock` cuts what is still too wide. That is the title below 5 columns, a wide character at
-1 column, and one wrap error: Lip Gloss keeps the spaces before a hyphen that starts a new line
-(`prod - staging`), so that row, and with it the whole card, can be too wide by those spaces. No
-text is lost, but the card's right border is off the edge, as it was before #878.
+Every card row is as wide as the card and ends in its border, at every width from 8 columns (#932).
+At a line break Lip Gloss drops all spaces, except before a hyphen that starts the new line
+(`prod - staging`) or a lone zero-width character (a joiner or combining mark after a space). There
+it writes them at the end of the old row, even past the width, and one such row widened the whole
+card. `wrapCardText` therefore wraps before the frame is drawn and removes those spaces from a row
+that is too wide. It must not cut the row at the width instead: that loses the zero-width character.
+The hyphen is the only break point besides whitespace.
+
+`truncateBlock` cuts what is still too wide: the title below 5 columns, a wide character at
+1 column, and those same spaces in the banner, which has no frame.
 
 Setup confirmation/navigation semantics and Ctrl+C's immediate exit must remain stable.
 

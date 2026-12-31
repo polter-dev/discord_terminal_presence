@@ -219,7 +219,7 @@ func TestWatchViewFitsTerminal(t *testing.T) {
 		"idle":  nil,
 		"short": activity("Neovim", "Using nvim", "With lazygit"),
 		"long": activity("Internal Deployment Console (staging)", "📁 projects/customer-billing-reconciliation-service",
-			"With lazygit · Neovim · Customer Data Explorer (read only)"),
+			"customer billing service for prod - staging"),
 		"wide": activity("社内デプロイ管理コンソール検証環境向けの長い名前のツール", "📁 projects/🚀🚀-請求書照合サービス-👩‍💻👩‍💻-本番環境のディレクトリ", "With 開発ツール"),
 	}
 	warnings := []string{
@@ -278,7 +278,7 @@ func TestWatchViewFitsTerminal(t *testing.T) {
 						cut := strings.Contains(view, cardCut)
 						// A row that holds only the banner and the quit hint has no room for the marker,
 						// and one column has no room for a wide character.
-						border := map[bool]string{true: "╯", false: "╰"}[width >= 40] // wrapping can push the right one off (docs/context/tui.md)
+						border := "╯"
 						if width < 8 {
 							border = ""
 						}
@@ -308,6 +308,37 @@ func TestWatchViewFitsTerminal(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// Lip Gloss writes spaces past the width before a hyphen or a lone zero-width character,
+// and they made the whole card wider than the terminal (#932).
+func TestWatchCardKeepsRightBorder(t *testing.T) {
+	for _, details := range []string{
+		"customer billing service for prod - staging",
+		"界界 -a  --  é   -   🚀 – b — c",
+		"foo  \u0301 bar baz   \u200d qux   \u200c \u0301 end",
+	} {
+		model := NewWatchModelWithClock(func() time.Time { return time.Unix(0, 0) })
+		model.connected = true
+		model.activity = &presence.Activity{Name: "Neovim", Details: details}
+		whole := lipgloss.Width(RenderCard(CardState{Activity: model.activity, Connected: true}, model.styles))
+		for width := 8; width < 80; width++ {
+			updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: 100})
+			view := updated.(WatchModel).View()
+			for _, row := range strings.Split(view, "\n") {
+				if strings.TrimLeft(row, "╭│╰") == row {
+					continue // not the card
+				}
+				if got, want := lipgloss.Width(row), min(width, whole); got != want || strings.TrimRight(row, "╮│╯") == row {
+					t.Errorf("%d columns: row %q is %d wide, want %d and a right border", width, row, got, want)
+				}
+			}
+			flat := strings.NewReplacer(" ", "", "\n", "", "│", "").Replace
+			if !strings.Contains(flat(view), flat(details)) {
+				t.Errorf("%d columns: card text is not %q:\n%s", width, details, view)
+			}
 		}
 	}
 }
@@ -365,6 +396,24 @@ func TestWatchShortTerminalCutsDetailsBeforeState(t *testing.T) {
 		}
 		if len(got) < len(want) || strings.Join(got[len(got)-len(want):], "\n") != strings.Join(want, "\n") {
 			t.Errorf("height %d: card ends %q, want %q", height, got, want)
+		}
+	}
+}
+
+// The same without a frame, below 8 columns.
+func TestWatchFramelessCardCutsDetailsBeforeState(t *testing.T) {
+	model := NewWatchModelWithClock(func() time.Time { return time.Unix(0, 0) })
+	model.connected = true
+	model.activity = &presence.Activity{Name: "Neovim", Details: "one two three four", State: "📁 web"}
+	for height, want := range map[int]string{
+		9:  "Neovim \n…\nq quit",
+		10: "Neovim \n📁 web \n…\nq quit",
+		11: "Neovim \none two\n📁 web \n…\nq quit",
+		12: "Neovim \none two\nthree  \nfour   \n📁 web \nq quit",
+	} {
+		updated, _ := model.Update(tea.WindowSizeMsg{Width: 7, Height: height})
+		if got := updated.(WatchModel).View(); !strings.HasSuffix(got, want) {
+			t.Errorf("height %d:\n%s\nwant the end:\n%s", height, got, want)
 		}
 	}
 }
