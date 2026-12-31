@@ -1,0 +1,84 @@
+name: tmp no bus
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Write the measurement
+        run: |
+          mkdir "$RUNNER_TEMP/m"
+          cat >"$RUNNER_TEMP/m/measure.sh" <<'SH'
+          #!/bin/bash
+          # No user bus: the unit and the enablement link are written by hand, then one call runs.
+          dir=$HOME/.config/systemd/user
+          link=$dir/default.target.wants/termp.service
+          echo "uid=$(id -u) pid1=$(cat /proc/1/comm) XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR-unset} DBUS=${DBUS_SESSION_BUS_ADDRESS-unset}"
+          systemctl --version | head -n 1
+          reset() {
+            rm -rf "$HOME/.config/systemd"
+            mkdir -p "$dir/default.target.wants"
+            printf '[Unit]\nDescription=t\n[Service]\nExecStart=/bin/true start --foreground\n[Install]\nWantedBy=default.target\n' >"$dir/termp.service"
+            if [ "$1" = enabled ]; then ln -s "$dir/termp.service" "$link"; fi
+          }
+          state() {
+            if [ -L "$link" ]; then l=yes; else l=no; fi
+            if [ -f "$dir/termp.service" ]; then u=yes; else u=no; fi
+            echo "unit=$u link=$l"
+          }
+          try() {
+            start=$1; shift
+            reset "$start"
+            before=$(state)
+            out=$(timeout 40 systemctl --user "$@" 2>&1); code=$?
+            echo "--- [$start] systemctl --user $*"
+            echo "    exit $code: ${out:-(no output)}"
+            echo "    before: $before  after: $(state)"
+          }
+          for start in enabled disabled; do
+            try $start is-enabled termp.service
+            try $start is-active termp.service
+            try $start disable --now termp.service
+            try $start disable termp.service
+            try $start enable termp.service
+            try $start enable --now termp.service
+            try $start daemon-reload
+            try $start start termp.service
+          done
+          SH
+          cat >"$RUNNER_TEMP/m/inside.sh" <<'SH'
+          #!/bin/bash
+          { if command -v apt-get; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y systemd util-linux; else dnf install -y systemd util-linux shadow-utils; fi; } >/tmp/install.log 2>&1 || tail /tmp/install.log
+          useradd -m tester
+          clean="env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin"
+          echo "=== container, ordinary user, no environment"
+          runuser -u tester -- $clean HOME=/home/tester bash /m/measure.sh
+          echo "=== container, ordinary user, XDG_RUNTIME_DIR set to a folder without a bus"
+          mkdir -p /run/user/tester; chown tester /run/user/tester
+          runuser -u tester -- $clean HOME=/home/tester XDG_RUNTIME_DIR=/run/user/tester bash /m/measure.sh
+          echo "=== container, root"
+          $clean HOME=/root bash /m/measure.sh
+          SH
+      - name: Runner with systemd as init, without a user bus (as in su -)
+        if: always()
+        run: |
+          mkdir "$RUNNER_TEMP/home"
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/home" bash "$RUNNER_TEMP/m/measure.sh"
+      - name: ubuntu 22.04
+        if: always()
+        run: docker run --rm -v "$RUNNER_TEMP/m:/m:ro" ubuntu:22.04 bash /m/inside.sh
+      - name: ubuntu 24.04
+        if: always()
+        run: docker run --rm -v "$RUNNER_TEMP/m:/m:ro" ubuntu:24.04 bash /m/inside.sh
+      - name: debian stable
+        if: always()
+        run: docker run --rm -v "$RUNNER_TEMP/m:/m:ro" debian:stable bash /m/inside.sh
+      - name: fedora
+        if: always()
+        run: docker run --rm -v "$RUNNER_TEMP/m:/m:ro" fedora:latest bash /m/inside.sh
