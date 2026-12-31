@@ -733,9 +733,19 @@ func completionScript(shell string) (string, error) {
 # Enable in the current session: eval "$(termp completion bash)"
 # Or install permanently: termp completion bash > ~/.local/share/bash-completion/completions/termp
 _termp_complete() {
-  local cur="${COMP_WORDS[COMP_CWORD]}"
+  local before="${COMP_LINE:0:COMP_POINT}" # COMP_WORDS also has the text after the cursor
+  local cur="${before##*[[:space:]]}"
   local command=""
   local i
+
+  # readline replaces $2, so a match for any other text would delete what the user typed.
+  case "$cur" in
+    "$2"|[\"\']"$2") ;;
+    *) return 0 ;;
+  esac
+  if [[ $before =~ [\<\>][[:space:]]*[^[:space:]]*$ ]]; then
+    return 0 # a redirection takes a file name
+  fi
 
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
@@ -751,7 +761,7 @@ _termp_complete() {
 
   case "$command" in
     config)
-      if [[ " ${COMP_WORDS[*]} " == *" init "* ]]; then
+      if [[ " ${COMP_WORDS[*]:0:COMP_CWORD} " == *" init "* ]]; then
         COMPREPLY=( $(compgen -W "--force --verbose -v --help -h" -- "$cur") )
       else
         COMPREPLY=( $(compgen -W "init --help -h" -- "$cur") )
@@ -817,7 +827,7 @@ complete -F _termp_complete termp
 # Or install permanently: termp completion zsh > ${fpath[1]}/_termp
 _termp() {
   local command word
-  for word in $words[2,-1]; do
+  for word in $words[2,CURRENT-1]; do
     case $word in
       ` + strings.ReplaceAll(commands, " ", "|") + `) command=$word; break ;;
     esac
@@ -826,7 +836,7 @@ _termp() {
   if [[ -n $command ]]; then
     case $command in
       config)
-        if [[ " ${words[*]} " == *" init "* ]]; then
+        if [[ " ${words[1,CURRENT-1]} " == *" init "* ]]; then
           compadd -- --force --verbose -v --help -h
         else
           compadd -- init --help -h

@@ -201,16 +201,39 @@ already typed does not change the offers: the command then prints help and exits
 else is on the line. The fish script offers `--all`, `--yes` and `--force` after `termp
 uninstall` and `termp autostart uninstall`, which run the same action, but not after `termp
 completion uninstall` (#711). After an `autostart` action, bash and zsh offer that action's
-own flags and no action word; like `completion`, they look only at the words before the
-cursor (#816).
+own flags and no action word (#816).
+
+What a script offers depends only on the words before the cursor (#834): bash and zsh scan
+`COMP_WORDS` and `words` up to the cursor, never the whole line, and fish hides the rest
+itself. bash's `COMP_WORDS[COMP_CWORD]` is the whole word at the cursor, or in bash 3.2 the
+next word when the cursor stands before it, so the bash script takes the prefix from
+`COMP_LINE` and `COMP_POINT` instead; before, TAB before a word inserted that word again
+(part of #821). Inside a word, bash's readline keeps the text after the cursor for every
+command (`cat fi|le` becomes `cat filele`), so `termp config in|it` becomes `initit`. zsh
+moves the cursor to the end of the word first and completes the whole word.
+
+readline replaces the word it passes as `$2`, not the script's prefix. The bash script
+therefore offers nothing unless the two are the same (apart from an opening quote): in a
+word with a quoted or escaped space, `termp status > ~/My\ `, a match for the part after the
+space would delete the rest. It also offers nothing for the file name after a redirection.
+The script is registered without `-o default`, so bash does not complete file names there
+either. Two limits in old bash: until 4.2 `COMP_POINT` counts bytes, so after a non-ASCII
+word TAB may offer nothing when text follows the cursor; and bash 3.2 passes `COMP_CWORD=-2`
+for an empty word followed only by spaces (`termp start | `), so the top-level commands are
+offered there, as before #834.
 
 `TestCompletionOffersOnlyWordsTheCommandAccepts` holds one table of cursor positions
-(the top level, `uninstall`, `start` and the `autostart` and `completion` forms)
+(the top level, `uninstall`, `start` and the `config`, `autostart` and `completion` forms)
 and checks every script against it. Its `bash` and `zsh` subtests call the generated
 function in the real shell; zsh skips the top level, whose `_arguments` needs a live
 completion. `zsh fpath` and `zsh source` cover it too: for each position `zshFirstTab`
 starts a new interactive zsh on a pseudo-terminal (`zsh/zpty`), loads the script and
-presses TAB once.
+presses TAB once. The `every cursor` subtests (`completion_cursor_test.go`) press TAB at
+every cursor position of every table line, in one interactive session of each of bash and
+zsh, and compare with the same line without the text after the cursor; `cursor table` and
+`fish live` check the resulting line of chosen positions. All use zsh's `zpty` as the
+terminal. `TestCompletionTableMatchesTheParser` runs every expected word through the
+command's own parser.
 Its `fish` subtest builds termp, runs `termp completion fish | source` in a real fish
 and asks `complete -C '<line>'` (#803); `fish_conditions` evaluates the same script in
 Go, so it also runs without fish. A shell that is not installed is skipped, unless

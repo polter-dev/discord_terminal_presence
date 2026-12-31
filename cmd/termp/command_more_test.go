@@ -1104,14 +1104,54 @@ func without(words, remove []string) []string {
 	return slices.DeleteFunc(slices.Clone(words), func(word string) bool { return slices.Contains(remove, word) })
 }
 
+const (
+	first          = "bash zsh fish uninstall -v --verbose -h --help"
+	afterUninstall = "bash zsh fish -v --verbose -h --help"
+	afterShell     = "-h --help"
+	actions        = "enable disable status install uninstall -h --help"
+	initFlags      = "--force -v --verbose -h --help"
+)
+
+// completionTable is what must be offered on an empty word between before and after.
+var completionTable = []struct{ before, after, want string }{
+	{before: "", want: strings.Join(commandNames(), " ") + " -v --verbose --version -h --help"},
+	{before: "", after: "install", want: strings.Join(commandNames(), " ") + " -v --verbose --version -h --help"},
+	{before: "uninstall", want: "--all --yes --force -h --help"},
+	{before: "autostart", want: actions},
+	{before: "autostart", after: "status", want: actions},
+	{before: "autostart", after: "uninstall", want: actions},
+	{before: "autostart enable", want: "-h --help"},
+	{before: "autostart disable", want: "-h --help"},
+	{before: "autostart status", want: "-v --verbose -h --help"},
+	{before: "autostart status -v", want: "-v --verbose -h --help"},
+	{before: "autostart status --verbose", want: "-v --verbose -h --help"},
+	{before: "autostart install", want: "--force -h --help"},
+	{before: "autostart uninstall", want: "--all --yes --force -h --help"},
+	{before: "autostart uninstall --all", want: "--all --yes --force -h --help"},
+	{before: "start", want: "-f --foreground -d --detach -v --verbose -h --help"},
+	{before: "config", want: "init -h --help"},
+	{before: "config", after: "init", want: "init -h --help"},
+	{before: "config init", want: initFlags},
+	{before: "config init", after: "--force", want: initFlags},
+	{before: "config init --force=true", want: initFlags},
+	{before: "completion", want: first},
+	{before: "completion", after: "bash", want: first},
+	{before: "completion -v", want: first},
+	{before: "completion bash", want: afterShell},
+	{before: "completion zsh", want: afterShell},
+	{before: "completion fish", want: afterShell},
+	{before: "completion -v bash", want: afterShell},
+	{before: "completion uninstall", want: afterUninstall},
+	{before: "completion uninstall", after: "fish", want: afterUninstall},
+	{before: "completion -v uninstall", want: afterUninstall},
+	{before: "completion uninstall --verbose", want: afterUninstall},
+	{before: "completion uninstall bash", want: afterShell},
+	{before: "completion uninstall zsh", want: afterShell},
+	{before: "completion uninstall fish", want: afterShell},
+	{before: "completion uninstall -v bash", want: afterShell},
+}
+
 func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
-	const (
-		first          = "bash zsh fish uninstall -v --verbose -h --help"
-		afterUninstall = "bash zsh fish -v --verbose -h --help"
-		afterShell     = "-h --help"
-		actions        = "enable disable status install uninstall -h --help"
-	)
-	topLevel := strings.Join(commandNames(), " ") + " -v --verbose --version -h --help"
 	// "fish conditions" evaluates the fish script in Go, so it also runs without fish.
 	// "zsh fpath" and "zsh source" press the first TAB of a new interactive zsh.
 	for _, name := range []string{"bash", "zsh", "zsh fpath", "zsh source", "fish", "fish conditions"} {
@@ -1133,37 +1173,7 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 			case "zsh source":
 				zshOffers = zshFirstTab(t, zshFromSource)
 			}
-			for _, tt := range []struct{ before, after, want string }{
-				{before: "", want: topLevel},
-				{before: "uninstall", want: "--all --yes --force -h --help"},
-				{before: "autostart", want: actions},
-				{before: "autostart", after: "status", want: actions},
-				{before: "autostart", after: "uninstall", want: actions},
-				{before: "autostart enable", want: "-h --help"},
-				{before: "autostart disable", want: "-h --help"},
-				{before: "autostart status", want: "-v --verbose -h --help"},
-				{before: "autostart status -v", want: "-v --verbose -h --help"},
-				{before: "autostart status --verbose", want: "-v --verbose -h --help"},
-				{before: "autostart install", want: "--force -h --help"},
-				{before: "autostart uninstall", want: "--all --yes --force -h --help"},
-				{before: "autostart uninstall --all", want: "--all --yes --force -h --help"},
-				{before: "start", want: "-f --foreground -d --detach -v --verbose -h --help"},
-				{before: "completion", want: first},
-				{before: "completion", after: "bash", want: first},
-				{before: "completion -v", want: first},
-				{before: "completion bash", want: afterShell},
-				{before: "completion zsh", want: afterShell},
-				{before: "completion fish", want: afterShell},
-				{before: "completion -v bash", want: afterShell},
-				{before: "completion uninstall", want: afterUninstall},
-				{before: "completion uninstall", after: "fish", want: afterUninstall},
-				{before: "completion -v uninstall", want: afterUninstall},
-				{before: "completion uninstall --verbose", want: afterUninstall},
-				{before: "completion uninstall bash", want: afterShell},
-				{before: "completion uninstall zsh", want: afterShell},
-				{before: "completion uninstall fish", want: afterShell},
-				{before: "completion uninstall -v bash", want: afterShell},
-			} {
+			for _, tt := range completionTable {
 				if name == "zsh" && tt.before == "" {
 					continue // _arguments works only inside a live zsh completion
 				}
@@ -1190,6 +1200,11 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 				}
 			}
 		})
+	}
+	t.Run("fish live", checkFishCursor)
+	for _, name := range []string{"bash live", "zsh fpath", "zsh source"} {
+		t.Run(name+" cursor table", func(t *testing.T) { checkCursorTable(t, name) })
+		t.Run(name+" every cursor", func(t *testing.T) { checkEveryCursor(t, name) })
 	}
 }
 
