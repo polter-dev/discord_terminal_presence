@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"reflect"
 	"strings"
@@ -268,5 +269,77 @@ func TestWriterBacksOffWhenPeerAnswersWithWrongNonce(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("reconnect delays = %v, want %v", got, want)
+	}
+}
+
+// The push log must hold the text the peer received, on both push paths (#904).
+func TestWriterLogsSentText(t *testing.T) {
+	long := strings.Repeat("d", 200)
+	tests := map[string]Activity{
+		"short":              {Details: "Using Tool", State: "📁 website"},
+		"one-rune fallback":  {Details: "🚀", State: "📁 website"},
+		"long folder":        {Details: "Using Tool", State: "📁 " + long + "END"},
+		"line breaks":        {Details: "one\ntwo", State: "📁 three\r\nfour"},
+		"long details":       {Details: long + "END"},
+		"CJK at the limit":   {Details: strings.Repeat("界", 128), State: strings.Repeat("界", 129)},
+		"not UTF-8, escapes": {Details: "a\xffb", State: "\x1b[31mred\x1b[0m \"quoted\""},
+	}
+	for name, activity := range tests {
+		t.Run(name, func(t *testing.T) {
+			sent := make(chan activityPayload, 2)
+			client := &peerClient{RichClient: RichClient{ioTimeout: time.Second}, connect: func() net.Conn {
+				return startPeer(t, func(request ipcFrame, send func(any)) {
+					var decoded setActivityPayload
+					if err := json.Unmarshal(request.payload, &decoded); err != nil {
+						t.Error(err)
+					}
+					sent <- decoded.Args.Activity
+					send(answerByDetails(request))
+				})
+			}}
+			logged := make(chan string, 2)
+			writer, err := NewWriter(client, "app-id", WithDebugf(func(format string, args ...any) {
+				if line := fmt.Sprintf(format, args...); strings.HasPrefix(line, "presence push: ") {
+					logged <- line
+				}
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			activities := make(chan *Activity)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				writer.RunActivities(ctx, activities)
+			}()
+			defer func() { cancel(); <-done }()
+
+			sendActivity(t, ctx, activities, &activity)
+			if _, err := writer.Reconnect(ctx, true); err != nil { // the second push path
+				t.Fatal(err)
+			}
+			if len(sent) != 2 || len(logged) != 2 {
+				t.Fatalf("got %d payloads and %d push records, want 2 of each", len(sent), len(logged))
+			}
+			for range 2 {
+				payload := <-sent
+				want := fmt.Sprintf("presence push: details=%q state=%q", payload.Details, payload.State)
+				if got := <-logged; got != want {
+					t.Errorf("log does not show the sent text\n got: %s\nsent: %s", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestWriterDoesNotNormalizeForAnUnusedLog(t *testing.T) {
+	writer, err := NewWriter(&peerClient{}, "app-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	activity := &Activity{Details: strings.Repeat("d", 200)}
+	if allocs := testing.AllocsPerRun(10, func() { writer.logPush(activity) }); allocs != 0 {
+		t.Errorf("logPush without a logger = %v allocations, want 0", allocs)
 	}
 }

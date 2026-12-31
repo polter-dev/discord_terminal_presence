@@ -35,6 +35,7 @@ type Writer struct {
 	reapplyInterval  time.Duration
 	clock            writeClock
 	debugf           func(string, ...any)
+	debug            bool // debugf was set by WithDebugf
 	connectionState  func(bool)
 	publicationState func(error)
 }
@@ -79,6 +80,7 @@ func WithDebugf(debugf func(string, ...any)) WriterOption {
 	return func(writer *Writer) {
 		if debugf != nil {
 			writer.debugf = debugf
+			writer.debug = true
 		}
 	}
 }
@@ -358,7 +360,7 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 			scheduleRetry()
 			return err
 		}
-		w.debugf("presence push: details=%q state=%q", desired.Details, desired.State)
+		w.logPush(desired)
 		rejected = nil
 		lastWrite = w.clock.Now()
 		wrote = true
@@ -476,7 +478,7 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 					request.result <- reconnectResult{err: err}
 					continue
 				}
-				w.debugf("presence push: details=%q state=%q", desired.Details, desired.State)
+				w.logPush(desired)
 				rejected = nil
 				lastWrite = w.clock.Now()
 				wrote = true
@@ -489,6 +491,15 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 			return
 		}
 	}
+}
+
+// logPush records the text that was sent, not the text SetActivity was given.
+func (w *Writer) logPush(activity *Activity) {
+	if !w.debug {
+		return
+	}
+	sent := PublishedActivity(activity)
+	w.debugf("presence push: details=%q state=%q", sent.Details, sent.State)
 }
 
 func activityPayloadFor(activity Activity) activityPayload {
