@@ -69,3 +69,20 @@ func TestCacheUsersTakeOverOldDanglingLockLink(t *testing.T) {
 		})
 	}
 }
+
+// Issue #978, for a link: see TestStaleCacheLockTakeoverAdmitsOneAtATime.
+func TestOldLockLinkTakeoverAdmitsOneAtATime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update.json")
+	old := unix.NsecToTimeval(time.Now().Add(-time.Hour).UnixNano())
+	for contenders := 2; contenders <= 4; contenders++ {
+		for seed := range int64(100) {
+			if err := os.Symlink(path+".missing", path+".lock"); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Lutimes(path+".lock", []unix.Timeval{old, old}); err != nil {
+				t.Fatal(err)
+			}
+			runTakeoverSchedule(t, path, contenders, seed)
+		}
+	}
+}

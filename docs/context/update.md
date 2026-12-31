@@ -59,11 +59,18 @@ created and the lock was granted. `go.mod` requires 1.24.13 for this, so do not 
 Anything at the lock path ages by its own timestamp (`Lstat`), so a link, dangling or not, is held
 for 30 seconds and then removed like an old lock file. Its target is never read or touched. Before
 #929 the age was the target's, so a dangling link blocked every transaction for 2 seconds, for good.
-After removing a link, `acquireCacheLock` returns without the lock and the caller's next try (10 ms
-later) creates it, so a second process that saw the same link does not remove the new lock. An old
-regular lock file is still removed and recreated in one try, where that race exists. Windows
-reports a folder, or a link to one, at the lock path as `EISDIR` instead of "exists"; both go
-through the same rule. A non-empty folder is never removed and still blocks.
+Removing a stale entry never grants the lock in the same try: `acquireCacheLock` returns without it
+and the caller's next try (10 ms later) creates it. The removal itself happens only while holding a
+second lock, `<cache>.lock.tmp-takeover.lock`, taken by the same function, and only if a second look
+still finds the entry stale. Without that, a process that had seen the stale entry could remove the
+lock another one created since, both ran the transaction, and one record was lost (#978). This
+covers every kind of entry, a Windows junction included (Go does not report one as a link; read
+only, not run). If a process dies during a takeover, its one leftover file has a fixed name, ages
+like any lock and is removed by the next takeover; until it is 30 seconds old an old lock beside it
+stays blocked. Full uninstall removes it, because its name starts with `update-check.json.lock.tmp-`.
+Like any lock that ages, neither one protects a holder that is suspended for over 30 seconds.
+Windows reports a folder, or a link to one, at the lock path as `EISDIR` instead of "exists"; both
+go through the same rule. A non-empty folder is never removed and still blocks.
 Release requests send only `termp/<version>` as User-Agent.
 
 `IsReleaseModuleVersion` decides which build-info module versions `cmd/termp` treats as a
