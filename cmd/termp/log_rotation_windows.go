@@ -35,7 +35,9 @@ func unlockLogRotation(file *os.File) {
 // windows-latest CI before this was added (issue #561 follow-up). Windows
 // has no POSIX permission bits to tighten, so ownership is enforced via SID
 // instead, the same convention requireCurrentUserOwner already uses on this
-// platform.
+// platform. FILE_SHARE_WRITE is required because a detached child opens the log
+// while it still holds the parent's handle as stderr (issue #871); the rotation
+// lock, not the sharing mode, serialises writers.
 func openLogFile(path string, _ os.FileMode) (*os.File, error) {
 	pathp, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -44,7 +46,7 @@ func openLogFile(path string, _ os.FileMode) (*os.File, error) {
 	handle, err := windows.CreateFile(
 		pathp,
 		windows.FILE_APPEND_DATA|windows.READ_CONTROL,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil,
 		windows.OPEN_ALWAYS,
 		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT,

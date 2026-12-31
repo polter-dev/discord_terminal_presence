@@ -5,15 +5,132 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
-func TestRotatingLogWriterKeepsWholeLinesAcrossOpenWriters(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows file handles do not share delete access, so an open second writer prevents rename-based rotation")
+// The parent of a detached start opens the log and the child inherits that
+// handle as stderr, so the child opens the log a second time (issue #871).
+func TestDaemonLogOpensWhileParentHandleIsOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "termp.log")
+	inherited, err := openLogFile(path, 0o600)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer inherited.Close()
+	child, err := openLogFile(path, 0o600)
+	if err != nil {
+		t.Fatalf("second open while the first handle is open: %v", err)
+	}
+	_ = child.Close()
+}
+
+// The inherited handle stays open through every rotation, including the one
+// that deletes the oldest generation, and still names the file it was opened on.
+func TestRotatingLogWriterRotatesWhileParentHandleIsOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "termp.log")
+	inherited, err := openLogFile(path, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inherited.Close()
+	if _, err := inherited.WriteString("from-the-parent\n"); err != nil {
+		t.Fatal(err)
+	}
+	// The log is already at the cap, so opening the writer rotates.
+	writer, err := newRotatingLogWriter(path, 16, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := inherited.WriteString("late-raw-stderr\n"); err != nil {
+		t.Fatal(err)
+	}
+	requireLogFiles(t, map[string]string{path: "", path + ".1": "from-the-parent\nlate-raw-stderr\n"})
+
+	for line := 1; line <= 4; line++ {
+		if _, err := fmt.Fprintf(writer, "daemon-line-%03d\n", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireLogFiles(t, map[string]string{
+		path:        "daemon-line-004\n",
+		path + ".1": "daemon-line-003\n",
+		path + ".2": "daemon-line-002\n",
+	})
+}
+
+// Two writers with their own handles, as an old and a new daemon have during an
+// update: the rotation lock alone must keep every line whole and present.
+func TestRotatingLogWriterLosesNothingWithConcurrentWriters(t *testing.T) {
+	const writers, lines, retained = 2, 100, 50
+	path := filepath.Join(t.TempDir(), "termp.log")
+	var open [writers]*rotatingLogWriter
+	for id := range open {
+		writer, err := newRotatingLogWriter(path, 160, retained)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		open[id] = writer
+	}
+	var wait sync.WaitGroup
+	for id, writer := range open {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			for line := range lines {
+				if _, err := fmt.Fprintf(writer, "writer-%d-line-%03d\n", id, line); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+	}
+	wait.Wait()
+
+	seen := map[string]int{}
+	files, err := filepath.Glob(path + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.SplitAfter(string(data), "\n") {
+			if line != "" {
+				seen[line]++
+			}
+		}
+	}
+	for id := range writers {
+		for line := range lines {
+			if want := fmt.Sprintf("writer-%d-line-%03d\n", id, line); seen[want] != 1 {
+				t.Errorf("%q written %d times, want once", want, seen[want])
+			}
+		}
+	}
+	if len(seen) != writers*lines {
+		t.Errorf("%d distinct lines, want %d: a line was torn", len(seen), writers*lines)
+	}
+}
+
+func requireLogFiles(t *testing.T, want map[string]string) {
+	t.Helper()
+	for path, want := range want {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != want {
+			t.Fatalf("%s = %q, want %q", filepath.Base(path), data, want)
+		}
+	}
+}
+
+func TestRotatingLogWriterKeepsWholeLinesAcrossOpenWriters(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "termp.log")
 	first, err := newRotatingLogWriter(path, 24, 3)
 	if err != nil {
@@ -39,19 +156,11 @@ func TestRotatingLogWriterKeepsWholeLinesAcrossOpenWriters(t *testing.T) {
 		}
 	}
 
-	for path, want := range map[string]string{
+	requireLogFiles(t, map[string]string{
 		path:        "writer-one-next\n",
 		path + ".1": "writer-two-line\n",
 		path + ".2": "writer-one-line\n",
-	} {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(data) != want {
-			t.Fatalf("%s = %q, want one complete line %q", filepath.Base(path), data, want)
-		}
-	}
+	})
 }
 
 func TestRotatingLogWriterBoundsRetainedFiles(t *testing.T) {
