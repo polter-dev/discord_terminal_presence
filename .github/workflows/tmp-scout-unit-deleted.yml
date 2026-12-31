@@ -1,0 +1,132 @@
+name: tmp scout unit deleted (throwaway)
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Is there a user manager
+        timeout-minutes: 6
+        run: |
+          set +e
+          . /etc/os-release; echo "$PRETTY_NAME"; systemctl --version | head -1
+          echo "--- as found"
+          echo "XDG_RUNTIME_DIR=[$XDG_RUNTIME_DIR] DBUS_SESSION_BUS_ADDRESS=[$DBUS_SESSION_BUS_ADDRESS] uid=$(id -u)"
+          ls -ld "/run/user/$(id -u)"
+          timeout 10 systemctl --user is-system-running; echo "exit $?"
+          loginctl show-user "$USER" -p Linger -p State; echo "exit $?"
+          echo "--- XDG_RUNTIME_DIR only"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          timeout 10 systemctl --user is-system-running; r=$?; echo "exit $r"
+          if ! timeout 10 systemctl --user show -p Version; then
+            echo "--- with linger"
+            sudo loginctl enable-linger "$USER"; sleep 5
+            timeout 10 systemctl --user is-system-running; echo "exit $?"
+            timeout 10 systemctl --user show -p Version || { echo "::error::no user manager"; exit 1; }
+          fi
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+
+      - name: Build and write the helper
+        timeout-minutes: 6
+        run: |
+          go build -o "$HOME/.local/bin/termp" ./cmd/termp
+          mkdir -p "$HOME/wrap"
+          cat > "$HOME/wrap/systemctl" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> "$HOME/calls.log"
+          exec /usr/bin/systemctl "$@"
+          EOF
+          chmod +x "$HOME/wrap/systemctl"
+          cat > "$HOME/lib.sh" <<'EOF'
+          SC=/usr/bin/systemctl
+          UNIT=$HOME/.config/systemd/user/termp.service
+          LINK=$HOME/.config/systemd/user/default.target.wants/termp.service
+          T=$HOME/.local/bin/termp
+          export PATH="$HOME/wrap:$PATH"
+          daemons() { pgrep -f "^$T start" | tr '\n' ' '; }
+          t() {
+            : > "$HOME/calls.log"
+            echo "\$ termp $*"
+            "$T" "$@" > "$HOME/out" 2>&1 < /dev/null &
+            local p=$! i=0
+            while kill -0 $p 2>/dev/null; do
+              i=$((i+1))
+              if [ $i -gt 200 ]; then kill -9 $p; echo "FAILED: termp $* did not end in 20 s, killed $p"; break; fi
+              sleep 0.1
+            done
+            wait $p; local rc=$?
+            cat -v "$HOME/out" | sed 's/^/  | /'
+            echo "  exit $rc"
+            echo "  termp's systemctl calls: $(paste -sd';' "$HOME/calls.log")"
+          }
+          look() {
+            echo "  [$1] daemon pid: $(daemons); is-enabled: $($SC --user is-enabled termp.service 2>&1 | paste -sd' '); is-active: $($SC --user is-active termp.service 2>&1)"
+            echo "  [$1] $($SC --user show -p LoadState,ActiveState,SubState,UnitFileState,Restart,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus,NeedDaemonReload termp.service 2>&1 | paste -sd' ')"
+            echo "  [$1] unit file: $(ls "$UNIT" 2>/dev/null || echo missing); wants link: $(readlink "$LINK" || echo missing)"
+          }
+          fresh() {
+            echo; echo "=== $1"
+            $SC --user stop termp.service 2>/dev/null
+            rm -f "$UNIT" "$LINK"; $SC --user daemon-reload; $SC --user reset-failed termp.service 2>/dev/null
+            [ -z "$(daemons)" ] || { echo "FAILED: a daemon was left: $(daemons)"; exit 1; }
+            "$T" autostart install > /dev/null 2>&1 || echo "FAILED: install"
+            sleep 4
+            [ -n "$(daemons)" ] || { echo "FAILED: no daemon after install"; $SC --user status termp.service --no-pager; exit 1; }
+            look "installed"
+          }
+          gone() { rm "$UNIT"; look "unit file deleted"; }
+          after() { look "at once"; sleep 15; look "after 15 s"; }
+          EOF
+
+      - name: Checks 1 to 5
+        timeout-minutes: 6
+        run: |
+          set +e; . "$HOME/lib.sh"
+          fresh "1 status, enable";            gone; t autostart status; t autostart enable; look "at once"
+          fresh "2 autostart uninstall";       gone; t autostart uninstall; after
+          fresh "3 autostart disable";         gone; t autostart disable; after
+          fresh "4 stop";                      gone; t stop; after
+          fresh "5 uninstall --all --yes";     gone; t uninstall --all --yes; after
+
+      - name: Checks 6 to 9
+        if: always()
+        timeout-minutes: 6
+        run: |
+          set +e; . "$HOME/lib.sh"
+          fresh "6 control: uninstall, unit present"; t autostart uninstall; after
+          fresh "7 control: stop, unit present"; t stop; after
+          fresh "8 positive control: SIGKILL with the unit file deleted (would systemd restart it?)"; gone
+          kill -9 $(daemons); sleep 3; look "3 s after SIGKILL"; t autostart uninstall; after
+          fresh "9 daemon-reload after the delete, then uninstall"; gone
+          $SC --user daemon-reload; look "daemon-reload"; t autostart status; t autostart uninstall; after
+
+      - name: Checks 10 to 12
+        if: always()
+        timeout-minutes: 6
+        run: |
+          set +e; . "$HOME/lib.sh"
+          fresh "10 daemon-reload after the delete, SIGKILL"; gone
+          $SC --user daemon-reload; kill -9 $(daemons); sleep 3; look "3 s after SIGKILL"
+          fresh "11 next login (start default.target) after uninstall --all, unit file still missing"; gone
+          t uninstall --all --yes; $SC --user daemon-reload; $SC --user start default.target; echo "  start default.target exit $?"; sleep 4; look "login"
+          fresh "12 the unit file comes back (Trash, dotfiles) after disable"; cp "$UNIT" "$HOME/unit.bak"; gone
+          t autostart disable; cp "$HOME/unit.bak" "$UNIT"; $SC --user daemon-reload; look "file back"
+          t autostart status; $SC --user start default.target; sleep 4; look "login"
+          t autostart uninstall; look "at once"
+          echo; echo "=== journal"; journalctl --user -u termp.service --no-pager -n 80 2>&1 | cat -v
