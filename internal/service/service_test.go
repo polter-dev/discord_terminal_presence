@@ -2475,7 +2475,7 @@ func TestWindowsInstallRollsBackTaskWhenRunFails(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "schtasks run failed") {
 				t.Fatalf("Install() error = %v, want schtasks run failure", err)
 			}
-			if string(runner.taskXML) != string(tt.original) {
+			if string(decodeTaskXML(runner.taskXML)) != string(tt.original) {
 				t.Fatalf("task definition after failed install = %q, want %q", runner.taskXML, tt.original)
 			}
 			if runner.running != tt.initiallyRunning {
@@ -2505,7 +2505,7 @@ func TestWindowsInstallRollbackSurfacesEndFailure(t *testing.T) {
 		!strings.Contains(err.Error(), "stop failed scheduled task during rollback") {
 		t.Fatalf("Install() error = %v, want run and rollback termination failures", err)
 	}
-	if string(runner.taskXML) != string(original) {
+	if string(decodeTaskXML(runner.taskXML)) != string(original) {
 		t.Fatalf("task definition after failed install = %q, want %q", runner.taskXML, original)
 	}
 }
@@ -2577,7 +2577,7 @@ func TestWindowsInstallRollbackReadsSignedLastRunResult(t *testing.T) {
 			if runner.running != tt.known {
 				t.Errorf("previously running task restarted = %t, want %t", runner.running, tt.known)
 			}
-			if string(runner.taskXML) != windowsEnabledTaskXML {
+			if string(decodeTaskXML(runner.taskXML)) != windowsEnabledTaskXML {
 				t.Errorf("task definition after failed install = %q, want the previous one", runner.taskXML)
 			}
 			if strings.Contains(err.Error(), "\x1b") {

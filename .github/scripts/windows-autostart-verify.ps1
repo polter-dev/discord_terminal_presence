@@ -200,6 +200,105 @@ function Test-ShippedLayout {
     Test-Uninstall '#545' $termp
 }
 
+# Keeps the log ASCII: a letter outside it is printed as its UTF-16 number.
+function Format-CodePoints([string]$Text) {
+    -join ($Text.ToCharArray() | ForEach-Object { if ([int]$_ -gt 126) { '<U+{0:X4}>' -f [int]$_ } else { $_ } })
+}
+
+# The program Task Scheduler has stored, asked without schtasks.
+function Get-StoredCommand {
+    $task = Get-ScheduledTask -TaskPath '\Terminal Presence\' -TaskName 'termp' -ErrorAction SilentlyContinue
+    if ($task) { "$($task.Actions[0].Execute)" }
+}
+
+# Every autostart command, none with --force, on termp's own task.
+function Test-OwnTask([string]$Label, [string]$Dir, [string[]]$Commands) {
+    foreach ($command in $Commands) {
+        $run = Invoke-Native "$Dir\termp.exe" @('autostart', $command)
+        $ok = $run.Code -eq 0 -and $run.Output -notmatch 'Warning|verified|different installation'
+        if ($command -eq 'status') { $ok = $ok -and $run.Output -match '(?m)^\s*Installed\s+yes\s*$' }
+        $stored = Get-StoredCommand
+        $ok = $ok -and $(if ($command -eq 'uninstall') { -not $stored } else { $stored -ceq "$Dir\termpw.exe" })
+        Check "${Label}: autostart $command exits 0 and termp owns the task" $ok `
+            (Format-CodePoints "exit $($run.Code), stored command: $stored`n$($run.Output)")
+    }
+}
+
+function Reset-Task([string]$Dir) {
+    Reset-Daemon $Dir "$Dir\termp.exe"
+    $null = Invoke-Native "$Dir\termp.exe" @('autostart', 'uninstall', '--force')
+}
+
+# termp below a folder with a letter outside ASCII. This job's console starts as UTF-8,
+# which hid #1063; a console window a person opens has a legacy code page.
+function Test-NonAsciiInstall {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) # how Invoke-Native decodes termp, whatever chcp says later
+    $dirs = [ordered]@{}
+    foreach ($name in 'Jose', "Jos`u{E9}", "`u{674E}`u{660E}", "a`u{1F600}b") {
+        $dirs[$name] = "$env:SystemDrive\Users\$name\AppData\Local\Programs\termp"
+        Expand-Archive (Get-ShippedArchive).FullName -DestinationPath $dirs[$name] -Force
+    }
+    $plain, $accented = $dirs['Jose'], $dirs["Jos`u{E9}"]
+
+    # Passes everything to the real schtasks except /Run, so that an install fails and rolls back.
+    $stub = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'failing-run')).FullName
+    Set-Content (Join-Path $stub 'schtasks.cmd') "@echo off`r`nif /i `"%~1`"==`"/Run`" exit 1`r`n`"%SystemRoot%\System32\schtasks.exe`" %*"
+    $path = $env:PATH
+    try {
+        foreach ($codePage in 437, 1252, 932) {
+            $null = & chcp.com $codePage
+            foreach ($name in $dirs.Keys) {
+                Test-OwnTask "#1063 $(Format-CodePoints $name), code page $codePage" $dirs[$name] `
+                    @('install', 'status', 'install', 'disable', 'status', 'enable', 'uninstall')
+                Reset-Task $dirs[$name]
+            }
+            $now = "$(& chcp.com)"
+            Check "#1063 code page ${codePage}: termp leaves the user's console on it" ($now -match "\b$codePage\b") $now
+        }
+
+        $null = & chcp.com 437
+        foreach ($pair in @($accented, $plain), @($plain, $accented)) {
+            $null = Invoke-Native "$($pair[0])\termp.exe" @('autostart', 'install')
+            $refused = Invoke-Native "$($pair[1])\termp.exe" @('autostart', 'disable')
+            Check "#1063: the task of $(Format-CodePoints $pair[0]) is foreign to $(Format-CodePoints $pair[1])" `
+                ($refused.Code -eq 1 -and $refused.Output -match 'different installation' -and (Get-StoredCommand) -ceq "$($pair[0])\termpw.exe") `
+                (Format-CodePoints $refused.Output)
+            Reset-Task $pair[0]
+        }
+
+        foreach ($dir in $dirs.Values) {
+            $null = Invoke-Native "$dir\termp.exe" @('autostart', 'install', '--force')
+            Reset-Daemon $dir "$dir\termp.exe"
+            $before = Export-ScheduledTask -TaskPath '\Terminal Presence\' -TaskName 'termp'
+            # Another folder's termp, so that a task that was not restored shows.
+            $other = if ($dir -eq $plain) { $accented } else { $plain }
+            $env:PATH = "$stub;$path"
+            $install = Invoke-Native "$other\termp.exe" @('autostart', 'install', '--force')
+            $env:PATH = $path
+            $after = Export-ScheduledTask -TaskPath '\Terminal Presence\' -TaskName 'termp'
+            Check "#1063: a failed install over the task of $(Format-CodePoints $dir) restores it as it was" `
+                ($install.Code -eq 1 -and $install.Output -match 'schtasks run failed' -and $after -ceq $before -and (Get-StoredCommand) -ceq "$dir\termpw.exe") `
+                (Format-CodePoints "exit $($install.Code), stored command: $(Get-StoredCommand)`n$($install.Output)")
+            Reset-Task $dir
+        }
+
+        # The account name alone, in a task termp registered from a plain folder.
+        $null = New-LocalUser -Name "Ren`u{E9}e" -NoPassword
+        $null = Invoke-Native "$plain\termp.exe" @('autostart', 'install')
+        $xml = (Export-ScheduledTask -TaskPath '\Terminal Presence\' -TaskName 'termp') `
+            -replace '(?s)(<LogonTrigger>.*?<UserId>).*?(</UserId>)', "`${1}$env:COMPUTERNAME\Ren`u{E9}e`${2}"
+        $null = Register-ScheduledTask -TaskPath '\Terminal Presence\' -TaskName 'termp' -Xml $xml -Force
+        $trigger = "$((Get-ScheduledTask -TaskPath '\Terminal Presence\' -TaskName 'termp').Triggers[0].UserId)"
+        Check '#1063 account name: the task starts at the logon of an account outside ASCII' ($trigger -like "*\Ren`u{E9}e") (Format-CodePoints $trigger)
+        Test-OwnTask '#1063 account name, code page 437' $plain @('status', 'disable', 'enable', 'uninstall')
+    } finally {
+        $env:PATH = $path
+        Reset-Task $plain
+        Remove-LocalUser -Name "Ren`u{E9}e" -ErrorAction SilentlyContinue
+        $null = & chcp.com 65001
+    }
+}
+
 function Write-ScoopManifest([pscustomobject]$Manifest, [string]$Path) {
     $Manifest | ConvertTo-Json -Depth 10 | Set-Content -Path $Path -Encoding utf8
 }
@@ -269,7 +368,7 @@ function Test-Scoop {
     }
 }
 
-foreach ($part in 'Test-DetachedStart', 'Test-ShippedLayout', 'Test-Scoop') {
+foreach ($part in 'Test-DetachedStart', 'Test-ShippedLayout', 'Test-NonAsciiInstall', 'Test-Scoop') {
     Write-Host "`n== $part"
     try { & $part } catch { Check "$part completed without an unexpected error" $false ($_ | Out-String) }
 }

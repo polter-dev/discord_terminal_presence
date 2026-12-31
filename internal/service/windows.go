@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type windowsService struct {
@@ -39,8 +40,10 @@ func (s windowsService) install(exe string, launch, force bool) (State, error) {
 		snapshotXML, snapshotErr := s.runner.Run("schtasks", "/Query", "/TN", TaskName, "/XML")
 		if snapshotErr == nil {
 			out, activationErr := s.runner.Run("schtasks", "/Query", "/TN", TaskName, "/FO", "CSV", "/V", "/NH")
-			if activationErr == nil {
-				previousTaskXML = snapshotXML
+			// Letters lost here would be restored as another path.
+			snapshot := decodeTaskXML(snapshotXML)
+			if activationErr == nil && utf8.Valid(snapshot) {
+				previousTaskXML = encodeTaskXML(string(snapshot))
 				previousRunning = windowsTaskCSVIsRunning(out)
 				snapshotAvailable = true
 			}
@@ -205,13 +208,19 @@ func BuildWindowsTaskXML(command, arguments, username string) ([]byte, error) {
 </Task>
 `, esc(description), esc(username), esc(username), esc(command), argumentsElement)
 
+	return encodeTaskXML(content), nil
+}
+
+// encodeTaskXML returns UTF-16 with a byte order mark: /Create reads a file without one in
+// the ANSI code page, whatever its header says.
+func encodeTaskXML(content string) []byte {
 	encoded := utf16.Encode([]rune(content))
 	data := make([]byte, 2+len(encoded)*2)
 	data[0], data[1] = 0xff, 0xfe
 	for i, unit := range encoded {
 		binary.LittleEndian.PutUint16(data[2+i*2:], unit)
 	}
-	return data, nil
+	return data
 }
 
 func (s windowsService) Uninstall(force bool) (State, error) {
@@ -564,7 +573,8 @@ func windowsTaskCSVContains(data []byte, taskName string) (bool, error) {
 	return false, nil
 }
 
-func unmarshalTaskXML(data []byte, value any) error {
+// decodeTaskXML returns UTF-8. The query prints that already (serviceCommand).
+func decodeTaskXML(data []byte) []byte {
 	if len(data) >= 2 {
 		var byteOrder binary.ByteOrder
 		switch {
@@ -587,8 +597,11 @@ func unmarshalTaskXML(data []byte, value any) error {
 			data = []byte(string(utf16.Decode(codeUnits)))
 		}
 	}
+	return data
+}
 
-	decoder := xml.NewDecoder(bytes.NewReader(data))
+func unmarshalTaskXML(data []byte, value any) error {
+	decoder := xml.NewDecoder(bytes.NewReader(decodeTaskXML(data)))
 	decoder.CharsetReader = func(label string, input io.Reader) (io.Reader, error) {
 		if strings.EqualFold(label, "utf-16") {
 			return input, nil
