@@ -298,6 +298,12 @@ func requireGOOS(t *testing.T, goos string) {
 	}
 }
 
+// unixPath spells a host path the way a Linux install would, which on Windows drops
+// the drive and the backslashes that no systemd unit can carry (#941).
+func unixPath(path string) string {
+	return filepath.ToSlash(strings.TrimPrefix(path, filepath.VolumeName(path)))
+}
+
 func requireSymlink(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
@@ -1723,7 +1729,7 @@ func TestUnixMutationsRefuseForeignDefinitions(t *testing.T) {
 			t.Run(platform.name+"/"+action.name, func(t *testing.T) {
 				fakeHome(t)
 				dir := t.TempDir()
-				current := filepath.Join(dir, "current", "termp")
+				current := unixPath(filepath.Join(dir, "current", "termp"))
 				foreign := filepath.Join(dir, "foreign", "termp")
 				for _, exe := range []string{current, foreign} {
 					if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
@@ -1912,7 +1918,7 @@ func TestUnixReadableOwnedDefinitionsProceed(t *testing.T) {
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				current := filepath.Join(t.TempDir(), "termp")
+				current := unixPath(filepath.Join(t.TempDir(), "termp"))
 				original, err := fixture.definition(current)
 				if err != nil {
 					t.Fatal(err)
@@ -1991,7 +1997,7 @@ func TestUnixForceMutatesForeignDefinitions(t *testing.T) {
 		t.Run(platform.name, func(t *testing.T) {
 			fakeHome(t)
 			dir := t.TempDir()
-			current := filepath.Join(dir, "current", "termp")
+			current := unixPath(filepath.Join(dir, "current", "termp"))
 			foreign := filepath.Join(dir, "foreign", "termp")
 			for _, exe := range []string{current, foreign} {
 				if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
@@ -2150,7 +2156,7 @@ func TestUnixForceRollbackRestoresForeignActivation(t *testing.T) {
 			}
 			home := fakeHome(t)
 			dir := t.TempDir()
-			newExe, oldExe := filepath.Join(dir, "new", "termp"), filepath.Join(dir, "old", "termp")
+			newExe, oldExe := unixPath(filepath.Join(dir, "new", "termp")), unixPath(filepath.Join(dir, "old", "termp"))
 			path, build := filepath.Join(home, darwinPath), BuildLaunchAgentPlist
 			if tt.goos == "linux" {
 				path, build = filepath.Join(home, linuxPath), BuildSystemdUnit

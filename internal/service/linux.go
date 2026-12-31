@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/usage"
@@ -24,6 +25,10 @@ func (s linuxService) Install(exe string, force bool) (State, error) {
 }
 
 func (s linuxService) install(exe string, launch, force bool) (State, error) {
+	unit, err := systemdInstallUnit(exe)
+	if err != nil {
+		return State{Supported: true}, err
+	}
 	status := s.Status()
 	if status.ForeignTask && !force {
 		return status, linuxRefusal(status)
@@ -41,12 +46,10 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) && !force {
 		// Drop-ins left beside a missing unit apply to the one written here, and it
 		// would be enabled without being provably termp's own (#830).
-		if unit, err := BuildSystemdUnit(exe); err == nil {
-			if dropIns := (linuxService{executable: exe}).unverifiedDropIns(path, unit); len(dropIns) > 0 {
-				status.ForeignTask = true
-				status.Message = fmt.Sprintf("systemd unit %s would not be provably termp's own %s: %s", path, dropInReason, strings.Join(dropIns, ", "))
-				return status, fmt.Errorf("%s; remove them, or run `termp autostart install --force` to install it all the same", status.Message)
-			}
+		if dropIns := (linuxService{executable: exe}).unverifiedDropIns(path, unit); len(dropIns) > 0 {
+			status.ForeignTask = true
+			status.Message = fmt.Sprintf("systemd unit %s would not be provably termp's own %s: %s", path, dropInReason, strings.Join(dropIns, ", "))
+			return status, fmt.Errorf("%s; remove them, or run `termp autostart install --force` to install it all the same", status.Message)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -55,10 +58,6 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	previous, err := snapshotDefinition(path)
 	if err != nil {
 		return State{Supported: true, Path: path}, fmt.Errorf("snapshot systemd unit definition: %w", err)
-	}
-	unit, err := BuildSystemdUnit(exe)
-	if err != nil {
-		return State{Supported: true, Path: path}, err
 	}
 	if err := replaceDefinition(path, unit, previous); err != nil {
 		return State{Supported: true, Path: path}, err
@@ -79,6 +78,23 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 		return State{Supported: true, Installed: previous.exists, Path: path}, errors.Join(activationErr, rollbackErr)
 	}
 	return s.Status(), nil
+}
+
+// systemdInstallUnit builds the unit that runs exe. It refuses a path no unit can carry:
+// systemd checks the path after it has removed quotes and escapes (config_parse_exec, v249
+// to v257), so no way of writing a quote, a backslash or a control character helps (#941).
+// "$$" and "${X}" reach termp changed in its argv[0], by which it finds itself, and systemd
+// drops a line with a Unicode noncharacter. termp must also read the unit back as its own.
+func systemdInstallUnit(exe string) ([]byte, error) {
+	_, pathErr := systemdCommandExecutable(systemdEscapeExecArg(exe), true)
+	unit, unitErr := BuildSystemdUnit(exe)
+	target, readErr := systemdUnitExecutable(unit)
+	if pathErr != nil || unitErr != nil || readErr != nil || isForeignUnixExecutable(target, exe) ||
+		strings.Contains(exe, "$$") || strings.Contains(exe, "${") ||
+		strings.ContainsFunc(exe, func(r rune) bool { return unicode.Is(unicode.Noncharacter_Code_Point, r) }) {
+		return nil, fmt.Errorf("cannot install autostart from %q: systemd refuses or misreads a path that contains a quote, a backslash, a control character, \"$$\" or \"${\", is not plain UTF-8 text, or is too long; move termp to another folder and install autostart from there", exe)
+	}
+	return unit, nil
 }
 
 func (s linuxService) rollbackInstall(path string, previous definitionSnapshot, prior State, activationAttempted bool) error {

@@ -452,6 +452,8 @@ func BuildLaunchAgentPlist(exe string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// BuildSystemdUnit writes exe the way systemd and termp decode it. systemd still refuses
+// some decoded paths, so an install goes through systemdInstallUnit.
 func BuildSystemdUnit(exe string) ([]byte, error) {
 	if strings.ContainsAny(exe, "\r\n") {
 		return nil, errors.New("systemd executable path contains a line break")
