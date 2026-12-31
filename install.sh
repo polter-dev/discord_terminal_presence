@@ -222,6 +222,10 @@ install_binary() {
 	if [ ! -d "$bindir" ]; then
 		err "install directory does not exist: $bindir"
 	fi
+	# mv would put the binary inside the folder and succeed.
+	if [ -d "$dest" ]; then
+		err "cannot install termp: $dest is a directory"
+	fi
 
 	if [ -w "$bindir" ]; then
 		if ! install_tmp=$(run mktemp "$bindir/.termp.tmp.XXXXXX"); then
@@ -244,6 +248,10 @@ install_binary() {
 			err "$bindir is not writable and sudo is not available"
 		fi
 		printf 'Installing termp to %s with sudo because the directory is not writable.\n' "$(display "$bindir")"
+		# Without search permission, the check above cannot see a folder.
+		if [ ! -x "$bindir" ] && run sudo test -d "$dest"; then
+			err "cannot install termp: $dest is a directory"
+		fi
 		if ! install_tmp=$(run sudo mktemp "$bindir/.termp.tmp.XXXXXX"); then
 			err "failed to create staging file in $bindir with sudo"
 		fi
@@ -390,6 +398,11 @@ print_setup_cta() {
 	fi
 }
 
+# "./" stops every command below from reading a folder name that begins with "-" as an
+# option. A prefix, not "--": it works the same for every command on every system.
+case ${TMPDIR:-} in
+-*) TMPDIR=./$TMPDIR ;;
+esac
 if ! tmpdir=$(run mktemp -d "${TMPDIR:-/tmp}/termp-install.XXXXXX"); then
 	err "failed to create temporary directory"
 fi
@@ -399,6 +412,9 @@ trap '(run rm -rf "$tmpdir") || true' EXIT HUP INT TERM
 os=$(map_os)
 arch=$(map_arch)
 bindir=${BINDIR:-$DEFAULT_BINDIR}
+case $bindir in
+-*) bindir=./$bindir ;;
+esac
 
 if [ "${VERSION:-}" ]; then
 	tag=$VERSION

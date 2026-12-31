@@ -189,6 +189,14 @@ otherwise a note replaces it, because a command with a changed or missing value 
 something else when pasted.
 The website serves its own copy of the script, which needs every change made here.
 
+`install.sh` puts `./` in front of a `TMPDIR` or `BINDIR` that begins with `-`, once, where it
+first reads each one, so no command (with or without `sudo`) reads the folder name as an
+option (#877). Build any new path from `$tmpdir` or `$bindir`, not from the raw variables. The
+retry line keeps the user's own spelling. The script refuses when `BINDIR/termp` is a folder
+or a link to one: `mv` would put the binary inside it and succeed. When the user cannot search
+`BINDIR`, only `sudo test -d` can see that folder. A dangling link or a FIFO there is
+replaced, like an old binary.
+
 Every updater-owned curl transfer, including the generic installer and both Linux package
 downloads, allows 10 seconds to connect and 300 seconds total. For release metadata,
 archives, and checksums, `install.sh` gives curl the same connection and transfer bounds
