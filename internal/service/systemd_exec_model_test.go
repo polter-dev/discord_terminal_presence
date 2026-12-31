@@ -70,6 +70,9 @@ func systemdWouldRun(unit string) (path string, argv []string, err error) {
 		}
 		words[i] = strings.ReplaceAll(word, "%%", "%")
 	}
+	if len(words) == 0 || words[0] == "" {
+		return "", nil, errors.New("no command")
+	}
 	path = words[0]
 	for _, c := range []byte(path) { // string_is_safe
 		if c < ' ' || strings.ContainsRune("\"'\\\x7f", rune(c)) {
@@ -95,7 +98,7 @@ func systemdWouldRun(unit string) (path string, argv []string, err error) {
 	return path, argv, nil
 }
 
-// refusedPaths holds one path of each kind that no unit can carry.
+// refusedPaths holds one path of each kind that an install refuses.
 var refusedPaths = map[string]string{
 	"single quote":           "/opt/it's/termp",
 	"double quote":           `/opt/a"b/termp`,

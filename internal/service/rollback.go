@@ -30,6 +30,39 @@ func snapshotDefinition(path string) (definitionSnapshot, error) {
 	return definitionSnapshot{data: data, mode: info.Mode(), info: info, exists: true}, nil
 }
 
+// unixRefusal explains a refused action and names only what works for what is at the path (#939).
+func unixRefusal(status State) error {
+	if advice := definitionAdvice(status.Path); advice != "" {
+		return errors.New(status.Message + "; " + advice)
+	}
+	return foreignTaskError(status.Message)
+}
+
+// definitionAdvice says how to clear a definition that no install can replace, because it
+// cannot be read back for a rollback. It is "" for a readable regular file.
+func definitionAdvice(path string) string {
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		return "it is a folder, so move or remove it yourself"
+	}
+	// Opening a pipe would wait for a writer.
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		if file, err := os.Open(path); err == nil {
+			_ = file.Close()
+			return ""
+		}
+	}
+	return "remove it or run `termp autostart uninstall --force`"
+}
+
+// isFilledFolder reports a folder that --force must not remove: its contents are not termp's.
+func isFilledFolder(path string) bool {
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(path)
+	return err != nil || len(entries) > 0
+}
+
 func restoreDefinition(path string, snapshot definitionSnapshot) error {
 	if !snapshot.exists {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

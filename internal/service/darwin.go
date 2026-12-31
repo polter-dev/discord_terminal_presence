@@ -26,8 +26,8 @@ func (s darwinService) Install(exe string, force bool) (State, error) {
 
 func (s darwinService) install(exe string, launch, force bool) (State, error) {
 	status := s.Status()
-	if status.ForeignTask && !force {
-		return status, foreignTaskError(status.Message)
+	if status.ForeignTask && (!force || definitionAdvice(status.Path) != "") {
+		return status, unixRefusal(status)
 	}
 	if launch && status.ForeignTask {
 		// Status reports a foreign job as not loaded; rollback needs the live state.
@@ -129,8 +129,8 @@ func (s darwinService) rollbackInstall(path string, previous definitionSnapshot,
 
 func (s darwinService) Uninstall(force bool) (State, error) {
 	status := s.Status()
-	if status.ForeignTask && !force {
-		return status, foreignTaskError(status.Message)
+	if status.ForeignTask && (!force || isFilledFolder(status.Path)) {
+		return status, unixRefusal(status)
 	}
 	path, err := launchAgentPath()
 	if err != nil {
@@ -153,7 +153,7 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 func (s darwinService) Disable() (State, error) {
 	status := s.Status()
 	if status.ForeignTask {
-		return status, foreignTaskError(status.Message)
+		return status, unixRefusal(status)
 	}
 	path, err := launchAgentPath()
 	if err != nil {
@@ -173,7 +173,7 @@ func (s darwinService) Disable() (State, error) {
 func (s darwinService) Enable() (State, error) {
 	status := s.Status()
 	if status.ForeignTask {
-		return status, foreignTaskError(status.Message)
+		return status, unixRefusal(status)
 	}
 	path, err := launchAgentPath()
 	if err != nil {
