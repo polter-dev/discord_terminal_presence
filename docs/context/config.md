@@ -959,7 +959,7 @@ up the repaired folder. With mode 000 the config cannot be read either, so prese
 permission errors in `addDir`. `termp watch` does not try again.
 
 Linux and Windows never open the entries. `TestWatchStartsBesideBadLink` (all OSes) fails without this
-on macOS only; `TestAddDirWhileFilesVanish` and `TestWatchFailsWhenFolderIsUnreadable` run on macOS only;
+on macOS only (a config linked through a file is not run on Windows, which takes it for a missing one); `TestAddDirWhileFilesVanish` and `TestWatchFailsWhenFolderIsUnreadable` run on macOS only;
 `TestWatchFailsWhenFolderIsLinkLoop` is not for Windows, where the library watches the folder above.
 
 Since #859 the check also notices a deleted config, on macOS only: events miss it in a folder

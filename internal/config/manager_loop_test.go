@@ -31,6 +31,9 @@ func TestWatchStartsBesideBadLink(t *testing.T) {
 		{"too long a name, next to a config", map[string]string{"another": strings.Repeat("x", 300)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && tc.name == "through a file" {
+				t.Skip("Windows takes such a path for a missing config, not a refused one")
+			}
 			t.Parallel()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "config.toml")
