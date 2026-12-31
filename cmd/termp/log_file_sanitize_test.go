@@ -122,7 +122,7 @@ func TestDaemonLogStalledChildLeavesEvidence(t *testing.T) {
 		want  []string
 	}{
 		{"own timeout", 4 * time.Second, nil, []string{"exit status 2", "panic: test timed out after 4s", "time.Sleep(", "TestDaemonLogFileIsSanitized("}},
-		{"killed", 3 * time.Second, []string{"-test.timeout=0"}, []string{"killed after 4.5s"}},
+		{"killed", 3 * time.Second, []string{"-test.timeout=0"}, []string{"kill sent after 4.5s: context deadline exceeded"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
