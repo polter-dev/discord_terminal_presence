@@ -1304,6 +1304,20 @@ fixes in the same window:
   read or write data access and a second writer must be able to open the lock to wait on
   it, so it keeps the access and sharing `os.OpenFile` gave it. A hard link passes, as it
   does for the log: it is a regular file the user owns, so it is locked and set to 0600.
+- **#881 (entries at the backup paths).** `rotateLocked` used to remove and rename whatever
+  was at `termp.log.1` to `.3`. It deleted links, pipes, sockets and empty folders, and one
+  entry it could not remove (a folder with files, an immutable file) made every rotation
+  fail, so the live log grew without limit and a restart with a full log was refused. Now
+  only termp's own regular file is moved or removed: `Lstat`, then `secureLogBackup`, which
+  runs the live log's handle checks and so also sets an older backup to 0600. Any other
+  entry, and a backup that cannot be moved, is left alone and the other generations go
+  around it, so each blocked slot costs one retained generation. A backup path never stops
+  the daemon, unlike the lock (#735), because the log works without it. If the live log has
+  nowhere to go (all slots blocked, or it cannot be renamed) it is emptied in place and
+  keeps the newest records; if that fails too the record is refused with an error. Managed
+  writes therefore keep the live log within 1 MiB and all generations within 4 MiB; raw
+  stderr can still pass that until the next managed write (#604). On Windows a program
+  that holds a file open without delete sharing blocks it the same way.
 - **#871 (Windows background start).** On Windows `openLogFile` must share write as well as
   read and delete. The parent of a detached start opens `termp.log` and the child inherits
   that handle as stderr, so the child's own open is a second append handle; #580 left write
