@@ -165,6 +165,10 @@ one-character line is therefore missing, and a `…` at the end of a line is Dis
 The card lists `details` above `state`, as Discord's documentation does (line 2 and line 3 in
 [Setting Rich Presence](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence));
 the order was not checked against a live client (#903).
+The card has an elapsed line whenever the payload has a start timestamp (#906). The start can be
+after the card's clock: both watch modes read the clock before the scan that starts a new tool's
+timer, and a saved start can be in the future. `elapsedString` then shows `0:00`, on purpose for a
+future start too, because Discord is sent that timestamp.
 
 `RenderCard` does no I/O and never renders a raw asset URL. `imageNameFromURL` sanitizes the
 name it returns, because `url.Parse` percent-decodes the path and so can create control

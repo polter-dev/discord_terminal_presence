@@ -193,10 +193,11 @@ func renderTerminalLines(style lipgloss.Style, value string) string {
 }
 
 func elapsedString(now, started time.Time) string {
-	if started.IsZero() || now.Before(started) {
+	if started.IsZero() {
 		return ""
 	}
-	d := now.Sub(started).Truncate(time.Second)
+	// A new tool starts at its scan, after the caller read now; the line must still show (#906).
+	d := max(now.Sub(started), 0).Truncate(time.Second)
 	hours := int(d / time.Hour)
 	minutes := int(d/time.Minute) % 60
 	seconds := int(d/time.Second) % 60
