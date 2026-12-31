@@ -29,7 +29,7 @@ type uninstallRemovalTarget struct {
 
 type uninstallAllDeps struct {
 	autostartRefusal func() error // optional
-	stopDaemon       func() (int, bool, error)
+	stopDaemon       func(autostartWillRelaunch bool) (int, bool, error)
 	removeAutostart  func(bool, bool) error
 	removeCompletion func(completioninstall.HomeDirFunc) ([]string, error)
 	homeDir          completioninstall.HomeDirFunc
@@ -102,7 +102,8 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 			return err
 		}
 	}
-	stoppedPID, stopped, err := deps.stopDaemon()
+	// Autostart may bring the daemon back before it is removed; the second stop ends that one (#736).
+	stoppedPID, stopped, err := deps.stopDaemon(true)
 	if err != nil {
 		return fmt.Errorf("stop daemon before uninstalling: %w", err)
 	}
@@ -113,7 +114,7 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 	if err := deps.removeAutostart(force, false); err != nil {
 		return err
 	}
-	restartedPID, restarted, err := deps.stopDaemon()
+	restartedPID, restarted, err := deps.stopDaemon(false)
 	if err != nil {
 		return fmt.Errorf("confirm daemon remained stopped after removing autostart: %w", err)
 	}

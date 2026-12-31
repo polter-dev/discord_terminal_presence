@@ -34,7 +34,8 @@ var newAutostartManager = func() autostartManager {
 	return service.NewManager()
 }
 
-var stopDaemonAfterAutostart = stopRunningDaemon
+// Autostart is off by then, so a daemon that took over the PID file is an error.
+var stopDaemonAfterAutostart = func() (int, bool, error) { return stopRunningDaemon(false) }
 
 func autostartActionHandlers() map[string]autostartActionHandler {
 	return map[string]autostartActionHandler{

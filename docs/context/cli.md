@@ -359,6 +359,15 @@ nor the binary command is printed after it. A second run finishes the job
 autostart still ends the run before any file is deleted. `termp completion uninstall` also
 prints what it removed before it returns an error.
 
+Full uninstall stops the daemon twice, around the removal of autostart. launchd (`KeepAlive`)
+relaunches the daemon as soon as the first stop ends it, so that stop accepts a changed PID file
+when its new owner passes the usual daemon validation, without signalling or removing it (#736).
+It does not ask the service manager first: before the removal any definition may relaunch, and
+the second stop validates and ends whatever daemon is left. The second stop is strict, like the
+one after `termp autostart uninstall` and `disable`, because nothing should relaunch by then. An
+owner that does not validate still ends the run before autostart or any file is touched
+(`TestUninstallAllSurvivesRelaunchBeforeAutostartRemoval`).
+
 A location that is not a folder, or lies below something that is not one (`XDG_CONFIG_HOME` set
 to a regular file, a pipe or a link to a file), holds nothing of termp's: full uninstall treats
 it like a missing folder, never touches what is there, and exits 0 (#886,

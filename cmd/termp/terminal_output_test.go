@@ -289,7 +289,7 @@ func testHostileText(t *testing.T, hostile string) {
 			_ = os.MkdirAll(filepath.Join(dir, "unknown"), 0o700)
 		}
 		return uninstallAllDeps{
-			stopDaemon:       func() (int, bool, error) { return 1, true, nil },
+			stopDaemon:       func(bool) (int, bool, error) { return 1, true, nil },
 			removeAutostart:  func(bool, bool) error { return nil },
 			removeCompletion: func(completioninstall.HomeDirFunc) ([]string, error) { return []string{dir}, nil },
 			homeDir:          func() (string, error) { return dir, nil },
