@@ -66,6 +66,12 @@ columns even the shortest is cut in some modes; it never wraps. The feedback act
 revalidates its target as a bounded absolute HTTP(S) URL immediately before calling the
 platform opener.
 
+`Saved()` and the green "saved" banner mean "the screen matches the last save": both are gated on
+`!m.dirty()` in `Saved()`, so no code that changes `m.cfg` has to clear a flag, and "saved" never
+shows while `q` would ask to save (#880). An edit that returns to the saved value shows the
+banner again. `termp settings` ignores the final model, so nothing depends on `Saved()` after exit;
+a caller that needs "a save happened in this session" must add its own flag.
+
 A text row may carry a `validate` hook; the duration fields (Scan interval, Spotlight
 idle timeout) wire it to `config.ValidateDurationField` so parsing is never
 re-implemented in the TUI. On commit, an invalid value is rejected in place: the value
