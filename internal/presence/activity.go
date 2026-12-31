@@ -251,6 +251,16 @@ func normalizeActivity(activity Activity) Activity {
 	return activity
 }
 
+// PublishedActivity returns a copy of activity with the text SetActivity sends,
+// for previews. nil, which clears presence, stays nil.
+func PublishedActivity(activity *Activity) *Activity {
+	if activity == nil {
+		return nil
+	}
+	published := normalizeActivity(*activity)
+	return &published
+}
+
 func validateActivity(activity Activity) error {
 	for _, field := range activityTextFields(&activity) {
 		length := utf8.RuneCountInString(field.get(&activity))

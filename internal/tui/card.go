@@ -14,7 +14,7 @@ import (
 
 // CardState is everything the mock Discord card needs to render one frame.
 type CardState struct {
-	Activity  *presence.Activity
+	Activity  *presence.Activity // from presence.PublishedActivity, so the card shows what is sent
 	Connected bool
 	Now       time.Time
 	Recent    []RecentDetection
