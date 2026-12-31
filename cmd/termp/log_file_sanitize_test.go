@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -115,14 +116,28 @@ func runLogFileChild(t *testing.T, limit time.Duration, mode string, args ...str
 // TestDaemonLogStalledChildLeavesEvidence stalls that child, which starts no process of its
 // own, and checks that it is stopped and that the error shows where it was (#972).
 func TestDaemonLogStalledChildLeavesEvidence(t *testing.T) {
+	// The deadline is real, but the kill waits until the child has stalled, however long that
+	// took (#1042). A child that never stalls leaves its goroutines first, by its own timeout.
+	kill := killChild
+	t.Cleanup(func() { killChild = kill })
+	killChild = func(command *exec.Cmd) error {
+		root := strings.TrimPrefix(command.Env[len(command.Env)-1], "TERMP_TEST_ROOT=")
+		for deadline := time.Now().Add(15 * time.Second); !strings.Contains(daemonLogsUnder(root), "stalled pid="); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Error("timed out waiting for the child to write \"stalled pid=\" to its log before the kill")
+				break
+			}
+		}
+		return kill(command)
+	}
 	for _, tt := range []struct {
 		name  string
 		limit time.Duration
 		args  []string
 		want  []string
 	}{
-		{"own timeout", 4 * time.Second, nil, []string{"exit status 2", "panic: test timed out after 4s", "time.Sleep(", "TestDaemonLogFileIsSanitized("}},
-		{"killed", 3 * time.Second, []string{"-test.timeout=0"}, []string{"kill sent after 4.5s: context deadline exceeded"}},
+		{"own timeout", childTimeout, []string{"-test.timeout=4s"}, []string{"exit status 2", "panic: test timed out after 4s", "time.Sleep(", "TestDaemonLogFileIsSanitized("}},
+		{"killed", 2 * time.Second, []string{"-test.timeout=12s"}, []string{"kill sent after 3s: context deadline exceeded"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
