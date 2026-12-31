@@ -7,7 +7,8 @@ native user config directory, normally `%AppData%\termp\config.toml`.
 The format is TOML. Valid changes hot-reload (except `fallback_messages`, which is
 chosen once per daemon session; see its row below); an invalid edit leaves a running daemon's
 last-good behavior in place. If an existing config is already invalid when the daemon
-starts, the daemon stays running but disables presence until a valid change reloads.
+starts, the daemon stays running but disables presence, as `enabled = false` does, until a
+valid change reloads.
 Missing config files still use enabled first-run defaults. Startup load failures are
 surfaced through stderr, daemon logs, `termp status`, and the watch warning banner.
 Hot-reload failures are surfaced through the daemon log, status, and the live watch
@@ -36,7 +37,7 @@ config file.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `enabled` | bool | `true` | Master switch; false clears presence |
+| `enabled` | bool | `true` | Master switch; false clears presence, and the daemon stops looking for tools and records nothing about them |
 | `start_at_login` | bool | `true` | Setup preference mirrored by login-service installation |
 | `update_check` | bool | `true` | Permit anonymous GitHub release checks |
 | `auto_update` | bool | `false` | Install newer releases in the background, best effort; on macOS and Linux the daemon then restarts itself onto the new version when no tool is detected or the featured tool changes (not a daemon started by hand on Linux from Homebrew) |
