@@ -80,6 +80,9 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	return s.Status(), nil
 }
 
+// ErrRefusedPath starts the error for an executable path no systemd unit can carry.
+var ErrRefusedPath = errors.New("cannot install autostart from")
+
 // systemdInstallUnit builds the unit that runs exe. It refuses a path no unit can carry:
 // systemd checks the path after it has removed quotes and escapes (config_parse_exec, v249
 // to v257), so no way of writing a quote, a backslash or a control character helps (#941).
@@ -92,7 +95,7 @@ func systemdInstallUnit(exe string) ([]byte, error) {
 	if pathErr != nil || unitErr != nil || readErr != nil || isForeignUnixExecutable(target, exe) ||
 		strings.Contains(exe, "$$") || strings.Contains(exe, "${") ||
 		strings.ContainsFunc(exe, func(r rune) bool { return unicode.Is(unicode.Noncharacter_Code_Point, r) }) {
-		return nil, fmt.Errorf("cannot install autostart from %q: systemd refuses or misreads a path that contains a quote, a backslash, a control character, \"$$\" or \"${\", is not plain UTF-8 text, or is too long; move termp to another folder and install autostart from there", exe)
+		return nil, fmt.Errorf("%w %q: systemd refuses or misreads a path that contains a quote, a backslash, a control character, \"$$\" or \"${\", is not plain UTF-8 text, or is too long; move termp to another folder and install autostart from there", ErrRefusedPath, exe)
 	}
 	return unit, nil
 }

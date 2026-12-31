@@ -387,7 +387,9 @@ quote, a backslash or a control character (tab included) is accepted. Also refus
 path stays as written (a lone `$` or `$NAME` inside a word is not expanded; the `:` prefix that
 turns this off is not known to systemd v239); invalid UTF-8 and Unicode noncharacters
 (`utf8_is_valid`); a path of 4096 bytes or a name over 255; and what termp's own reader does not
-take (a byte-order mark). Setup reports the refusal as a failure and puts the config back.
+take (a byte-order mark). The error wraps `ErrRefusedPath`, by which setup follows #664: it prints
+the refusal, skips autostart, saves the other choices and exits 0. The path is checked before
+ownership, with or without a foreign unit, which is left alone either way.
 `BuildSystemdUnit` itself still writes such paths; only `systemdInstallUnit` may be used to
 install. `systemdWouldRun` in the tests is a separate model of systemd's reading, and
 `TestSystemdInstallTakesWhatSystemdRuns` holds that exactly the paths it runs are taken.

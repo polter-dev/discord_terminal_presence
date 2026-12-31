@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -67,23 +68,33 @@ func TestAutostartInstallRefusesPathSystemdDoesNotRun(t *testing.T) {
 	}
 }
 
+// Setup says why, leaves autostart alone and still saves the choices, as for any other
+// path `termp autostart install` refuses (#664).
 func TestSetupReportsPathSystemdDoesNotRun(t *testing.T) {
-	for name, daemonRunning := range map[string]bool{"no daemon": false, "daemon running": true} {
+	const foreign = "[Service]\nExecStart=/opt/other/termp start --foreground\n"
+	for name, unit := range map[string]string{"no unit": "", "foreign unit": foreign} {
 		t.Run(name, func(t *testing.T) {
 			manager, runner, configHome := newRefusedPathManager(t)
+			unitPath := filepath.Join(configHome, "systemd", "user", service.ServiceName)
+			if unit != "" {
+				if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, refusal := manager.Install("", false)
+			t.Setenv("SHELL", "")
 			original := config.Default()
 			original.StartAtLogin = false
-			saved := original
-			model := tui.NewSetupModel(original, func(next config.Config) (string, error) {
-				saved = next
-				return "/tmp/config.toml", nil
-			}, func(path string) error {
-				return installSetupAutostart(manager, path, daemonRunning)
-			}, nil, nil, func() (bool, error) {
-				return manager.Status().Installed, nil
-			})
+			configFile := filepath.Join(t.TempDir(), "config.toml")
+			model := newSetupModel(original, func(next config.Config) (string, error) {
+				return configFile, config.Save(next, configFile)
+			}, manager, nil)
+			// Turn on start at login, change the working directory choice, apply.
 			var cmd tea.Cmd
-			for _, key := range []tea.KeyType{tea.KeySpace, tea.KeyEnter, tea.KeyEnter} {
+			for _, key := range []tea.KeyType{tea.KeySpace, tea.KeyDown, tea.KeyDown, tea.KeySpace, tea.KeyEnter, tea.KeyEnter} {
 				var updated tea.Model
 				updated, cmd = model.Update(tea.KeyMsg{Type: key})
 				model = updated.(tui.SetupModel)
@@ -94,14 +105,32 @@ func TestSetupReportsPathSystemdDoesNotRun(t *testing.T) {
 			updated, _ := model.Update(cmd())
 			model = updated.(tui.SetupModel)
 
-			err := model.Err()
-			checkPathRefused(t, err, runner, configHome)
-			var skipped tui.SetupSkipAutostartError
-			if model.Applied() || errors.As(err, &skipped) || saved.StartAtLogin {
-				t.Errorf("applied = %t, error = %v, saved start_at_login = %t; want setup to fail and put the config back", model.Applied(), err, saved.StartAtLogin)
+			// setup exits 0 when the model has no error, and prints the warning.
+			if model.Err() != nil || !model.Applied() {
+				t.Errorf("error = %v, applied = %t; want setup to finish", model.Err(), model.Applied())
 			}
-			if view := model.View(); strings.Contains(view, "Autostart: installed") {
-				t.Errorf("setup says autostart is installed:\n%s", view)
+			if refusal == nil || model.AutostartWarning() != refusal.Error() {
+				t.Errorf("warning = %q, want what `termp autostart install` says: %v", model.AutostartWarning(), refusal)
+			}
+			if view := model.View(); !strings.Contains(view, "Autostart: skipped") || strings.Contains(view, "Autostart: installed") {
+				t.Errorf("summary does not say autostart was skipped:\n%s", view)
+			}
+			saved, err := config.LoadPath(configFile)
+			if err != nil || !saved.StartAtLogin || saved.Privacy.ShowDirectory == original.Privacy.ShowDirectory {
+				t.Errorf("saved start_at_login = %t, show_directory = %t, %v; want both choices kept", saved.StartAtLogin, saved.Privacy.ShowDirectory, err)
+			}
+			// While the daemon runs, setup only writes the definition.
+			var skipped tui.SetupSkipAutostartError
+			if err := installSetupAutostart(manager, "", true); !errors.As(err, &skipped) {
+				t.Errorf("error with the daemon running = %v, want autostart skipped", err)
+			}
+			for _, call := range runner.calls {
+				if !strings.Contains(call, " is-enabled ") && !strings.Contains(call, " is-active ") {
+					t.Errorf("systemctl call %q, want only status queries", call)
+				}
+			}
+			if got, err := os.ReadFile(unitPath); string(got) != unit || unit == "" && !os.IsNotExist(err) {
+				t.Errorf("unit = %q, %v; want it as it was: %q", got, err, unit)
 			}
 		})
 	}

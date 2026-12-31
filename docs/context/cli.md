@@ -212,7 +212,9 @@ executable through `service.ValidateInstallExecutable` (unforced; setup has no `
 equivalent) before autostart is registered; a refusal is wrapped as
 `tui.SetupSkipAutostartError`, so setup saves the config, skips autostart, and after the
 TUI exits prints the same refusal `termp autostart install` gives on stderr as a warning
-without failing (#664). A failure to resolve the executable at all still fails setup.
+without failing (#664). A path that no systemd unit can carry (`service.ErrRefusedPath`, #941)
+ends the same way: `setupLeavesAutostart` wraps the service layer's refusal in the same error.
+A failure to resolve the executable at all still fails setup.
 Its "is autostart installed" answer is `Installed || ForeignTask` on every OS (#830), so
 setup never says "already disabled" for a definition it cannot verify. When the service
 layer refuses to install over or remove such a definition (the returned state has
