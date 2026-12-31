@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -52,6 +53,45 @@ func TestWindowsSchtasksIntegration(t *testing.T) {
 	t.Run("task with a second action", func(t *testing.T) {
 		testWindowsTaskWithSecondAction(t, manager)
 	})
+	t.Run("task that ended with a failure code", func(t *testing.T) {
+		testWindowsTaskFailureResult(t, manager)
+	})
+}
+
+// testWindowsTaskFailureResult reads the result of a task that ended with 0x80070002
+// back from the real Task Scheduler, which prints it as a negative number (#885).
+func testWindowsTaskFailureResult(t *testing.T, manager Manager) {
+	// Refuses a real install's task, so nothing below can replace or remove one.
+	if _, err := manager.Uninstall(false); err != nil {
+		t.Fatalf("initial Uninstall() error = %v", err)
+	}
+	t.Cleanup(func() { _, _ = manager.Uninstall(true) })
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := BuildWindowsTaskXML(`C:\Windows\System32\cmd.exe`, "/c exit -2147024894", account.Username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := windowsService{runner: manager.Runner, executable: manager.Executable}
+	if err := service.createTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.runTask(); err != nil {
+		t.Fatal(err)
+	}
+	var out []byte
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(time.Second) {
+		out, err = manager.Runner.Run("schtasks", "/Query", "/TN", TaskName, "/FO", "CSV", "/V", "/NH")
+		if err == nil && bytes.Contains(out, []byte(`,"-2147024894",`)) {
+			if running, known := windowsTaskCSVRunningState(out); running || !known {
+				t.Fatalf("running, known = %t, %t, want false, true for %s", running, known, out)
+			}
+			return
+		}
+	}
+	t.Fatalf("no -2147024894 result within a minute: %v: %s", err, out)
 }
 
 // testWindowsTaskWithSecondAction reads a task with an action before termp's back

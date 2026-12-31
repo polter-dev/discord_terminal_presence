@@ -121,7 +121,11 @@ installed, instead of reporting a silent success (#539).
 When Windows rollback cannot end the replacement task, a valid verbose status showing the
 task is stopped makes the failure benign. A running or indeterminate result is joined into
 the install error, and prior activation is not restarted while the replacement process may
-still be running (#527).
+still be running (#527). Task Scheduler prints a result of `0x80000000` or more, which is every
+failure HRESULT, as a negative signed 32-bit decimal (`-2147024894` for `0x80070002`).
+`windowsTaskCSVRunningState` reads those as known and not running; until #885 they read as
+indeterminate, so a replacement that had failed left the restored task stopped. Anything that is
+not a 32-bit number stays indeterminate.
 Tests isolate the home with `fakeHome`, which sets `HOME` and `USERPROFILE` because
 `os.UserHomeDir` reads only `USERPROFILE` on Windows. Before #628 it set only `HOME`, so the
 unguarded simulated launchd/systemd tests wrote definitions into the real Windows profile and

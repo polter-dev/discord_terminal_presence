@@ -643,6 +643,13 @@ func windowsTaskCSVRunningState(data []byte) (running, known bool) {
 			continue
 		}
 		value := strings.TrimSpace(record[windowsLastRunResultColumn])
+		// schtasks prints 0x80000000 and up, every failure HRESULT, as a negative number (#885).
+		if strings.HasPrefix(value, "-") {
+			if _, err := strconv.ParseInt(value, 10, 32); err == nil {
+				known = true
+			}
+			continue
+		}
 		base := 10
 		if strings.HasPrefix(strings.ToLower(value), "0x") {
 			base = 0
@@ -651,5 +658,5 @@ func windowsTaskCSVRunningState(data []byte) (running, known bool) {
 			return result == schedSTaskRunning, true
 		}
 	}
-	return false, false
+	return false, known
 }

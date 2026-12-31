@@ -67,6 +67,7 @@ type windowsRollbackRunner struct {
 	verboseQueries       int
 	failVerboseQueryAt   int
 	verboseQueryFailures int
+	lastResult           string // of a task that is not running, "1" when empty
 }
 
 type simulatedExitError struct {
@@ -128,6 +129,9 @@ func (r *windowsRollbackRunner) Run(name string, args ...string) ([]byte, error)
 				return []byte("ERROR: Access is denied.\n"), simulatedExitError{code: 1}
 			}
 			result := "1"
+			if r.lastResult != "" {
+				result = r.lastResult
+			}
 			if r.running {
 				result = "0x41301"
 			}
@@ -2487,6 +2491,56 @@ func TestWindowsInstallRollbackTreatsEndFailureAsBenignWhenTaskIsStopped(t *test
 	}
 	if runner.verboseQueries != 3 {
 		t.Fatalf("verbose status queries = %d, want rollback to verify the task is stopped", runner.verboseQueries)
+	}
+}
+
+// TestWindowsInstallRollbackReadsSignedLastRunResult covers #885: schtasks prints a
+// result of 0x80000000 or more as a negative number, which read as unknown, so
+// rollback left the previously running task stopped.
+func TestWindowsInstallRollbackReadsSignedLastRunResult(t *testing.T) {
+	for _, tt := range []struct {
+		result string
+		known  bool
+	}{
+		{"-2147024894", true}, // 0x80070002, file not found
+		{"-1073741510", true}, // 0xC000013A, ended by Ctrl+C
+		{"-1", true},
+		{"-2147483648", true},
+		{"2147942402", true}, // 0x80070002 unsigned
+		{"0x80070002", true},
+		{"-2147483649", false}, // below 32 bits
+		{"-0x1", false},
+		{"-", false},
+		{"--1", false},
+		{"N/A", false},
+		{"-1\x1b[2J", false},
+	} {
+		t.Run(tt.result, func(t *testing.T) {
+			runner := &windowsRollbackRunner{
+				taskXML:     []byte(windowsEnabledTaskXML),
+				running:     true,
+				runFailures: 1,
+				endFailures: 1,
+				endOut:      "ERROR: The task is not running.\n",
+				lastResult:  tt.result,
+			}
+			_, err := (Manager{GOOS: "windows", Runner: runner}).Install(`C:\termp.exe`, false)
+			if err == nil || !strings.Contains(err.Error(), "schtasks run failed") {
+				t.Fatalf("Install() error = %v, want schtasks run failure", err)
+			}
+			if got := !strings.Contains(err.Error(), "stop failed scheduled task during rollback"); got != tt.known {
+				t.Errorf("rollback accepted the task as stopped = %t, want %t; error: %v", got, tt.known, err)
+			}
+			if runner.running != tt.known {
+				t.Errorf("previously running task restarted = %t, want %t", runner.running, tt.known)
+			}
+			if string(runner.taskXML) != windowsEnabledTaskXML {
+				t.Errorf("task definition after failed install = %q, want the previous one", runner.taskXML)
+			}
+			if strings.Contains(err.Error(), "\x1b") {
+				t.Errorf("error carries a raw control character: %q", err)
+			}
+		})
 	}
 }
 
