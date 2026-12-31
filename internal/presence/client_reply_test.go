@@ -149,10 +149,16 @@ func TestWriterPublishesThroughUnsolicitedFramesWithoutReconnecting(t *testing.T
 	var published []error
 	ctx, activities := runWriter(t, client, WithPublicationState(func(err error) { published = append(published, err) }))
 
-	for _, details := range []string{"good one", "bad", "good two", "good three", "good four"} {
+	for i, details := range []string{"good one", "bad", "good two", "good three", "good four"} {
 		sendActivity(t, ctx, activities, &Activity{Details: details})
+		// One sent before this publish finished would replace it (#975).
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if _, results := client.snapshot(); len(results) > i {
+				break
+			}
+		}
 	}
-	sendActivity(t, ctx, activities, nil) // accepted only once the previous publish finished
+	sendActivity(t, ctx, activities, nil)
 
 	logins, results := client.snapshot()
 	if len(results) != 5 {

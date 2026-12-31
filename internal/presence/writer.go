@@ -210,9 +210,9 @@ func (w *Writer) Run(ctx context.Context, detections <-chan detector.Detection) 
 }
 
 // RunActivities applies pre-built activities to Discord until ctx is cancelled or
-// the channel is closed. A nil activity clears presence. The writer owns the IPC
-// client on this single goroutine and reconnects with backoff when Discord is
-// unavailable, re-applying the current activity once it reconnects.
+// the channel is closed. A nil activity clears presence. The writer makes one IPC
+// client call at a time and reconnects with backoff when Discord is unavailable.
+// After any wait on Discord it acts on the newest state it was handed (#975).
 func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity) {
 	var (
 		desired   *Activity
@@ -227,6 +227,11 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 		wrote     bool
 		pending   bool
 		rejected  *activityPayload
+
+		// What arrived while the writer was busy and is not applied yet.
+		newer    *Activity
+		clearing bool
+		stopped  bool
 
 		// publicationRejected mirrors the default, unreported state: no
 		// activity has ever been permanently rejected. reportPublication
@@ -306,8 +311,81 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 		writeC = write.C()
 	}
 
+	receive := func(activity *Activity, ok bool) {
+		if !ok {
+			stopped, activities = true, nil
+			return
+		}
+		newer = activity
+		clearing = clearing || activity == nil
+	}
+
+	// wait makes one client call and keeps receiving meanwhile. The sender blocks
+	// until it is received, so without this a second change (such as presence
+	// going off) would stay unseen behind the first until after the next push.
+	wait := func(call func() error) error {
+		done := make(chan error, 1)
+		go func() { done <- call() }()
+		for {
+			select {
+			case activity, ok := <-activities:
+				receive(activity, ok)
+			case err := <-done:
+				return err
+			}
+		}
+	}
+
+	// superseded reports whether desired is no longer the newest state.
+	superseded := func() bool {
+		for waiting := true; waiting; {
+			select {
+			case activity, ok := <-activities:
+				receive(activity, ok)
+			default:
+				waiting = false
+			}
+		}
+		stopped = stopped || ctx.Err() != nil
+		return stopped || clearing || newer != nil
+	}
+
+	acceptNewer := func() {
+		if rejected != nil && !activityPayloadEqual(*newer, *rejected) {
+			rejected = nil
+		}
+		desired, newer = newer, nil
+	}
+
+	// refresh moves desired to the newest activity. It returns false when nothing
+	// may be sent, because presence is to be cleared or the writer is stopping.
+	refresh := func() bool {
+		if !superseded() {
+			return true
+		}
+		if stopped || clearing {
+			return false
+		}
+		acceptNewer()
+		return true
+	}
+
+	// push logs nothing about an activity that was superseded during the call.
+	push := func() error {
+		err := wait(func() error { return w.client.SetActivity(*desired) })
+		switch {
+		case superseded():
+		case err != nil:
+			w.debugf("presence push failed: %v", err)
+		default:
+			w.logPush(desired)
+		}
+		return err
+	}
+
 	clear := func() {
 		w.debugf("presence clear")
+		clearing = false
 		desired = nil
 		rejected = nil
 		pending = false
@@ -325,7 +403,7 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 	}
 
 	applyDesired := func() error {
-		if desired == nil {
+		if desired == nil || !refresh() {
 			return nil
 		}
 		if rejected != nil && activityPayloadEqual(*desired, *rejected) {
@@ -333,15 +411,17 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 		}
 		if !connected {
 			w.debugf("presence connect attempt")
-			if err := w.client.Login(w.appID); err != nil {
+			if err := wait(func() error { return w.client.Login(w.appID) }); err != nil {
 				w.debugf("presence connect failed: %v", err)
 				scheduleRetry()
 				return err
 			}
 			setConnected(true)
+			if !refresh() {
+				return nil
+			}
 		}
-		if err := w.client.SetActivity(*desired); err != nil {
-			w.debugf("presence push failed: %v", err)
+		if err := push(); err != nil {
 			if isPermanentActivityError(err) {
 				w.debugf("presence payload rejected permanently; waiting for activity change")
 				rejectedPayload := activityPayloadFor(*desired)
@@ -360,7 +440,6 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 			scheduleRetry()
 			return err
 		}
-		w.logPush(desired)
 		rejected = nil
 		lastWrite = w.clock.Now()
 		wrote = true
@@ -405,20 +484,20 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 	}()
 
 	for {
+		if clearing {
+			clear()
+		}
+		if stopped {
+			return
+		}
+		if newer != nil {
+			acceptNewer()
+			requestApply()
+			continue
+		}
 		select {
 		case activity, ok := <-activities:
-			if !ok {
-				return
-			}
-			if activity == nil {
-				clear()
-				continue
-			}
-			if rejected != nil && !activityPayloadEqual(*activity, *rejected) {
-				rejected = nil
-			}
-			desired = activity
-			requestApply()
+			receive(activity, ok)
 		case <-retryC:
 			retry = nil
 			retryC = nil
@@ -453,16 +532,15 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 				setConnected(false)
 			}
 			w.debugf("presence connect requested")
-			if err := w.client.Login(w.appID); err != nil {
+			if err := wait(func() error { return w.client.Login(w.appID) }); err != nil {
 				w.debugf("presence connect failed: %v", err)
 				scheduleRetry()
 				request.result <- reconnectResult{err: err}
 				continue
 			}
 			setConnected(true)
-			if desired != nil && (rejected == nil || !activityPayloadEqual(*desired, *rejected)) {
-				if err := w.client.SetActivity(*desired); err != nil {
-					w.debugf("presence push failed: %v", err)
+			if desired != nil && refresh() && (rejected == nil || !activityPayloadEqual(*desired, *rejected)) {
+				if err := push(); err != nil {
 					if isPermanentActivityError(err) {
 						w.debugf("presence payload rejected permanently; waiting for activity change")
 						rejectedPayload := activityPayloadFor(*desired)
@@ -478,7 +556,6 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 					request.result <- reconnectResult{err: err}
 					continue
 				}
-				w.logPush(desired)
 				rejected = nil
 				lastWrite = w.clock.Now()
 				wrote = true

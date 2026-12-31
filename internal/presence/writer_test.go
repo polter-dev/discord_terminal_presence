@@ -728,6 +728,170 @@ func TestWriterRunActivitiesReconnectsCoalescesClearsAndShutsDown(t *testing.T) 
 	}
 }
 
+// slowClient holds the calls named by slow open until the test releases them.
+type slowClient struct {
+	*fakeClient
+	slow    string
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *slowClient) hold(call string) {
+	if call == c.slow {
+		c.entered <- struct{}{}
+		<-c.release
+	}
+}
+
+func (c *slowClient) Login(appID string) error {
+	c.hold("login")
+	return c.fakeClient.Login(appID)
+}
+
+func (c *slowClient) SetActivity(activity Activity) error {
+	c.hold("set")
+	return c.fakeClient.SetActivity(activity)
+}
+
+// runSlowClient hands the writer "old", sends newer while the slow call is open
+// and releases it. It returns the details sent to Discord and the log, once the
+// writer has handled everything. With stop, the writer is stopped after newer.
+func runSlowClient(t *testing.T, client *slowClient, reconnect, stop bool, newer []*Activity) (sent []string, logged string) {
+	t.Helper()
+	client.entered, client.release = make(chan struct{}), make(chan struct{})
+	var log strings.Builder // written by the writer goroutine, read after it ends
+	writer, err := NewWriter(client, "app-id",
+		WithRetryDelays(time.Hour),
+		withReapplyInterval(0),
+		WithMinWriteInterval(0),
+		WithDebugf(func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	activities := make(chan *Activity)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		writer.RunActivities(ctx, activities)
+	}()
+
+	hold := client.slow
+	if reconnect {
+		client.slow = ""
+	}
+	sendActivity(t, ctx, activities, &Activity{Details: "old"})
+	if reconnect {
+		// The first request returns once "old" is out; the second one is slow.
+		if _, err := writer.Reconnect(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		client.slow = hold
+		go func() { _, _ = writer.Reconnect(ctx, true) }()
+	}
+	<-client.entered
+
+	taken := make(chan struct{})
+	go func() {
+		defer close(taken)
+		for _, activity := range newer {
+			activities <- activity
+		}
+	}()
+	select {
+	case <-taken:
+	case <-time.After(time.Second):
+		// This writer receives nothing during the call. The change is waiting.
+	}
+	if stop {
+		cancel()
+	}
+	client.slow = ""
+	close(client.release)
+	<-taken
+	if !stop {
+		// Answered only when the writer is idle again.
+		_, _ = writer.Reconnect(ctx, false)
+	}
+	cancel()
+	<-done
+	for _, activity := range client.activities() {
+		sent = append(sent, activity.Details)
+	}
+	return sent, log.String()
+}
+
+// TestWriterSendsNewestStateAfterSlowConnect: what arrives while the writer
+// connects replaces the update it was connecting for (#975).
+func TestWriterSendsNewestStateAfterSlowConnect(t *testing.T) {
+	hidden, last := &Activity{Details: "hidden"}, &Activity{Details: "last"}
+	for _, reconnect := range []bool{false, true} {
+		for _, tc := range []struct {
+			name  string
+			newer []*Activity
+			stop  bool
+			want  []string
+		}{
+			{name: "nothing new", want: []string{"old"}},
+			{name: "cleared", newer: []*Activity{nil}},
+			{name: "replaced", newer: []*Activity{hidden}, want: []string{"hidden"}},
+			{name: "replaced twice", newer: []*Activity{hidden, last}, want: []string{"last"}},
+			{name: "replaced then cleared", newer: []*Activity{hidden, nil}},
+			{name: "cleared then replaced", newer: []*Activity{nil, last}, want: []string{"last"}},
+			{name: "stopped", stop: true},
+		} {
+			t.Run(fmt.Sprintf("%s/reconnect=%t", tc.name, reconnect), func(t *testing.T) {
+				client := &slowClient{fakeClient: newFakeClient(nil), slow: "login"}
+				want := tc.want
+				if reconnect {
+					want = append([]string{"old"}, want...) // sent before the slow call
+				}
+				sent, logged := runSlowClient(t, client, reconnect, tc.stop, tc.newer)
+				if !reflect.DeepEqual(sent, want) {
+					t.Errorf("sent %q, want %q; log:\n%s", sent, want, logged)
+				}
+				if got := strings.Count(logged, "presence push:"); got != len(want) {
+					t.Errorf("%d pushes logged, want %d:\n%s", got, len(want), logged)
+				}
+				cleared := 0
+				for _, activity := range tc.newer {
+					if activity == nil {
+						cleared = 1
+					}
+				}
+				if got := strings.Count(logged, "presence clear"); got != cleared {
+					t.Errorf("%d clears logged, want %d:\n%s", got, cleared, logged)
+				}
+			})
+		}
+	}
+}
+
+// TestWriterLogsNothingAboutSupersededWrite: a payload that already left cannot
+// be recalled, but its late log line would name what the user has hidden (#975).
+func TestWriterLogsNothingAboutSupersededWrite(t *testing.T) {
+	for _, failure := range []error{nil, errors.New("old refused"), &discordIPCError{code: 4000, message: "old refused"}} {
+		for _, newer := range []*Activity{nil, {Details: "hidden"}} {
+			t.Run(fmt.Sprintf("error=%v/cleared=%t", failure, newer == nil), func(t *testing.T) {
+				client := &slowClient{fakeClient: newFakeClient(nil), slow: "set"}
+				client.setSetErrors(failure)
+				sent, logged := runSlowClient(t, client, false, false, []*Activity{newer})
+				if len(sent) == 0 || sent[0] != "old" {
+					t.Fatalf("precondition: sent %q, want old first", sent)
+				}
+				if strings.Contains(logged, "old") {
+					t.Errorf("the log names the superseded activity:\n%s", logged)
+				}
+				if cleared := strings.Contains(logged, "presence clear"); cleared != (newer == nil) {
+					t.Errorf("cleared = %t, want %t:\n%s", cleared, newer == nil, logged)
+				}
+			})
+		}
+	}
+}
+
 func sendActivity(t *testing.T, ctx context.Context, ch chan<- *Activity, activity *Activity) {
 	t.Helper()
 	select {
