@@ -110,15 +110,13 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 	if restarted {
 		fmt.Fprintf(deps.stdout, "Stopped relaunched daemon (pid %d).\n", restartedPID)
 	}
-	removedCompletions, err := deps.removeCompletion(deps.homeDir)
-	if err != nil {
-		return err
-	}
+	removedCompletions, completionErr := deps.removeCompletion(deps.homeDir)
 	for _, path := range removedCompletions {
 		fmt.Fprintf(deps.stdout, "Removed shell completion: %s\n", path)
 	}
 
-	var removalErrors []error
+	// A completion file that stays does not keep the rest of the data (#794).
+	removalErrors := []error{completionErr}
 	for _, target := range targets {
 		kept, err := removeUninstallTarget(target, deps.removeFile, deps.removeAll)
 		if err != nil {

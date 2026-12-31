@@ -236,6 +236,14 @@ The plan shown before the confirmation takes its completion paths from
 path earlier versions used is named before it is removed (#787,
 `TestUninstallAllPlanListsEveryRemovedCompletion`).
 
+A completion file that cannot be removed does not stop full uninstall (#794): it prints each
+removed file, goes on to config, state, cache and logs, and returns every failure joined,
+each with its path, so the exit status is 1 and neither "All termp-created data was removed"
+nor the binary command is printed after it. A second run finishes the job
+(`TestUninstallAllContinuesAfterCompletionFailure`). A failure to stop the daemon or remove
+autostart still ends the run before any file is deleted. `termp completion uninstall` also
+prints what it removed before it returns an error.
+
 Automatic updates are asynchronous and non-interactive; the no-sudo rule is absolute for
 them (an unattended update must never invoke `sudo`), so the destination-writability
 preflight below is narrowly fail-*closed*, not fail-open. Unix generic installs preflight
