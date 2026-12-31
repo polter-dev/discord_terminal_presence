@@ -521,6 +521,10 @@ Two surfaces carry the fix, one per path:
   for a confirmed update whose later restart check timed out: that rewrites the record as
   unconfirmed with a time after `LastUpdate`, so a release build at the target says to restart
   and a development build prints no row.
+  Where termp never updates itself (Scoop, a Windows archive, a system package) a release build
+  prints a "skipped" row that points at a manual update; off Windows `status` does not detect
+  the install method, so only from a recorded skip. A development build prints none, because
+  `termp update` refuses it (#957).
   The row names `termp stop` and `termp start` unless the record carries `RestartPending`
   (#763). `runPeriodicAutomaticUpdate` sets that when it arms a non-nil `updateRestart`, so
   the row promises an automatic restart only when the daemon has one waiting:
@@ -532,6 +536,7 @@ Two surfaces carry the fix, one per path:
   | Windows (nil `updateRestart`) | run `termp stop` then `termp start` |
   | installed, not confirmed yet (seconds; `Unapplied`, #828) | run `termp stop` then `termp start` |
   | not confirmed, status printed by a development build (#934) | no row |
+  | Scoop, Windows archive or system package, status printed by a development build (#957) | no row |
   | `auto_update` off, config unreadable, no daemon, or a daemon started after the install | no row |
 
 **Start-generation evidence for the pending-restart notice (#606).** As shipped for #584
@@ -723,8 +728,9 @@ is drawn from it.
 Deliberate asymmetry: this errs toward **preserving**. A failure for the version still
 being offered is kept, because that is a real failure `termp status` is the place to
 learn about; only a target the source is demonstrably not offering is deleted. Nothing
-is inferred from silence. Successful attempt records (`Error == ""`) are never touched —
-`clearStaleAutomaticUpdateAttempt` returns before consulting the staleness predicate.
+is inferred from silence. A successful attempt record (`Error == ""`) is kept while the running
+version is behind its target and cleared by the first refresh of a daemon that is not (#584),
+a development build's included (#956).
 Clearing stays best-effort throughout: read and write failures are logged via `debugf`
 and never propagate, so nothing here can delay or fail daemon startup.
 

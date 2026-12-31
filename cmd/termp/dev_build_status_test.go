@@ -76,3 +76,48 @@ func TestDevelopmentBuildStatusClaimsOnlyAConfirmedInstall(t *testing.T) {
 		})
 	}
 }
+
+// Where termp never updates itself, status sends a release build to a manual
+// update. A development build cannot follow that: `termp update` refuses it
+// (issue #957).
+func TestDevelopmentBuildStatusHasNoManualUpdateAdvice(t *testing.T) {
+	for _, tt := range []struct {
+		goos   string
+		method updatepkg.InstallMethod
+	}{
+		{"windows", updatepkg.InstallScoop},
+		{"windows", updatepkg.InstallGeneric},
+		{"linux", updatepkg.InstallDebian},
+		{"linux", updatepkg.InstallRPM},
+		{"linux", updatepkg.InstallSystemPackage},
+	} {
+		for name, record := range map[string]func(statePath string) error{
+			"no attempt": func(string) error { return nil },
+			"failed": func(statePath string) error {
+				return updatepkg.RecordAutomaticUpdateAttempt(statePath, "v1.1.0", time.Now(), errors.New("install failed"))
+			},
+			"installed": func(statePath string) error {
+				return updatepkg.RecordAutomaticUpdateAttempt(statePath, "v1.1.0", time.Now(), nil)
+			},
+		} {
+			t.Run(tt.goos+"/"+string(tt.method)+"/"+name, func(t *testing.T) {
+				statePath := isolateUpdateState(t, "1.0.0")
+				if err := record(statePath); err != nil {
+					t.Fatal(err)
+				}
+				status := func(current string) string {
+					daemon := runningDaemonEvidence{running: true, startedAt: time.Now().Add(-time.Hour)}
+					return automaticUpdateStatus(statePath, true, current, tt.goos, tt.method, daemon, time.Now())
+				}
+				if got := status("1.0.0"); !strings.HasPrefix(got, "skipped: ") {
+					t.Errorf("status of a release = %q, want its skipped row", got)
+				}
+				for _, current := range []string{"dev", "abc1234", "v1.0.0-3-gabc1234", "1.0.0-SNAPSHOT-30f8a53"} {
+					if got := status(current); got != "" {
+						t.Errorf("status of %s = %q, want no row", current, got)
+					}
+				}
+			})
+		}
+	}
+}
