@@ -339,6 +339,52 @@ func TestSystemdInstallRefusesBesideLeftoverDropIn(t *testing.T) {
 	}
 }
 
+// #830: a drop-in folder that is a file, or lies below one, holds no drop-ins (systemd
+// cannot open it either), so a refusal must not blame drop-in files that do not exist.
+func TestSystemdDropInFolderThatIsNotAFolderHoldsNoDropIns(t *testing.T) {
+	file := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := Manager{GOOS: "linux", Runner: activeSystemdRunner(), Executable: systemdTestExe}
+	installFailsAsWithoutDropIns := func(t *testing.T) {
+		for _, force := range []bool{false, true} {
+			state, err := manager.Install(systemdTestExe, force)
+			if err == nil || state.ForeignTask || strings.Contains(err.Error(), "drop-in") {
+				t.Errorf("Install(force=%t) = %+v, %v; want only the failure to create the folder", force, state, err)
+			}
+		}
+	}
+	t.Run("the config home is a file", func(t *testing.T) {
+		config := filepath.Join(fakeHome(t), "config")
+		file(t, config)
+		t.Setenv("XDG_CONFIG_HOME", config)
+		installFailsAsWithoutDropIns(t)
+	})
+	t.Run("systemd/user is a file", func(t *testing.T) {
+		file(t, filepath.Join(fakeHome(t), ".config", "systemd", "user"))
+		installFailsAsWithoutDropIns(t)
+	})
+	t.Run("termp.service.d is a file", func(t *testing.T) {
+		path := writeDefinition(t, "linux", ownSystemdUnit)
+		file(t, path+".d")
+		if state := manager.Status(); !state.Installed || state.ForeignTask {
+			t.Errorf("Status() = %+v, want termp's own unit", state)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if state, err := manager.Install(systemdTestExe, false); err != nil || !state.Installed {
+			t.Errorf("Install() = %+v, %v; want it installed", state, err)
+		}
+	})
+}
+
 func TestSystemdForceStillTakesOverUnitWithDropIn(t *testing.T) {
 	path := writeDefinition(t, "linux", "[Service]\nExecStart=/opt/foreign/daemon\n")
 	const override = "[Service]\nExecStartPre=/opt/foreign/hook\n"

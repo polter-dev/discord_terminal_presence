@@ -302,7 +302,8 @@ func linuxRefusal(status State) error {
 func systemdDropIns(unitPath string) ([]string, error) {
 	folder := unitPath + ".d"
 	entries, err := os.ReadDir(folder)
-	if err != nil && !os.IsNotExist(err) {
+	// A file in the folder's place, or above it, holds no drop-ins; systemd cannot open it either.
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 		return nil, err
 	}
 	null, _ := os.Stat(os.DevNull)
