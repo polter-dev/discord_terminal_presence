@@ -157,6 +157,9 @@ func TestDaemonLogStalledChildLeavesEvidence(t *testing.T) {
 					t.Errorf("error does not contain %q", want)
 				}
 			}
+			if tt.name == "killed" && strings.Contains(text, "panic: test timed out") {
+				t.Error("the kill did not end the child: its own test timeout did")
+			}
 			// Both children printed this, but only one ended by itself.
 			if err := failedByItself(err, text, "stalled pid="); (err == nil) != (tt.name == "own timeout") {
 				t.Errorf("failedByItself() = %v", err)
