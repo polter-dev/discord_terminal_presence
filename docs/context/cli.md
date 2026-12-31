@@ -513,7 +513,10 @@ Two surfaces carry the fix, one per path:
   third condition: the record is a success or `Confirmed`, or a `LastUpdate` at least as new as
   the attempt names the target or newer (#934). Otherwise it prints no row, not the release
   build's "failed" one: the record cannot say whether a package manager has replaced the binary
-  since. A plain failure or skip gives no row from a development build either.
+  since. A plain failure or skip gives no row from a development build either. The same goes
+  for a confirmed update whose later restart check timed out: that rewrites the record as
+  unconfirmed with a time after `LastUpdate`, so a release build at the target says to restart
+  and a development build prints no row.
   The row names `termp stop` and `termp start` unless the record carries `RestartPending`
   (#763). `runPeriodicAutomaticUpdate` sets that when it arms a non-nil `updateRestart`, so
   the row promises an automatic restart only when the daemon has one waiting:
@@ -691,6 +694,12 @@ now (see **Update completion and the stale daemon** below), so the skip moved ou
 the helper and into the predicate. The second rule deliberately does not apply to a
 success: a successful install superseded by a newer release is still an install the
 running daemon has not picked up, and clearing it would silently drop the notice.
+
+A daemon from a development build uses neither rule (#956). It is never behind a target, so
+the first rule used to make it delete every record, a release daemon's true failure included.
+It now clears only a record that `attemptSeenOnDisk` accepts (see **Automatic (daemon)**
+above) and leaves the state file untouched otherwise, a superseded target included: the next
+release daemon retires or replaces that record.
 
 The second rule exists because the first alone cannot retire a target that is bogus:
 the reporter's cache held `target_version: "1.1.0"`, which is not a real release and

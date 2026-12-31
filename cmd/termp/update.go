@@ -344,12 +344,19 @@ func runAutomaticUpdateWithStatePathForPlatform(ctx context.Context, cfg config.
 // A failure for the version still being offered is deliberately preserved.
 // That one is real and actionable, and `termp status` is where users are told
 // to look for it.
+//
+// A development build is never behind a release and never asks the source, so
+// it removes only a record of a release the state file shows was on disk
+// (issue #956).
 func retireStaleAutomaticUpdateAttempt(statePath, current, checkedLatest string) {
 	latest := checkedLatest
 	if latest == "" {
 		latest = updatepkg.LastKnownLatest(statePath)
 	}
 	clearStaleAutomaticUpdateAttempt(statePath, func(attempt updatepkg.AutomaticUpdateAttempt) bool {
+		if updatepkg.IsDevelopmentVersion(current) {
+			return attemptSeenOnDisk(statePath, attempt)
+		}
 		if !updatepkg.IsNewer(current, attempt.Target) {
 			return true
 		}
