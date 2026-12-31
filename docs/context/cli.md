@@ -390,8 +390,12 @@ Windows that constant is "path not found", which `os.ErrNotExist` already matche
 in the file removal, in `stopDaemonAndPublisher` (the PID file is below `XDG_RUNTIME_DIR` or the
 cache folder; a daemon found through `discord.json` is still stopped, and `termp stop` says "daemon
 is not running") and in the service `Uninstall` (the systemd unit is below `XDG_CONFIG_HOME`).
-`autostart disable` and `autostart enable` also answer as for a missing definition there, and
-`disable` still stops the daemon (#913, `autostart_blocked_path_test.go`).
+`autostart disable` and `autostart enable` also act as for a missing definition there (exit status,
+calls, `disable` still stops the daemon), but an install would fail, so they print "autostart not
+installed: <path> is not a folder; move or remove it to set autostart up" instead of the advice to
+run it; `disable` adds "(nothing to disable)" (#913, `autostart_blocked_path_test.go`). For a loaded
+launchd job the same sentence replaces the install half of the advice, and `enable` still names
+`termp autostart uninstall`, which works there.
 Permission errors, link loops and every other failure still end in exit 1.
 
 When something is at a data folder's path but it is not a folder or a link to one (a file, a pipe,

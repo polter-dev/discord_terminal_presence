@@ -147,7 +147,10 @@ matching `Uninstall`, so the job can still be booted out on a retry (#539).
 macOS and Linux `Uninstall` treat a definition path below something that is not a folder
 (`ENOTDIR`, for example `XDG_CONFIG_HOME` set to a regular file) as not installed, like a missing
 one (#886), and so do `Disable` and `Enable` (#913): a loaded launchd job is unloaded or reported as
-below, and `termp autostart disable` goes on to stop the daemon. Every other `os.Stat` error is still
+below, and `termp autostart disable` goes on to stop the daemon. Only their text differs: an install
+cannot work there, so `State.Message` names what is in the way (`blockedBy`: "<path> is not a folder;
+move or remove it to set autostart up") and the CLI prints that in place of its install advice, also
+beside a loaded job. For a missing definition `Message` holds no such text. Every other `os.Stat` error is still
 returned. The macOS `status()` does not count such a path as a missing plist, so `Enable` marks the
 orphan itself, `Disable` and `Uninstall` ask `launchctl print` once more than for a missing one, and
 `termp status` shows the loaded job without the `Orphaned` advice.

@@ -262,6 +262,7 @@ func (s linuxService) Disable() (State, error) {
 		return State{Supported: true}, err
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		status.Message = blockedBy(path)
 		return status, nil
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
@@ -282,6 +283,7 @@ func (s linuxService) Enable() (State, error) {
 		return State{Supported: true}, err
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		status.Message = blockedBy(path)
 		return status, nil
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err

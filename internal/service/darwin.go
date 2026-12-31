@@ -22,7 +22,7 @@ var (
 	orphanUnloadPoll  = 200 * time.Millisecond
 )
 
-const orphanMessage = "the launchd plist is gone, but launchd still has its job loaded and restarts the daemon; run `termp autostart uninstall` to remove the job, or `termp autostart install` to set autostart up again"
+const orphanMessage = "the launchd plist is gone, but launchd still has its job loaded and restarts the daemon; run `termp autostart uninstall` to remove the job"
 
 type darwinService struct {
 	runner     Runner
@@ -198,6 +198,7 @@ func (s darwinService) Disable() (State, error) {
 		return State{Supported: true}, err
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		status.Message = blockedBy(path)
 		return s.removeOrphan(status)
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
@@ -221,8 +222,9 @@ func (s darwinService) Enable() (State, error) {
 		return s.status(context.Background(), true), nil
 	} else if errors.Is(err, syscall.ENOTDIR) {
 		// Status has asked launchd here, but marks an orphan only for a plist that is missing.
+		status.Message = blockedBy(path)
 		if status.Loaded == "true" {
-			status.Orphaned, status.Message = true, orphanMessage
+			status.Orphaned, status.Message = true, orphanMessage+"; "+status.Message
 		}
 		return status, nil
 	} else if err != nil {
@@ -272,7 +274,7 @@ func (s darwinService) status(ctx context.Context, live bool) State {
 	}
 	if missing && state.Loaded == "true" {
 		state.Orphaned = true
-		state.Message = orphanMessage
+		state.Message = orphanMessage + ", or `termp autostart install` to set autostart up again"
 	}
 	return state
 }
