@@ -18,7 +18,8 @@ jobs:
     # The real `systemctl --user` against a disposable runner (#1020). No sudo: everything
     # termp and these checks touch is in the runner's home, temp and runtime folders.
     name: Linux systemd autostart
-    runs-on: ubuntu-latest
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-22.04, ubuntu-24.04, ubuntu-latest]}}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - name: Check out repository
@@ -218,7 +219,7 @@ jobs:
               advice='; run `termp autostart uninstall --force` to remove it'
               case $kind in
                 unreadable) echo mine >"$unit"; chmod 0 "$unit" ;;
-                unreadable-link) echo mine >"$HOME/odd/mine"; chmod 0 "$HOME/odd/mine"; ln -s "$HOME/odd/mine" "$unit" ;;
+                unreadable-link) install -m 0 /dev/null "$HOME/odd/mine"; ln -s "$HOME/odd/mine" "$unit" ;;
                 socket) (cd "${unit%/*}" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' "${unit##*/}") ;;
                 *-folder) mkdir "$unit"; advice='; it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there' ;;
                 link-loop) ln -s termp.service "$unit"; advice='too many levels of symbolic links' ;; # the system's error, no advice
@@ -336,3 +337,34 @@ jobs:
           rm -f "$unit"
           result="$result; with the pipe gone it $(manager); daemons left: $(daemons)"
           echo "::notice title=Pipe at the unit path::$result"
+
+      - name: Probe
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          check=probe
+          for d in unreadable unreadable-link loop readable-foreign; do
+            echo "=== drop-in folder $d"
+            clean; install_running; mkdir -p "$HOME/dd"; chmod 755 "$HOME/dd"
+            case $d in
+              unreadable) mkdir "$unit.d"; chmod 0 "$unit.d"; sc disable termp.service || true ; state; sc daemon-reload; state; sc stop termp.service || true;;
+              unreadable-link) ln -s "$HOME/dd" "$unit.d"; chmod 0 "$HOME/dd" ;;
+              loop) ln -s termp.service.d "$unit.d" ;;
+              *) mkdir "$unit.d"; printf '[Service]\nExecStartPre=/bin/true\n' >"$unit.d/x.conf" ;;
+            esac
+            bounded autostart uninstall --force || true
+            state; bounded stop || true
+            rm -f "$unit.d" 2>/dev/null || true
+          done
+          chmod 755 "$HOME/dd"
+          release() { timeout 2 bash -c 'exec 3<>"$1"; sleep 0.2' _ "$unit" || true; }
+          for c in is-enabled is-active "disable --now"; do
+            echo "=== pipe, systemctl --user $c"
+            clean; install_running; rm "$unit"; mkfifo "$unit"
+            s=$SECONDS; r=0; timeout 100 systemctl --user $c termp.service || r=$?
+            echo "$c: exit $r after $((SECONDS - s)) s"
+            if sc show -p Version; then echo answers; else echo "no answer"; fi
+            release; release; rm -f "$unit"
+          done
