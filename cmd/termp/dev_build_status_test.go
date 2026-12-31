@@ -41,6 +41,14 @@ func TestDevelopmentBuildStatusClaimsOnlyAConfirmedInstall(t *testing.T) {
 			install(t, "1.0.0")
 			recordLastUpdate("1.0.0", "1.2.0")
 		}, "1.2.0", "installed v1.1.0", true},
+		"binary unchanged, then the target by hand": {func(t *testing.T) {
+			install(t, "1.0.0")
+			recordLastUpdate("1.0.0", "1.1.0")
+		}, "1.1.0", "installed v1.1.0", true},
+		"unconfirmed, then settled at the attempt time": {func(t *testing.T) {
+			recordUnappliedUpdate("v1.1.0", errUnconfirmedUpdate.error, false)
+			settleUnconfirmedUpdate(updatepkg.DefaultCachePath(), "1.1.0")
+		}, "1.1.0", "installed v1.1.0", true},
 		"binary unchanged, then an older release by hand": {func(t *testing.T) {
 			install(t, "1.0.0")
 			recordLastUpdate("1.0.0", "1.0.5")
