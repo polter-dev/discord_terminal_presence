@@ -169,3 +169,95 @@ jobs:
           done
           [ -c /dev/null ] || bad "/dev/null is no longer a device"
           exit "$failed"
+
+      - name: "Scout: the plist is deleted by hand while the job is loaded"
+        if: always()
+        timeout-minutes: 5
+        env:
+          PART: "1"
+        run: |
+          set +e
+          exe="$HOME/.local/bin/termp"
+          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
+          job="gui/$(id -u)/dev.termp.daemon"
+          # termp reaches launchctl through this recorder; the step itself calls /bin/launchctl.
+          mkdir -p "$HOME/shim"
+          printf '#!/bin/sh\necho "$*" >>"$HOME/lc.log"\nexec /bin/launchctl "$@"\n' >"$HOME/shim/launchctl"
+          chmod +x "$HOME/shim/launchctl"
+          export PATH="$HOME/shim:$PATH"
+
+          bounded() {
+            : >"$HOME/lc.log"
+            echo "\$ termp $*"
+            "$exe" "$@" >termp.out 2>&1 </dev/null &
+            pid=$!
+            for _ in $(seq 100); do
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 0.2
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "TIMEOUT: termp $* did not return in 20 s"
+              kill -9 "$pid"
+            fi
+            wait "$pid"
+            status=$?
+            sed 's/^/  | /' termp.out | cat -v
+            echo "  exit $status"
+            echo "  launchctl calls by termp: $(tr '\n' ';' <"$HOME/lc.log")"
+          }
+          daemon() { ps -axo pid=,command= | awk -v e="$exe" '$2 == e && $3 == "start" {printf "%s ", $1}'; }
+          look() {
+            loaded=no
+            if /bin/launchctl print "$job" >print.out 2>&1; then loaded=yes; fi
+            echo "  [$1] job loaded: $loaded; launchd pid: $(awk '$1 == "pid" {print $3}' print.out); daemon pid: $(daemon); plist: $([ -e "$plist" ] && echo present || echo missing)"
+          }
+          clean() {
+            /bin/launchctl print "$job" >/dev/null 2>&1 || { echo "  cleanup: job not loaded"; rm -f "$plist"; return; }
+            /bin/launchctl bootout "$job"
+            echo "  cleanup: bootout by label without a plist, exit $?"
+            for _ in $(seq 25); do [ -z "$(daemon)" ] && break; sleep 0.2; done
+            look "after bootout"
+            rm -f "$plist"
+          }
+          fresh() { # a loaded job whose daemon has run for over 10 s, so launchd does not delay a restart
+            "$exe" autostart install >install.out 2>&1 || { echo "INSTALL FAILED"; cat install.out; }
+            sleep 12
+            look "installed"
+            [ "$1" = keep ] || rm "$plist"
+          }
+          check() {
+            n=$((n + 1))
+            echo "=== $PART.$n $1: termp $2 ==="
+            fresh "$1"
+            bounded $2
+            look "at once"
+            sleep 15
+            look "after 15 s"
+            clean
+          }
+
+          n=0
+          /bin/launchctl bootout "$job" 2>/dev/null
+          sleep 1
+          rm -f "$plist"
+          if [ "$PART" = 1 ]; then
+            check keep "autostart uninstall"
+            check deleted "autostart status"
+            check deleted "autostart uninstall"
+            check deleted "autostart disable"
+            check deleted "stop"
+            check deleted "autostart install"
+          else
+            check deleted "autostart uninstall --force"
+            check deleted "autostart enable"
+            check deleted "uninstall"
+            check deleted "uninstall --all --yes"
+            for i in $(seq 10); do
+              echo "=== $PART.repeat $i: termp autostart uninstall ==="
+              fresh deleted
+              bounded autostart uninstall
+              look "at once"
+              clean
+            done
+          fi
+          exit 0
