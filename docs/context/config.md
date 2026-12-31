@@ -975,7 +975,7 @@ of this must hold, or the last config stays:
 
 - The path still leads to `Manager.home`, the place the config had when Watch started (or at the
   first load after that). So removing a link keeps the config after any sequence of relinks.
-- The config in force was loaded from `home`, not from where a repointed link led.
+- The last file read was at `home`, not where a repointed link led.
 - The folder of `home` is the same folder as when the config was last seen there. A folder that was
   deleted, moved, replaced or unmounted is not.
 
@@ -990,16 +990,36 @@ simpler ways do not work:
   it is equal for two copies of one disk image, like everything else on them.
 
 Asking the open folder for its numbers fails once its volume is gone, even if a copy of the same
-image is mounted there. While it is open, no other folder gets its numbers (on FAT a deleted
-folder's number is given out again at once, but only within the same volume). If anything fails, the
+image is mounted there. While it is open, no other folder gets its numbers, except on FAT: there a
+deleted folder's number goes to the next folder made on the same volume, although the old one is still
+open (#969; measured 750 of 750 times, and never on APFS, HFS+ or ExFAT; network and FUSE volumes were
+not tested). So on FAT a config whose folder is deleted and made again before the next check counts as
+deleted, and the defaults apply, after the hold if they show more. If anything fails, the
 answer is "not the same", so the last config stays. The folder is opened with `O_EVTONLY`, as the
 file-watching library does, so it does not keep a volume from being ejected; it is opened again at
-every check that finds the config, and closed when the path leads elsewhere and when Watch ends.
+every check that finds a config at `home`, and closed when the path leads elsewhere and when Watch
+ends. `TestWatchHoldsOneFolder` (macOS) covers the flag and the closing.
+
+Since #969 a config that is deleted right after it was loaded counts too, because **what the check
+knows about a loaded file is taken before its content is read, never by looking for the file again
+after the load**. Two things are recorded that way:
+
+- Every read of the file notes where the path led (`fileSnapshot.place`), and a reload keeps it in
+  `Manager.from`. If the file was moved to `home` after it was read, the check corrects that.
+- When the check sees a changed file, it opens the folder, and sets `home` if there was none yet, before
+  it starts the reload.
+
+Until then only a check that found the loaded file still there recorded it, by its identity. A file
+that was deleted between the load and that look was unknown, so its deletion was never noticed. The same
+held for a file loaded by anything but the check, for example the hold's retry, and deleted before the
+next check. `TestWatchNoticesConfigDeletedRightAfterLoad` (macOS) deletes the file inside the load, through the
+constructor's `snapshot` argument.
 
 Deletions that still go unnoticed where there are no events: deleting the whole config folder,
 deleting the target after the link was removed or repointed, deleting a config that a link replaced
-after Watch started, deleting a regular file that replaced the link, and deleting a config within a
-second of its volume being mounted again, before a check has seen it there.
+after Watch started, deleting a regular file that replaced the link, and deleting a config before any
+check has seen one in its folder, which takes up to a second after the folder was replaced, its volume
+was mounted again, or the first config since Watch started was created.
 
 On Linux and Windows a missing config is left to events: the condition in Watch is what keeps the
 check out, and only a run on those systems can notice if it is lost. The `TestFileDeleted*` tests

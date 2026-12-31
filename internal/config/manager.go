@@ -23,6 +23,7 @@ type Manager struct {
 	accepted         fileSnapshot
 	seen             fileSnapshot // what the last reload read, loaded or not; no info if it never settled
 	home             string       // the place Watch, or the first load after it, found the config at; empty until then
+	from             string       // the place the last file read was at
 	lastErr          error
 	pendingLoosening pendingEnabledLoosening
 	horizon          time.Duration
@@ -261,8 +262,11 @@ func (m *Manager) reload(onlyChanges bool) error {
 	}
 	unchanged := sameInfo(snap.info, m.seen.info) && snapshotsEqual(snap, m.seen)
 	m.seen = snap
+	if snap.place != "" {
+		m.from = snap.place
+	}
 	if m.home == "" && snap.exists {
-		m.home, _ = filepath.EvalSymlinks(m.path)
+		m.home = snap.place
 	}
 	if onlyChanges && unchanged {
 		return nil
@@ -417,7 +421,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 
 	go func() {
 		defer watcher.Close()
-		defer last.set(nil, nil)
+		defer last.set(nil)
 		// No event reports a link moved outside the watched directories, and kqueue reports
 		// no replaced link at all, so also check the file itself (#770).
 		ticker := time.NewTicker(configCheckInterval)
@@ -438,6 +442,9 @@ func (m *Manager) Watch(ctx context.Context) error {
 				}
 			case <-ticker.C:
 				if m.fileChanged() {
+					if runtime.GOOS == "darwin" {
+						m.fileDeleted(&last) // remember the folder now, because the file may be gone after the load (#969)
+					}
 					_ = m.Reload()
 				}
 				// Events miss a deletion in a folder addDir skipped, or once a pipe blocks the library (#859).
@@ -514,17 +521,15 @@ func sameInfo(a, b os.FileInfo) bool {
 	return !a.Mode().IsRegular() || a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
 }
 
-// lastFound is the loaded config, and its folder, as the last check found them at Manager.home.
-// Both are nil once the path led elsewhere: a repointed config keeps its settings when it
-// disappears (#770).
+// lastFound is the folder at Manager.home, as the last check found it with a config in it. It is nil
+// once the path led elsewhere: a repointed config keeps its settings when it disappears (#770).
 type lastFound struct {
-	dir  *os.File // held open, see sameFolder
-	file os.FileInfo
+	dir *os.File // held open, see sameFolder
 }
 
-func (l *lastFound) set(dir *os.File, file os.FileInfo) {
+func (l *lastFound) set(dir *os.File) {
 	_ = l.dir.Close()
-	l.dir, l.file = dir, file
+	l.dir = dir
 }
 
 // openFolder opens dir only to recognise it later. 0x8000 is O_EVTONLY, which package syscall has
@@ -535,8 +540,9 @@ func openFolder(dir string) (*os.File, error) {
 }
 
 // sameFolder reports whether path is still the folder held. Device and inode numbers alone do not
-// tell: the next volume mounted at the same place gets both again. But they are not given away
-// while held is open, and held fails once its volume is gone, so it is asked last.
+// tell: the next volume mounted at the same place gets both again. But held fails once its volume is
+// gone, so it is asked last, and while it is open no other folder gets its numbers. Except on FAT,
+// where a folder deleted and made again gets them (#969) and so counts as the same.
 func sameFolder(path string, held *os.File) bool {
 	now, err := statConfig(path)
 	if err != nil {
@@ -555,15 +561,18 @@ func (m *Manager) fileDeleted(last *lastFound) bool {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	m.mu.RLock()
-	seen, home := m.seen, m.home
-	m.mu.RUnlock()
+	m.mu.Lock()
+	if m.home == "" && err == nil {
+		m.home, _ = filepath.EvalSymlinks(m.path)
+	}
+	seen, home, from := m.seen, m.home, m.from
+	m.mu.Unlock()
 	if err != nil {
 		if place, err := configPlace(m.path); err != nil || place != home || !sameFolder(filepath.Dir(home), last.dir) {
-			last.set(nil, nil)
+			last.set(nil)
 			return false
 		}
-		return seen.exists && (seen.info == nil || os.SameFile(seen.info, last.file))
+		return seen.exists && from == home
 	}
 	// The folder first: if the file is still there after that, this is the folder it is in.
 	dir, dirErr := openFolder(filepath.Dir(home))
@@ -571,9 +580,14 @@ func (m *Manager) fileDeleted(last *lastFound) bool {
 	switch {
 	case err != nil: // gone just now, so leave it to the next check
 	case dirErr != nil || place != home:
-		last.set(nil, nil)
-	case os.SameFile(file, seen.info):
-		last.set(dir, file)
+		last.set(nil)
+	default:
+		last.set(dir)
+		m.mu.Lock()
+		if os.SameFile(file, m.seen.info) {
+			m.from = home // the constructor read it, or it was moved here since it was read
+		}
+		m.mu.Unlock()
 		return false
 	}
 	_ = dir.Close()

@@ -620,6 +620,7 @@ func LoadPathUnsettled(path string) (Config, error) {
 // explicitly unsettled loads so both paths decode identically.
 type fileSnapshot struct {
 	info   os.FileInfo // the file data came from or err is about; nil if there is none
+	place  string      // where path led to just before info was taken, links resolved
 	exists bool
 	data   []byte
 	err    error
@@ -653,15 +654,16 @@ func snapshotConfigFile(path string) fileSnapshot {
 	if err != nil {
 		return fileSnapshot{exists: true, err: err}
 	}
+	place, _ := filepath.EvalSymlinks(path) // now, because the file may be gone after the read (#969)
 	if !info.Mode().IsRegular() {
-		return fileSnapshot{info: info, exists: true, err: fmt.Errorf("refuse to read non-regular config file %s", path)}
+		return fileSnapshot{info: info, place: place, exists: true, err: fmt.Errorf("refuse to read non-regular config file %s", path)}
 	}
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileSnapshot{exists: false}
 	}
 	if err != nil {
-		return fileSnapshot{info: info, exists: true, err: err}
+		return fileSnapshot{info: info, place: place, exists: true, err: err}
 	}
 	defer file.Close()
 	info, err = file.Stat() // before the read, so a change during it still differs from info
@@ -669,19 +671,19 @@ func snapshotConfigFile(path string) fileSnapshot {
 		return fileSnapshot{exists: true, err: err}
 	}
 	if !info.Mode().IsRegular() {
-		return fileSnapshot{info: info, exists: true, err: fmt.Errorf("refuse to read non-regular config file %s", path)}
+		return fileSnapshot{info: info, place: place, exists: true, err: fmt.Errorf("refuse to read non-regular config file %s", path)}
 	}
 	if info.Size() > maxConfigFileSize {
-		return fileSnapshot{info: info, exists: true, err: fmt.Errorf("config file exceeds maximum size of %d bytes", maxConfigFileSize)}
+		return fileSnapshot{info: info, place: place, exists: true, err: fmt.Errorf("config file exceeds maximum size of %d bytes", maxConfigFileSize)}
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxConfigFileSize+1))
 	if err != nil {
-		return fileSnapshot{info: info, exists: true, err: err}
+		return fileSnapshot{info: info, place: place, exists: true, err: err}
 	}
 	if len(data) > maxConfigFileSize {
-		return fileSnapshot{info: info, exists: true, err: fmt.Errorf("config file exceeds maximum size of %d bytes", maxConfigFileSize)}
+		return fileSnapshot{info: info, place: place, exists: true, err: fmt.Errorf("config file exceeds maximum size of %d bytes", maxConfigFileSize)}
 	}
-	return fileSnapshot{info: info, exists: true, data: data}
+	return fileSnapshot{info: info, place: place, exists: true, data: data}
 }
 
 // snapshotsEqual reports whether two snapshots observed the same content or error,
