@@ -59,12 +59,15 @@ func blockedShapes(goos string) []blockedShape {
 		{"dangling link in a linked folder", folders[1], leadsNowhere}}
 	for _, folder := range folders {
 		shapes = append(shapes, blockedShape{"file", folder, notAFolder}, blockedShape{"link to a folder", folder, ""},
-			blockedShape{"dangling link", folder, leadsNowhere}, blockedShape{"link through a file", folder, leadsNowhere})
+			blockedShape{"dangling link", folder, leadsNowhere}, blockedShape{"link through a file", folder, leadsNowhere},
+			blockedShape{"link to a file", folder, notAFolder},
+			blockedShape{"relative link to a folder", folder, ""}, blockedShape{"relative dangling link", folder, leadsNowhere})
 	}
 	return shapes
 }
 
-// build creates the shape below home and returns its path. A broken link points to target/sub.
+// build creates the shape below home and returns its path. A broken link points to target/sub, or
+// relative to its own folder to testdata, which exists only in the folder the test runs in.
 func (s blockedShape) build(t *testing.T, home string) string {
 	t.Helper()
 	path := filepath.Join(home, s.at)
@@ -76,7 +79,7 @@ func (s blockedShape) build(t *testing.T, home string) string {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(filepath.Join(home, target), path); err != nil {
+		if err := os.Symlink(target, path); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -84,21 +87,31 @@ func (s blockedShape) build(t *testing.T, home string) string {
 	case "file":
 		matrixFile(t, path, []byte("mine"))
 	case "link to a folder":
-		link("real", path)
+		link(filepath.Join(home, "real"), path)
 		if err := os.Mkdir(filepath.Join(home, "real"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+	case "relative link to a folder":
+		link("real", path)
+		if err := os.Mkdir(filepath.Join(filepath.Dir(path), "real"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	case "relative dangling link":
+		link("testdata", path)
+	case "link to a file":
+		matrixFile(t, filepath.Join(home, "file"), []byte("mine"))
+		link(filepath.Join(home, "file"), path)
 	case "dangling link in a linked folder":
 		if err := os.MkdirAll(filepath.Join(home, "real"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		link("real", filepath.Dir(path))
-		link("target/sub", path)
+		link(filepath.Join(home, "real"), filepath.Dir(path))
+		link(filepath.Join(home, "target/sub"), path)
 	case "link through a file":
 		matrixFile(t, filepath.Join(home, "target"), []byte("mine"))
-		link("target/sub", path)
+		link(filepath.Join(home, "target/sub"), path)
 	case "dangling link":
-		link("target/sub", path)
+		link(filepath.Join(home, "target/sub"), path)
 	}
 	return path
 }
@@ -175,7 +188,7 @@ func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.
 					if changes != want.changes || stops != want.stops {
 						t.Errorf("changing calls: %s, daemon stops: %d; want %s, %d", changes, stops, want.changes, want.stops)
 					}
-					if data, err := os.ReadFile(path); shape.kind == "file" && (err != nil || string(data) != "mine") {
+					if data, err := os.ReadFile(path); (shape.kind == "file" || shape.kind == "link to a file") && (err != nil || string(data) != "mine") {
 						t.Errorf("the user's file changed: %q, %v", data, err)
 					}
 					if now, _ := os.Readlink(path); now != link {
@@ -195,8 +208,7 @@ func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.
 	}
 }
 
-// Doing what the text says about a link that leads nowhere is enough: an install then works
-// (#1061). Where the text advises an install at once, that works as well.
+// Doing what the text says about what is in the way is enough: an install then works (#1061). Where the text advises an install at once, that works as well.
 func TestInstallWorksOnceABlockingLinkIsRemovedOrRestored(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("launchd and systemd definitions name Unix paths")
@@ -205,28 +217,32 @@ func TestInstallWorksOnceABlockingLinkIsRemovedOrRestored(t *testing.T) {
 	for goos, build := range builds {
 		for _, shape := range blockedShapes(goos) {
 			remedies := []string{"remove", "restore"}
-			if shape.kind == "file" {
-				continue
-			} else if shape.says == "" {
+			if shape.says == "" {
 				remedies = []string{"nothing"}
+			} else if shape.kind == "file" || shape.kind == "link to a file" {
+				remedies = []string{"remove"}
 			}
 			for _, remedy := range remedies {
 				t.Run(goos+"/"+shape.kind+" at "+shape.at+"/"+remedy, func(t *testing.T) {
 					env := newMatrixEnv(t, goos, matrixState{build: build})
-					path, target := shape.build(t, env.home), filepath.Join(env.home, "target")
+					path := shape.build(t, env.home)
 					definition := env.manager.DefinitionState().Path
 					var err error
 					switch remedy {
 					case "remove":
 						err = os.Remove(path)
 					case "restore":
-						if err = os.RemoveAll(target); err != nil {
+						target, _ := os.Readlink(path)
+						if !filepath.IsAbs(target) {
+							target = filepath.Join(filepath.Dir(path), target)
+						}
+						if err = os.RemoveAll(filepath.Join(env.home, "target")); err != nil {
 							break
 						}
 						if path == definition {
-							matrixFile(t, filepath.Join(target, "sub"), nil)
+							matrixFile(t, target, nil)
 						} else {
-							err = os.MkdirAll(filepath.Join(target, "sub"), 0o755)
+							err = os.MkdirAll(target, 0o755)
 						}
 					}
 					if err != nil {
