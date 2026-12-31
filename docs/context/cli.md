@@ -605,9 +605,10 @@ detected or the featured tool's ID changes, whichever comes first.
   can be a five-minute install, is stale when the refresh ends (`refreshDone`); being idle
   is not. A refused moment keeps the restart armed for the next idle or changed tool.
 - *Presence off (#879):* the daemon does not scan then, so it reads as idle and a pending
-  restart goes ahead even with a tool open. Nothing is shown on Discord at that time. The one
-  visible effect: the anchors kept in memory for that tool are lost with the old process, so
-  its elapsed time starts again when presence comes back.
+  restart goes ahead even with a tool open. Nothing is shown on Discord at that time. The
+  anchors kept in memory for that tool are lost with the old process, so its elapsed time
+  starts again when presence comes back. What an off period changes without a restart is in
+  [`detector.md`](detector.md).
 - *Refused moments:* `approve` skips the restart while `auto_update` is off or the config
   is unreadable, also when that happens during the version check, but keeps it armed. `run`
   calls `configReloaded` after every reload it accepts, which is a new moment if the daemon
@@ -958,7 +959,8 @@ the daemon and live watch do not scan at all, so no running tool reaches `presen
 `usage.json` or the verbose log (#879). `run` also drops a detection that was buffered just
 before the reload that turned presence off. Usage recorded before that is kept, and is still
 written at shutdown. `cmd/termp/presence_off_test.go` runs the real `run` loop through the
-`newDaemonLister` and `newDiscordClient` seams.
+`newDaemonLister` and `newDiscordClient` seams, and covers the dropped detection, the skipped
+shutdown save and the save after presence returns (#953).
 `detectorConfig(cfg)` is the only builder of `detector.Config`: the daemon, live watch,
 `status` and `watch --once` all use it, so a per-tool `enabled = false` tool is skipped
 everywhere instead of the one-shot commands featuring it as idle or as the detected

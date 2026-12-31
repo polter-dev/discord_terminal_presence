@@ -20,10 +20,14 @@ import (
 	usagepkg "github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
-// fakeDaemonWorld is the process list and the Discord client of a run loop
-// under test.
+// fakeDaemonWorld is the process list, the Discord client and the log of a run
+// loop under test.
 type fakeDaemonWorld struct {
+	// gate, if set, holds every scan open until the test sends to it.
+	gate chan struct{}
+
 	mu        sync.Mutex
+	logged    bytes.Buffer
 	processes []detector.Process
 	scans     int
 	published []presence.Activity
@@ -31,9 +35,25 @@ type fakeDaemonWorld struct {
 
 func (w *fakeDaemonWorld) List() ([]detector.Process, error) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.scans++
-	return slices.Clone(w.processes), nil
+	processes := slices.Clone(w.processes)
+	w.mu.Unlock()
+	if w.gate != nil {
+		<-w.gate
+	}
+	return processes, nil
+}
+
+func (w *fakeDaemonWorld) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.logged.Write(p)
+}
+
+func (w *fakeDaemonWorld) log() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.logged.String()
 }
 
 func (w *fakeDaemonWorld) Login(string) error { return nil }
@@ -87,11 +107,10 @@ func startRunLoop(t *testing.T, world *fakeDaemonWorld, configText string, resta
 	}
 
 	oldLister, oldClient, oldVerbose, oldLog := newDaemonLister, newDiscordClient, verbose, log.Writer()
-	var logged bytes.Buffer
 	newDaemonLister = func() detector.ProcessLister { return world }
 	newDiscordClient = func() presence.Client { return world }
 	verbose = true
-	log.SetOutput(&logged)
+	log.SetOutput(world)
 
 	manager := config.NewManagerPath(configPath)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -105,10 +124,20 @@ func startRunLoop(t *testing.T, world *fakeDaemonWorld, configText string, resta
 		manager.Close()
 		newDaemonLister, newDiscordClient, verbose = oldLister, oldClient, oldVerbose
 		log.SetOutput(oldLog)
-		return logged.String()
+		return world.log()
 	})
 	t.Cleanup(func() { stop() })
 	return manager, configPath, stop
+}
+
+func reloadConfig(t *testing.T, manager *config.Manager, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reload(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func readState(t *testing.T, path string) string {
@@ -193,15 +222,6 @@ func TestPresenceOffAndOnAgain(t *testing.T) {
 	world.startTool(101, "claude")
 	restart := &updateRestart{moment: make(chan struct{}, 1)}
 	manager, configPath, stop := startRunLoop(t, world, on, restart)
-	reload := func(text string) {
-		t.Helper()
-		if err := os.WriteFile(configPath, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := manager.Reload(); err != nil {
-			t.Fatal(err)
-		}
-	}
 	eventually(t, "the first publication", func() bool { _, published := world.counts(); return published > 0 })
 	started := savedAnchors(t)["claude-code"]
 	if started.IsZero() {
@@ -209,7 +229,7 @@ func TestPresenceOffAndOnAgain(t *testing.T) {
 	}
 	eventually(t, "the change to be old", func() bool { restart.refreshDone(); return !restart.safeNow() })
 
-	reload(off)
+	reloadConfig(t, manager, configPath, off)
 	eventually(t, "presence.json to be emptied", func() bool { return len(savedAnchors(t)) == 0 })
 	// Nothing is shown, so an update may restart the daemon now.
 	eventually(t, "a safe restart moment", restart.safeNow)
@@ -224,7 +244,7 @@ func TestPresenceOffAndOnAgain(t *testing.T) {
 	}
 
 	back := time.Now()
-	reload(on)
+	reloadConfig(t, manager, configPath, on)
 	eventually(t, "both tools to be saved", func() bool { return len(savedAnchors(t)) == 2 })
 	anchors := savedAnchors(t)
 	if !anchors["claude-code"].Equal(started) {
@@ -242,6 +262,102 @@ func TestPresenceOffAndOnAgain(t *testing.T) {
 		if usage.Tools[id].Count == 0 {
 			t.Errorf("usage.json lost or missed %s: %+v", id, usage.Tools)
 		}
+	}
+}
+
+// TestPresenceOffDropsDetectionInFlight turns presence off while a scan that
+// finds a tool is still open: the loop must drop what that scan detects (#953).
+func TestPresenceOffDropsDetectionInFlight(t *testing.T) {
+	// Only reloads scan, so every "on" makes exactly one scan.
+	const on, off = "enabled = true\nscan_interval = \"1h\"\n", "enabled = false\nscan_interval = \"1h\"\n"
+	// After the release the detector picks at random between handing over the
+	// detection and taking the reload. Only the first tests the loop, so a
+	// missing guard goes unseen with a chance of 1 in 2^20.
+	const toggles = 20
+	world := &fakeDaemonWorld{gate: make(chan struct{})}
+	world.startTool(101, "claude")
+	manager, configPath, stop := startRunLoop(t, world, off, nil)
+	reload := func(text string) {
+		t.Helper()
+		reloadConfig(t, manager, configPath, text)
+		eventually(t, "the loop to take the reload", func() bool { return len(manager.Reloads()) == 0 })
+	}
+	for n := 1; n <= toggles; n++ {
+		reload(on)
+		reload(off) // The loop now waits for the detector, which is in the held scan.
+		eventually(t, "the held scan", func() bool {
+			select {
+			case world.gate <- struct{}{}:
+				return true
+			default:
+				return false
+			}
+		})
+		// The detector's channel holds one detection, so the tool's is out of it.
+		eventually(t, "the detection to be handled", func() bool {
+			return strings.Count(world.log(), "detection emitted: none") == n
+		})
+	}
+	logged := stop()
+
+	if found := strings.Count(logged, "detection candidate changed: featured=claude-code"); found != toggles {
+		t.Fatalf("precondition: %d scans found the tool, want %d", found, toggles)
+	}
+	// Presence is off before the first reload and after every second one.
+	for i, part := range strings.Split(logged, "config reloaded") {
+		if i%2 == 0 && strings.Contains(part, "claude") {
+			t.Errorf("the log names the tool after toggle %d turned presence off:\n%s", i/2, part)
+		}
+	}
+	if got := readState(t, usagepkg.StatePath()); strings.Contains(got, "claude") {
+		t.Errorf("usage.json names the tool:\n%s", got)
+	}
+	if got := readState(t, detector.EpisodeStatePath()); strings.Contains(got, "claude") {
+		t.Errorf("presence.json names the tool:\n%s", got)
+	}
+}
+
+// startThenTurnOff runs the loop with one tool open and turns presence off once
+// the tool is saved. It returns the tool's saved start time.
+func startThenTurnOff(t *testing.T, world *fakeDaemonWorld) (started time.Time, turnOn func(), stop func() string) {
+	t.Helper()
+	const on, off = "enabled = true\nscan_interval = \"10ms\"\n", "enabled = false\nscan_interval = \"10ms\"\n"
+	world.startTool(101, "claude")
+	manager, configPath, stop := startRunLoop(t, world, on, nil)
+	eventually(t, "the first publication", func() bool { _, published := world.counts(); return published > 0 })
+	started = savedAnchors(t)["claude-code"]
+	if started.IsZero() {
+		t.Fatal("precondition: the running tool has no saved start time")
+	}
+	reloadConfig(t, manager, configPath, off)
+	eventually(t, "the reload to be applied", func() bool { return strings.Contains(world.log(), "config reloaded") })
+	if anchors := savedAnchors(t); len(anchors) != 0 {
+		t.Fatalf("precondition: turning presence off left %v in presence.json", slices.Collect(maps.Keys(anchors)))
+	}
+	return started, func() { reloadConfig(t, manager, configPath, on) }, stop
+}
+
+// TestShutdownWhilePresenceIsOffSavesNoEpisodes: the start times kept in memory
+// while presence is off must not be written when the daemon stops (#953).
+func TestShutdownWhilePresenceIsOffSavesNoEpisodes(t *testing.T) {
+	_, _, stop := startThenTurnOff(t, &fakeDaemonWorld{})
+	stop()
+	if anchors := savedAnchors(t); len(anchors) != 0 {
+		t.Errorf("presence.json names %v after a shutdown with presence off", slices.Collect(maps.Keys(anchors)))
+	}
+}
+
+// TestPresenceBackOnSavesEpisodesAgain: the first scan after presence returns
+// saves a tool that ran the whole time, so a later daemon can resume it (#953).
+func TestPresenceBackOnSavesEpisodesAgain(t *testing.T) {
+	world := &fakeDaemonWorld{}
+	started, turnOn, _ := startThenTurnOff(t, world)
+	before, _ := world.counts()
+	turnOn()
+	// The second scan starts after the first has saved.
+	eventually(t, "two scans", func() bool { scans, _ := world.counts(); return scans >= before+2 })
+	if got := savedAnchors(t)["claude-code"]; !got.Equal(started) {
+		t.Errorf("saved start time after off and on = %v, want %v", got, started)
 	}
 }
 

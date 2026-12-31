@@ -233,6 +233,17 @@ that starts with `Off` leaves the file alone, also at shutdown: the startup seed
 three seconds on every start without an `enabled` key, and emptying the file there would lose
 the timers of a daemon stopped in that window. `ActiveDetectionWithPresence` ignores `Off`.
 
+Because the selector sees nothing while presence is off, it returns with the state it had then.
+Two more effects, both accepted (#953):
+
+- *Featured tool:* use tool A, turn presence off, work in tool B with A still open, turn presence
+  on. A can be featured first, until it has been idle for `headliner_idle_timeout` (default 60 s).
+  CPU time A used while presence was off counts as activity on the first scan. If A was already
+  idle and used none, B can take over sooner.
+- *Idle expiry:* leave a tool untouched past `idle_clear_timeout` while presence is off, use it
+  again, then turn presence on. No scan saw it expire, so its timer keeps the original start. With
+  presence on, or before #879, the timer restarts when the tool is used again.
+
 Process-list failures retain the last presence for one or two consecutive
 scans. On the third consecutive failure, the detector emits `None` immediately
 so the writer clears stale Discord presence. A successful scan resets the

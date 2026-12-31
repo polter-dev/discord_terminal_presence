@@ -190,6 +190,15 @@ priority = 10
 3. Per-tool display/privacy values override their global section.
 4. Per-tool buttons replace registry defaults; the CTA may fill a remaining slot.
 
+The daemon does not look for tools while `enabled = false`, so when you turn presence on again:
+
+- A tool that was open the whole time normally keeps its elapsed time. This is also so if you left
+  it untouched past `idle_clear_timeout` and used it again before turning presence on.
+- A tool you started in the meantime counts from the moment presence came back.
+- If the daemon restarted in the meantime, elapsed times start again.
+- The tool shown before can appear first, even if you now work in another one and only left it
+  open. The other one takes over once `headliner_idle_timeout` (default 60 s) has passed.
+
 `scan_interval` and `headliner_idle_timeout` must be positive Go durations.
 `idle_clear_timeout` must be non-negative. Directory display stays disabled until
 explicitly enabled, and at most two validated HTTP(S) buttons reach Discord.
