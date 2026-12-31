@@ -138,6 +138,10 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 			fmt.Fprintf(deps.stdout, "Kept %s: %s (it holds files termp did not create)\n", target.label, terminaltext.SanitizeSingleLine(target.path))
 			continue
 		}
+		if notATermpFolder(target) {
+			fmt.Fprintf(deps.stdout, "Kept %s: %s (it is not a termp folder)\n", target.label, terminaltext.SanitizeSingleLine(target.path))
+			continue
+		}
 		fmt.Fprintf(deps.stdout, "Removed %s: %s\n", target.label, terminaltext.SanitizeSingleLine(target.path))
 	}
 	if err := errors.Join(removalErrors...); err != nil {
@@ -213,12 +217,34 @@ func formatUninstallPlan(completionPaths []string, targets []uninstallRemovalTar
 	for _, path := range completionPaths {
 		fmt.Fprintf(&b, "  shell completion: %s\n", terminaltext.SanitizeSingleLine(path))
 	}
+	var kept strings.Builder
 	for _, target := range targets {
+		if notATermpFolder(target) {
+			fmt.Fprintf(&kept, "Will keep %s: %s (it is not a termp folder)\n", target.label, terminaltext.SanitizeSingleLine(target.path))
+			continue
+		}
 		fmt.Fprintf(&b, "  %s: %s\n", target.label, terminaltext.SanitizeSingleLine(target.path))
 	}
+	b.WriteString(kept.String())
 	b.WriteString("The binary will not be deleted by this command.\n")
 	fmt.Fprintf(&b, "Afterward, remove it with: %s\n", terminaltext.SanitizeSingleLine(binaryCommand))
 	return b.String()
+}
+
+// notATermpFolder reports a directory target full uninstall leaves in place: something is at
+// the path, but it is neither a folder nor a link to one (#912).
+func notATermpFolder(target uninstallRemovalTarget) bool {
+	if !target.directory {
+		return false
+	}
+	if _, err := os.Lstat(target.path); err != nil {
+		return false
+	}
+	info, err := os.Stat(target.path)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	}
+	return !info.IsDir()
 }
 
 // removeUninstallTarget reports kept=true when a directory target survives

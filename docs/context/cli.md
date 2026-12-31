@@ -378,6 +378,14 @@ cache folder; a daemon found through `discord.json` is still stopped, and `termp
 is not running") and in the service `Uninstall` (the systemd unit is below `XDG_CONFIG_HOME`).
 Permission errors, link loops and every other failure still end in exit 1.
 
+When something is at a data folder's path but it is not a folder or a link to one (a file, a pipe,
+a socket, a link to a file, a dangling link), `notATermpFolder` makes the plan list it as `Will keep
+<label>: <path> (it is not a termp folder)` below what goes, and the result says `Kept ...` with the
+same reason (#912, `TestUninstallAllReportsPathsThatAreNotTermpFolders`). A path with nothing there
+keeps the `Removed` line. A link to a termp folder is removed, and the emptied folder it points to
+stays. The log and PID file paths need no such check: whatever is at them is removed, or the run
+fails.
+
 Automatic updates are asynchronous and non-interactive; the no-sudo rule is absolute for
 them (an unattended update must never invoke `sudo`), so the destination-writability
 preflight below is narrowly fail-*closed*, not fail-open. Unix generic installs preflight
