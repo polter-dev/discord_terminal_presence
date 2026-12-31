@@ -1113,19 +1113,25 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 	)
 	topLevel := strings.Join(commandNames(), " ") + " -v --verbose --version -h --help"
 	// "fish conditions" evaluates the fish script in Go, so it also runs without fish.
-	for _, name := range []string{"bash", "zsh", "fish", "fish conditions"} {
+	// "zsh fpath" and "zsh source" press the first TAB of a new interactive zsh.
+	for _, name := range []string{"bash", "zsh", "zsh fpath", "zsh source", "fish", "fish conditions"} {
 		t.Run(name, func(t *testing.T) {
-			shell, evaluated := strings.CutSuffix(name, " conditions")
+			shell, _, _ := strings.Cut(name, " ")
 			script, err := completionScript(shell)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var fishOffers func(string) []string
-			switch {
-			case evaluated:
+			var zshOffers func(before, after string) ([]string, string)
+			switch name {
+			case "fish conditions":
 				fishOffers = func(before string) []string { return fishOptions(script, strings.Fields(before)) }
-			case shell == "fish":
+			case "fish":
 				fishOffers = realFishOptions(t)
+			case "zsh fpath":
+				zshOffers = zshFirstTab(t, zshFromFpath)
+			case "zsh source":
+				zshOffers = zshFirstTab(t, zshFromSource)
 			}
 			for _, tt := range []struct{ before, after, want string }{
 				{before: "", want: topLevel},
@@ -1158,14 +1164,21 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 				{before: "completion uninstall fish", want: afterShell},
 				{before: "completion uninstall -v bash", want: afterShell},
 			} {
-				if shell == "zsh" && tt.before == "" {
+				if name == "zsh" && tt.before == "" {
 					continue // _arguments works only inside a live zsh completion
 				}
 				want := strings.Fields(tt.want)
 				var offered []string
-				if shell == "fish" {
+				switch {
+				case shell == "fish":
 					offered = fishOffers(tt.before) // fish conditions only see words before the cursor
-				} else {
+				case zshOffers != nil:
+					offered, _ = zshOffers(strings.TrimSpace("termp "+tt.before)+" ", " "+tt.after)
+					if tt.before == "" { // _arguments offers options only once the word starts with a dash
+						options, _ := zshOffers("termp -", "")
+						offered = append(offered, options...)
+					}
+				default:
 					offered = shellOptions(t, shell, script, tt.before, tt.after)
 				}
 				slices.Sort(offered)

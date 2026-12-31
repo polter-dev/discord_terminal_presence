@@ -198,7 +198,9 @@ cursor (#816).
 (the top level, `uninstall`, `start` and the `autostart` and `completion` forms)
 and checks every script against it. Its `bash` and `zsh` subtests call the generated
 function in the real shell; zsh skips the top level, whose `_arguments` needs a live
-completion.
+completion. `zsh fpath` and `zsh source` cover it too: for each position `zshFirstTab`
+starts a new interactive zsh on a pseudo-terminal (`zsh/zpty`), loads the script and
+presses TAB once.
 Its `fish` subtest builds termp, runs `termp completion fish | source` in a real fish
 and asks `complete -C '<line>'` (#803); `fish_conditions` evaluates the same script in
 Go, so it also runs without fish. A shell that is not installed is skipped, unless
@@ -207,6 +209,13 @@ installs the distribution's fish and zsh and sets that to `fish zsh` (#811). Eac
 `Test` job repeats this one test with `-v`, so the log shows which shells ran and what they
 offered. Windows skips all three real shells. To run it locally with fish installed:
 `TERMP_REQUIRE_SHELL=fish go test ./cmd/termp -run TestCompletionOffersOnlyWordsTheCommandAccepts -v`.
+
+zsh runs an autoloaded file as the first call of its function, so the zsh script ends by
+calling `_termp` when `$zsh_eval_context[-1]` is `loadautofunc`, and registers it with
+`compdef` otherwise. Before, the first TAB of every session completed nothing (#831). The
+usual `$funcstack[1]` guard is not used: it also matches `source _termp`, which must
+register. `zsh_eval_context` exists since zsh 4.3.11. A file written before the fix keeps
+the bug until `termp setup` or the redirect writes it again; `.zcompdump` needs no clearing.
 
 For the current session, bash users are told to run `eval "$(termp completion bash)"`, not
 `source <(termp completion bash)`: `source` silently loads nothing from a process

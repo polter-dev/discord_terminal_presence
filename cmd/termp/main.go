@@ -867,7 +867,12 @@ _termp() {
     '(-h --help)'{-h,--help}'[show help]' \
     '1:command:(` + commands + `)'
 }
-compdef _termp termp
+# From fpath, zsh runs this file as the first call of _termp, so it must complete at once.
+if [[ $zsh_eval_context[-1] == loadautofunc ]]; then
+  _termp "$@"
+else
+  compdef _termp termp
+fi
 `, nil
 	case "fish":
 		var b strings.Builder
