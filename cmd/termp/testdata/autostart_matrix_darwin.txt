@@ -506,3 +506,267 @@ stop
     stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
     calls: print; definition: unchanged
 
+## darwin: termp's own plist, no login domain, launchctl refuses every call
+status
+    Supported yes / Installed yes / Loaded unknown / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is installed but its state could not be read, so the daemon may start again; run "termp autostart disable" to be sure it stays stopped. / (accepts a relaunch by autostart: true)
+    calls: print; definition: unchanged
+autostart install
+    error: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, bootout, unload; definition: unchanged
+autostart install --force
+    error: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, bootout, unload; definition: unchanged
+autostart uninstall
+    error: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error; service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, print, bootout, unload; definition: unchanged
+autostart uninstall --force
+    error: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error; service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, print, bootout, unload; definition: unchanged
+autostart enable
+    error: launchctl load failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, bootstrap, load; definition: unchanged
+autostart disable
+    error: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, bootout, unload; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error; service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, print, bootout, unload, print; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error; service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, print, bootout, unload, print; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, print, bootout, unload, print; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, print, bootout, unload, print; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / (config kept) / error: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error; service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, print, bootout, unload; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error; service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, print, bootout, unload; definition: unchanged
+
+## darwin: no plist, no login domain, launchctl refuses every call
+status
+    Supported yes / Installed no / Loaded no / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: print; definition: unchanged
+autostart install
+    error: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, bootout, unload; definition: unchanged
+autostart install --force
+    error: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, bootout, unload; definition: unchanged
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: print; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: print; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: print; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: print; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: print; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: print; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, print, bootout, unload, print; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: 125: Domain does not support specified action; launchctl unload failed: exit status 1: Load failed: 5: Input/output error
+    calls: print, print, bootout, unload, print; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print; definition: unchanged
+
+## darwin: no plist, launchctl refuses every call
+status
+    Supported yes / Installed no / Loaded unknown / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: print; definition: unchanged
+autostart install
+    error: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, unload; definition: unchanged
+autostart install --force
+    error: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, unload; definition: unchanged
+autostart uninstall
+    error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, unload, print; definition: unchanged
+autostart uninstall --force
+    error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, unload, print; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: print; definition: unchanged
+autostart disable
+    error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, unload, print; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, print, bootout, unload, print; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, print, bootout, unload, print; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, print, bootout, unload, print; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: cannot replace launch agent before unloading the existing job: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, print, bootout, unload, print; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / (config kept) / error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, unload, print; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, unload, print; definition: unchanged
+
+## darwin: termp's own plist, launchctl refuses everything after its first change
+status
+    Supported yes / Installed yes / Loaded yes / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is on — run "termp autostart disable" to pause it (or "termp autostart uninstall" to remove autostart, not the binary). / (accepts a relaunch by autostart: true)
+    calls: print; definition: unchanged
+autostart install
+    error: install launch agent failed, autostart rollback did not fully complete, presence may still be off: launchctl load failed: exit status 1: Operation not permitted + stop failed launch agent during rollback: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, bootstrap, load, bootout, unload; definition: unchanged
+autostart install --force
+    error: install launch agent failed, autostart rollback did not fully complete, presence may still be off: launchctl load failed: exit status 1: Operation not permitted + stop failed launch agent during rollback: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, bootout, bootstrap, load, bootout, unload; definition: unchanged
+autostart uninstall
+    removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed)
+    calls: print, print, bootout; definition: removed
+autostart uninstall --force
+    removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed)
+    calls: print, print, bootout; definition: removed
+autostart enable
+    enabled: autostart active
+    calls: print, bootstrap, print; definition: unchanged
+autostart disable
+    disabled: autostart paused (re-enable with: termp autostart enable)
+    calls: print, bootout, print; definition: unchanged
+setup, start at login off -> off
+    Autostart: removed / config: saved with start_at_login = false
+    calls: print, print, bootout; definition: removed
+setup, start at login on -> off
+    Autostart: removed / config: saved with start_at_login = false
+    calls: print, print, bootout; definition: removed
+setup, start at login off -> on
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: install launch agent failed, autostart rollback did not fully complete, presence may still be off: launchctl load failed: exit status 1: Operation not permitted ; stop failed launch agent during rollback: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, print, bootout, bootstrap, load, bootout, unload, print; definition: unchanged
+setup, start at login on -> on
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: install launch agent failed, autostart rollback did not fully complete, presence may still be off: launchctl load failed: exit status 1: Operation not permitted ; stop failed launch agent during rollback: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted
+    calls: print, print, bootout, bootstrap, load, bootout, unload, print; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print, print, bootout; definition: removed
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print, print, bootout; definition: removed
+
+## darwin: no plist, launchctl refuses everything after its first change
+status
+    Supported yes / Installed no / Loaded no / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: print; definition: unchanged
+autostart install
+    error: install launch agent failed, autostart rollback did not fully complete, presence may still be off: launchctl load failed: exit status 1: Operation not permitted + stop failed launch agent during rollback: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted + service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, bootout, bootstrap, load, bootout, unload; definition: created
+autostart install --force
+    error: install launch agent failed, autostart rollback did not fully complete, presence may still be off: launchctl load failed: exit status 1: Operation not permitted + stop failed launch agent during rollback: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted + service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, bootout, bootstrap, load, bootout, unload; definition: created
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: print; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: print; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: print; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: print; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: print; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: print; definition: unchanged
+setup, start at login off -> on
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: install launch agent failed, autostart rollback did not fully complete, presence may still be off: launchctl load failed: exit status 1: Operation not permitted ; stop failed launch agent during rollback: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted ; service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, print, bootout, bootstrap, load, bootout, unload, print; definition: created
+setup, start at login on -> on
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: install launch agent failed, autostart rollback did not fully complete, presence may still be off: launchctl load failed: exit status 1: Operation not permitted ; stop failed launch agent during rollback: launchctl bootout failed: exit status 1: Operation not permitted; launchctl unload failed: exit status 1: Operation not permitted ; service definition kept at HOME/Library/LaunchAgents/dev.termp.daemon.plist so uninstall can be retried
+    calls: print, print, bootout, bootstrap, load, bootout, unload, print; definition: created
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print; definition: unchanged
+
+## darwin: no plist, its folder is a link that leads nowhere
+status
+    Supported yes / Installed no / Loaded no / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: print; definition: unchanged
+autostart install
+    error: mkdir HOME/Library/LaunchAgents: file exists
+    calls: nothing; definition: unchanged
+autostart install --force
+    error: mkdir HOME/Library/LaunchAgents: file exists
+    calls: nothing; definition: unchanged
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: print; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: print; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: print; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: print; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: print; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: print; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/Library/LaunchAgents: file exists
+    calls: print, print; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/Library/LaunchAgents: file exists
+    calls: print, print; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print; definition: unchanged
+

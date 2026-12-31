@@ -31,8 +31,12 @@ type SetupExeFunc func() (string, error)
 // SetupSkipAutostartError makes setup skip autostart and still save the config,
 // reporting Err as a warning instead of failing. A SetupExeFunc returns it for a
 // binary `termp autostart install` would refuse (#664); a SetupInstallFunc or
-// SetupUninstallFunc returns it when it refused before changing anything (#830).
-type SetupSkipAutostartError struct{ Err error }
+// SetupUninstallFunc returns it when it refused before changing anything (#830), or when
+// the service manager would not carry the change out (#897).
+type SetupSkipAutostartError struct {
+	Err        error
+	Unfinished bool // a part of the change may have been made
+}
 
 func (e SetupSkipAutostartError) Error() string { return e.Err.Error() }
 func (e SetupSkipAutostartError) Unwrap() error { return e.Err }
@@ -634,6 +638,9 @@ func applySetup(original, desired config.Config, save SetupSaveFunc, install Set
 		autostart = "skipped (the reason is printed when setup exits)"
 		if uninstallRequired {
 			autostart = "left unchanged and may still be on (the reason is printed when setup exits)"
+		}
+		if skip.Unfinished {
+			autostart = "not finished (the reason is printed when setup exits)"
 		}
 	}
 	if reconcileErr == nil {

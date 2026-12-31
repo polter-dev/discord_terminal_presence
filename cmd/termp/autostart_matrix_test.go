@@ -19,6 +19,7 @@ import (
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 	"github.com/polter-dev/discord_terminal_presence/internal/detector"
 	"github.com/polter-dev/discord_terminal_presence/internal/service"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 	"github.com/polter-dev/discord_terminal_presence/internal/tui"
 	updatepkg "github.com/polter-dev/discord_terminal_presence/internal/update"
 )
@@ -66,6 +67,11 @@ func (r *matrixRunner) RunContext(ctx context.Context, name string, args ...stri
 	return r.Run(name, args...)
 }
 
+func matrixIsQuery(call string) bool {
+	verb := strings.Fields(call)[1]
+	return verb == "print" || verb == "/Query" || strings.Contains(call, " is-enabled ") || strings.Contains(call, " is-active ")
+}
+
 // summary names the service-manager calls in order: all of them, or only those
 // that are not status queries.
 func (r *matrixRunner) summary(queries bool) string {
@@ -74,9 +80,8 @@ func (r *matrixRunner) summary(queries bool) string {
 	var verbs []string
 	for _, call := range r.calls {
 		fields := strings.Fields(call)
-		query := fields[1] == "print" || fields[1] == "/Query" || strings.Contains(call, " is-enabled ") || strings.Contains(call, " is-active ")
 		switch {
-		case query && !queries:
+		case matrixIsQuery(call) && !queries:
 		case fields[0] == "systemctl":
 			verbs = append(verbs, strings.TrimSuffix(strings.Join(fields[2:], " "), " "+service.ServiceName))
 		case fields[1] == "/Change", fields[1] == "/Query" && strings.HasPrefix(fields[len(fields)-1], "/"):
@@ -114,6 +119,7 @@ type matrixState struct {
 	on          bool // the service manager reports it enabled and running
 	hangs       bool // no answer in time; only the commands whose query has a deadline are run
 	present     bool // with hangs: a definition exists, or only the service manager could tell
+	halfDone    bool // a change begins and cannot be finished or undone, so nothing may be called unchanged
 	build       func(t *testing.T, env *matrixEnv)
 }
 
@@ -123,6 +129,64 @@ func matrixHung(build func(*testing.T, *matrixEnv)) func(*testing.T, *matrixEnv)
 		build(t, env)
 		env.runner.hang = true
 	}
+}
+
+// matrixRefusing is build with a service manager that refuses a call for which refusal is not "" (#897).
+func matrixRefusing(build func(*testing.T, *matrixEnv), refusal func(call string) string) func(*testing.T, *matrixEnv) {
+	return func(t *testing.T, env *matrixEnv) {
+		build(t, env)
+		answer := env.runner.answer
+		env.runner.answer = func(call string) (string, error) {
+			if out := refusal(call); out != "" {
+				return out, matrixExit(1)
+			}
+			return answer(call)
+		}
+	}
+}
+
+// matrixLost is build with a service manager that refuses everything after the first change it makes.
+func matrixLost(build func(*testing.T, *matrixEnv), out string) func(*testing.T, *matrixEnv) {
+	return func(t *testing.T, env *matrixEnv) {
+		changed := false
+		matrixRefusing(build, func(call string) string {
+			if changed {
+				return out
+			}
+			changed = !matrixIsQuery(call)
+			return ""
+		})(t, env)
+	}
+}
+
+// matrixDangling is build with link, a folder above the definition, linked to a folder that was deleted.
+func matrixDangling(link string, build func(*testing.T, *matrixEnv)) func(*testing.T, *matrixEnv) {
+	return func(t *testing.T, env *matrixEnv) {
+		build(t, env)
+		path := filepath.Join(env.home, link)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(env.home, "deleted"), path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+const (
+	matrixBusError = "Failed to connect to bus: No medium found\n"
+	matrixDenied   = "ERROR: Access is denied.\n"
+)
+
+// matrixNoDomain is what launchctl says without a login session, as over ssh.
+func matrixNoDomain(call string) string {
+	switch strings.Fields(call)[1] {
+	case "print":
+		return "Bad request.\nCould not find domain for user gui: 501\n"
+	case "load", "unload":
+		return "Load failed: 5: Input/output error\n"
+	}
+	return "125: Domain does not support specified action\n"
 }
 
 const matrixOtherUnixExe = "/opt/other/bin/termp"
@@ -223,7 +287,7 @@ func matrixLinux(unit func(exe string) string, dropIn string, reachable bool, dr
 		enabled, active := installed, installed
 		env.runner.answer = func(call string) (string, error) {
 			if !reachable {
-				return "Failed to connect to bus: No medium found\n", matrixExit(1)
+				return matrixBusError, matrixExit(1)
 			}
 			_, exists := os.Stat(path)
 			switch {
@@ -319,6 +383,13 @@ func matrixWindows(command string, invalidXML, cannotRun, xmlQueryFails bool) fu
 	}
 }
 
+func matrixDeniesChanges(call string) string {
+	if matrixIsQuery(call) {
+		return ""
+	}
+	return matrixDenied
+}
+
 func matrixStates(goos string) []matrixState {
 	switch goos {
 	case "darwin":
@@ -337,6 +408,12 @@ func matrixStates(goos string) []matrixState {
 			{name: "termp's own plist, launchd does not answer in time", unreachable: true, hangs: true, present: true, build: matrixHung(matrixDarwin(matrixPlist(""), true, ""))},
 			{name: "no plist, launchd does not answer in time", unreachable: true, hangs: true, build: matrixHung(matrixDarwin(nil, false, ""))},
 			{name: "plist of another install, launchd does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, ""))},
+			{name: "termp's own plist, no login domain, launchctl refuses every call", unreachable: true, build: matrixRefusing(matrixDarwin(matrixPlist(""), true, ""), matrixNoDomain)},
+			{name: "no plist, no login domain, launchctl refuses every call", unreachable: true, build: matrixRefusing(matrixDarwin(nil, false, ""), matrixNoDomain)},
+			{name: "no plist, launchctl refuses every call", unreachable: true, build: matrixRefusing(matrixDarwin(nil, true, ""), func(string) string { return "Operation not permitted\n" })},
+			{name: "termp's own plist, launchctl refuses everything after its first change", halfDone: true, build: matrixLost(matrixDarwin(matrixPlist(""), true, ""), "Operation not permitted\n")},
+			{name: "no plist, launchctl refuses everything after its first change", halfDone: true, build: matrixLost(matrixDarwin(nil, false, ""), "Operation not permitted\n")},
+			{name: "no plist, its folder is a link that leads nowhere", build: matrixDangling(filepath.Join("Library", "LaunchAgents"), matrixDarwin(nil, false, ""))},
 		}
 	case "linux":
 		return []matrixState{
@@ -346,7 +423,7 @@ func matrixStates(goos string) []matrixState {
 			{name: "unit of another install, enabled and active", unverified: true, on: true, build: matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", true)},
 			{name: "termp's own unit with an ExecStartPre= hook in the unit, enabled and active", unverified: true, on: true, build: matrixLinux(matrixUnit("", matrixHook), "", true)},
 			{name: "termp's own unit with an ExecStartPre= hook in a drop-in, enabled and active", unverified: true, on: true, build: matrixLinux(matrixUnit("", ""), matrixHook, true)},
-			{name: "termp's own unit, systemd cannot be reached", build: matrixLinux(matrixUnit("", ""), "", false)},
+			{name: "termp's own unit, systemd cannot be reached", unreachable: true, build: matrixLinux(matrixUnit("", ""), "", false)},
 			{name: "unit of another install, systemd cannot be reached", unverified: true, unreachable: true, build: matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", false)},
 			{name: "no unit, a drop-in that replaces the command is left", build: matrixLinux(nil, matrixOtherCommand, true)},
 			{name: "no unit, a harmless drop-in (Environment=) is left", build: matrixLinux(nil, matrixHarmlessDropIn, true)},
@@ -354,6 +431,16 @@ func matrixStates(goos string) []matrixState {
 			{name: "termp's own unit, systemd does not answer in time", unreachable: true, hangs: true, present: true, build: matrixHung(matrixLinux(matrixUnit("", ""), "", true))},
 			{name: "no unit, systemd does not answer in time", unreachable: true, hangs: true, build: matrixHung(matrixLinux(nil, "", true))},
 			{name: "unit of another install, systemd does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", true))},
+			{name: "no unit, systemd cannot be reached", unreachable: true, build: matrixLinux(nil, "", false)},
+			{name: "termp's own unit, systemd cannot be reached after its first change", halfDone: true, build: matrixLost(matrixLinux(matrixUnit("", ""), "", true), matrixBusError)},
+			{name: "termp's own unit, systemd does not finish turning it off", halfDone: true, build: matrixRefusing(matrixLinux(matrixUnit("", ""), "", true), func(call string) string {
+				if matrixIsQuery(call) || strings.Contains(call, " disable ") {
+					return "Failed to disable unit: Connection timed out\n"
+				}
+				return ""
+			})},
+			{name: "no unit, a folder above it is a link that leads nowhere", build: matrixDangling(".config", matrixLinux(nil, "", true))},
+			{name: "no unit, a folder above it is a link that leads nowhere, systemd cannot be reached", unreachable: true, build: matrixDangling(".config", matrixLinux(nil, "", false))},
 		}
 	default:
 		return []matrixState{
@@ -367,6 +454,14 @@ func matrixStates(goos string) []matrixState {
 			{name: "termp's own task, schtasks does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixWindows("EXE", false, false, false))},
 			{name: "no task, schtasks does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixWindows("", false, false, false))},
 			{name: "task of another install, schtasks does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixWindows(matrixOtherWindows, false, false, false))},
+			{name: "termp's own task, changes are denied", on: true, build: matrixRefusing(matrixWindows("EXE", false, false, false), matrixDeniesChanges)},
+			{name: "termp's own task, only its removal is denied", on: true, build: matrixRefusing(matrixWindows("EXE", false, false, false), func(call string) string {
+				if strings.Contains(call, "/Delete") {
+					return matrixDenied
+				}
+				return ""
+			})},
+			{name: "no task, changes are denied", build: matrixRefusing(matrixWindows("", false, false, false), matrixDeniesChanges)},
 		}
 	}
 }
@@ -405,6 +500,8 @@ type matrixCell struct {
 	changes        string // those that are not status queries
 	definition     string // unchanged, removed, rewritten, created
 	saved          bool   // setup only: the choice made beside start-at-login was saved
+	startAtLogin   bool   // setup only: the start_at_login that was saved
+	installed      bool   // a definition exists afterwards
 	leftUnverified bool   // it wrote a definition without --force that is then not provably termp's own
 }
 
@@ -462,6 +559,7 @@ func matrixSetup(from, to bool) func(*testing.T, *matrixEnv, *matrixCell) {
 		updated, _ := model.Update(cmd())
 		model = updated.(tui.SetupModel)
 
+		cell.startAtLogin = saved.StartAtLogin
 		cell.saved = saved.Privacy.ShowDirectory != cfg.Privacy.ShowDirectory
 		var parts []string
 		switch {
@@ -483,7 +581,7 @@ func matrixSetup(from, to bool) func(*testing.T, *matrixEnv, *matrixCell) {
 			parts = append(parts, fmt.Sprintf("config: saved with start_at_login = %t", saved.StartAtLogin))
 		}
 		if warning := model.AutostartWarning(); warning != "" {
-			parts = append(parts, "on exit: Warning: setup saved your config but skipped autostart: "+warning)
+			parts = append(parts, "on exit: Warning: setup saved your config but skipped autostart: "+terminaltext.SanitizeSingleLine(warning))
 		}
 		cell.text = strings.Join(parts, " / ")
 	}
@@ -629,6 +727,7 @@ func matrixRun(t *testing.T, goos string, state matrixState, command matrixComma
 	var cell matrixCell
 	command.run(t, env, &cell)
 	cell.calls, cell.changes = env.runner.summary(true), env.runner.summary(false)
+	cell.installed = env.definition() != ""
 	switch after := env.definition(); {
 	case after == before:
 		cell.definition = "unchanged"
@@ -662,8 +761,16 @@ func matrixBroken(state matrixState, command matrixCommand, cell matrixCell) str
 		return "changed a definition that is not provably termp's own without --force"
 	case unforced && strings.Contains(strings.ToLower(cell.text), "stopped daemon"):
 		return "stopped the daemon although the removal was refused"
-	case state.unverified && command.setup && !cell.saved:
+	case command.setup && !cell.saved:
 		return "lost the setup choice that has nothing to do with autostart"
+	case command.setup && cell.startAtLogin != cell.installed && !strings.Contains(cell.text, "skipped autostart: "):
+		return "saved a start_at_login that differs from what is installed, without saying so"
+	case state.halfDone && command.setup && (strings.Contains(cell.text, "left unchanged") || strings.Contains(cell.text, "left as it")):
+		return "calls a half-done change unchanged"
+	case state.unreachable && command.setup && (strings.Contains(cell.text, "Autostart: installed") || strings.Contains(cell.text, "Autostart: removed") || strings.Contains(cell.text, "is still on")):
+		return "claims to know the state while the service manager gives no answer"
+	case state.unreachable && command.setup && strings.Contains(cell.text, "autostart install"):
+		return "advises an install while the service manager gives no answer"
 	case cell.leftUnverified:
 		return "wrote a definition without --force that is then not provably termp's own"
 	case state.on && command.name == "status" && (strings.Contains(cell.text, "Installed no") ||

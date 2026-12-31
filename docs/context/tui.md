@@ -37,7 +37,8 @@ definition is a no-op on every platform. A `SetupExeFunc` error wrapped in
 `SetupSkipAutostartError` is not a failure: setup skips autostart (no install, uninstall
 or rollback), still saves the config, reports `Autostart: skipped` in the summary, and
 exposes the reason through `AutostartWarning` for the command to print after the
-alt-screen TUI exits (#664). Any other executable-resolution error still fails setup
+alt-screen TUI exits (#664). With `Unfinished` set the summary says `Autostart: not finished`, because
+a part of the change may have been made (#897). Any other executable-resolution error still fails setup
 before config is saved. Completion
 installation runs afterward as an optional outcome. If only completion installation fails,
 setup is still applied: config and autostart remain in effect, the model adopts the

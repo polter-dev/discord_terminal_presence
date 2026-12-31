@@ -667,12 +667,16 @@ func setupLeavesAutostart(manager setupServiceManager, state service.State, err 
 	if err != nil && removing && !state.Installed && !state.ForeignTask && serviceStateUnknown(state) {
 		return tui.SetupSkipAutostartError{Err: err} // launchd did not say whether the job of a deleted plist is loaded (#1012)
 	}
-	if err == nil || !state.ForeignTask {
+	if err == nil || state.Path == "" {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 	defer cancel()
-	switch live := manager.StatusContext(ctx); {
+	live := manager.StatusContext(ctx)
+	if !state.ForeignTask {
+		return setupLeavesFailedStep(state, live, err, removing)
+	}
+	switch {
 	case serviceStateUnknown(live):
 		// The refusal's --force advice may fail too while the service manager gives no answer.
 		err = fmt.Errorf("autostart could not be checked, so it was left as it is: %s", state.Message)
@@ -683,6 +687,62 @@ func setupLeavesAutostart(manager setupServiceManager, state service.State, err 
 		err = fmt.Errorf("start at login was not removed: %w", err)
 	}
 	return tui.SetupSkipAutostartError{Err: err}
+}
+
+// setupLeavesFailedStep turns a failed autostart step into the same warning when the service
+// manager would not carry it out, or the definition's path cannot be used (#897): neither has to
+// do with the other choices. live is the state after the failure. Any other failure still fails setup.
+func setupLeavesFailedStep(state, live service.State, err error, removing bool) error {
+	begins := func(prefix string) bool { return strings.HasPrefix(err.Error(), prefix) }
+	windows := state.Path == service.TaskName
+	_, pathErr := os.Stat(state.Path)
+	_, folderErr := os.Stat(filepath.Dir(state.Path))
+	badPath := !windows && !removing && (folderErr != nil || pathErr != nil && !errors.Is(pathErr, os.ErrNotExist))
+	var fileErr *os.PathError
+	var renameErr *os.LinkError
+
+	refused := false   // the service manager refused the step, whatever it says about its state
+	unchanged := false // nothing was changed, or it was put back
+	switch {
+	case badPath:
+		refused, unchanged = true, true
+	case errors.As(err, &fileErr), errors.As(err, &renameErr):
+		return err // a definition that cannot be written, removed or put back
+	case windows:
+		// schtasks words are localized, so a denied change cannot be told from another refusal. A failed
+		// /Run is not one: the task was created.
+		unchanged = begins("schtasks create failed") || begins("schtasks end failed")
+		refused = unchanged || begins("schtasks delete failed")
+	case removing:
+		// After any other answer than these, `systemctl disable --now` may have done a part.
+		unchanged = state.Installed && (begins("launchctl ") || errors.Is(err, exec.ErrNotFound) ||
+			strings.Contains(err.Error(), "Failed to connect to "))
+	case begins("cannot replace launch agent before unloading the existing job"):
+		// Without a login session launchctl refuses this, but says for sure that no job is loaded.
+		refused, unchanged = !serviceWillRelaunch(live), true
+	default:
+		unchanged = begins("systemctl daemon-reload failed: ")
+	}
+
+	var verdict string
+	switch {
+	case !refused && !serviceStateUnknown(live):
+		return err
+	case !unchanged && serviceStateUnknown(live):
+		return tui.SetupSkipAutostartError{Unfinished: true, Err: fmt.Errorf(
+			"autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: %w", err)}
+	case !removing && !live.Installed && !live.ForeignTask && !live.Orphaned:
+		verdict = "start at login was not set up"
+	case serviceStateUnknown(live):
+		verdict = "autostart could not be checked, so it was left as it is"
+	case !removing:
+		verdict = "autostart was left as it is"
+	case serviceWillRelaunch(live):
+		verdict = "start at login is still on and was not removed"
+	default:
+		verdict = "start at login was not removed"
+	}
+	return tui.SetupSkipAutostartError{Err: fmt.Errorf("%s: %w", verdict, err)}
 }
 
 func currentDaemonPID() int {

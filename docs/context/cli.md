@@ -265,8 +265,27 @@ either direction, the warning is "autostart could not be checked, so it was left
 plus the state's reason, without the refusal's `--force` advice, which may not work then.
 Setup and `termp autostart install` share the service layer's refusal for drop-ins left
 without a unit, so setup skips there with the text the command fails with.
-`start_at_login` is read by setup alone, so nothing later acts on the saved value.
-Any other install or removal failure still restores the saved config and fails setup.
+A step that fails for a reason that has nothing to do with the other choices ends the same way
+(`setupLeavesFailedStep`, #897): the choices are saved, exit 0, and the warning names what is true
+and then the error. That is the case when the live state is unknown after the failure (no systemd user
+bus, no `systemctl`, `launchctl` refusing every call); when launchd refuses to unload before an install
+and no job is loaded (no login session, as over ssh); when `schtasks` refuses `/Create`, `/End` or
+`/Delete` (its texts are localized, so a denied call cannot be told from another refusal); and when an
+install cannot use the definition's path: its folder is not there after the failure, as with a link that
+leads nowhere or a file in the way. "autostart could not be checked, so it was left as it is" is said
+only for an error that proves it: `disable` could not connect, `daemon-reload` failed and the unit was put
+back, or `launchctl` refused to unload. The service layer has no typed answer for that, so the start of its
+error text decides, and an unknown text gives the careful message. That one, for a change that began
+(`SetupSkipAutostartError.Unfinished`, "not finished" on the screen), says that autostart may be on or off
+and names `termp status`, which needs no service manager. Without a definition an install that failed says
+"start at login was not set up", which does not say that no job runs.
+The saved `start_at_login` is always the user's choice, as in #664 and #830; where it differs from what
+is installed, the warning says so. `start_at_login` is read by setup alone, so nothing later acts on the
+saved value.
+Any other install or removal failure still restores the saved config and fails setup: a definition that
+cannot be written, removed or put back, systemd or launchd answering and refusing the unit or the job,
+and a new Windows task that does not run. Setup has no time limit of its own for a service manager that
+never answers.
 `termp uninstall --all` asks `autostartRemovalRefusal` before it stops the daemon, so a refused
 removal leaves the daemon running and prints only the refusal. The question is also asked with
 `--force`, where only a definition folder that cannot be read refuses (#923). It is answered
