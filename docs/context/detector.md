@@ -216,12 +216,13 @@ The published tools are the exception: a `Detection` keeps, in memory, what each
 from (name, executable path, `argv[0]`, the bounded command line and all arguments) and its working
 folder, for `Under` (#981). The detector and the daemon loop keep a detection until the next one
 replaces it. The loop also keeps the detection of the tool Discord still shows, for its reload check
-(see [`cli.md`](cli.md)). When the last tool quits or presence goes off, the loop drops all of them
-with the clear it hands to the writer, also if no detection or reload ever follows
-(`TestQuitToolIsReleased` in `cmd/termp`). Known limit: when the shown tool quits and another tool
-takes its place, the loop keeps the old detection until the first detection or reload after Discord
-shows the other tool, which can be hours later. None of it is logged, saved or sent to
-Discord, apart from the featured tool's folder as before. For every other process the full `Argv`
+(see [`cli.md`](cli.md)). When the last tool quits or presence goes off, an empty detection takes the
+place of the last one, and the loop drops the kept ones with the clear it hands to the writer, also
+if no detection or reload follows afterwards (`TestQuitToolIsReleased` in `cmd/termp` for a tool
+that quits; presence going off was run by hand). Known limit: when the shown tool quits and another
+tool takes its place, the loop keeps the old detection until the first detection or reload after
+Discord shows the other tool, which may be much later. No code path logs, saves or sends any of it
+to Discord, apart from the featured tool's folder as before. For every other process the full `Argv`
 and the joined command line live only for the scan. Do not shorten `Argv` to save memory: the matcher
 tests whether any later entry is non-empty (`splitProcessTitle`).
 
@@ -295,16 +296,21 @@ Two more effects, both accepted (#953):
 
 `Detection.Under(registry, config)` reduces a detection to what a newer registry and config
 allow, without a scan (#981). It matches each tool's process again (`toolCandidate.process`, kept
-in memory only), so a renamed, excluded, removed or taken-over tool is handled like the next scan
-would, and it features a pinned tool that may be featured (on Windows an idle tool is listed but
-may not be). If the featured tool is gone, it features the best remaining one by a scan's activity
-order, and returns `None` only if none may be featured. For a detection made with the same registry
-and config it changes nothing.
+in memory only). A tool that still matches under the same `id` and is not disabled takes its new
+definition, so a renamed tool is renamed. Any other tool is dropped: one that is disabled, excluded,
+removed or taken over by another entry, and one whose `id` changed. `Under` cannot add a tool: the
+entry that took a process over, or the new `id`, appears with the next scan. A pinned tool that may
+be featured is featured (on Windows an idle tool is listed but may not be). If the featured tool is
+gone, the best remaining one by a scan's activity order is featured. The result is `None` if no
+remaining tool may be featured, or if `config.Off` is set. `TestDetectionUnder` compares each result
+with the next scan of the same processes, except where that scan adds a tool or the result is
+`None`; one row uses the same registry and config.
 
-Known limit: a detection holds one process per tool. Run a custom tool in two terminals under two
-command names that its `match.regex` both accepts, then add an `exclude` that rejects only the one
-being shown. `Under` reports the tool as gone, so presence is cleared until the next scan finds the
-other process and the write spacing has passed.
+Known limit, read from the code and not run: a detection holds one process per tool. Run a custom
+tool in two terminals under two command names that its `match.regex` both accepts, then add an
+`exclude` that rejects only the one being shown. `Under` reports the tool as gone, so presence is
+cleared and the tool returns as after any clear (see [`cli.md`](cli.md)) once the next scan has
+found the other process.
 
 Process-list failures retain the last presence for one or two consecutive
 scans. On the third consecutive failure, the detector emits `None` immediately
@@ -318,7 +324,8 @@ The emission a reload owes is `run` loop state (`forceEmit`), set in `applyRecon
 and cleared only when a detection is sent (#688). It used to be an argument to one scan,
 so a single failed scan right after a reload lost it: `sameDetection` compares IDs, not
 metadata, and the `watch` reload handler leaves publishing co-saved privacy, display and `enabled`
-changes to this emission (the daemon applies them to the last detection at once, #981). The first healthy scan now publishes it
+changes to this emission (the daemon also applies them to the last detection itself, before the
+detector gets the reload, #981). The first healthy scan now publishes it
 without debounce. If failures reach the threshold first, the emitted `None` settles it and
 recovery debounces normally. Covered by `TestRunReconfigureEmitsAfterFailedScans` and, in
 `cmd/termp`, `TestWatchPublishesPrivacyChangeAfterFailedReloadScan`.

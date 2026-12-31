@@ -981,44 +981,86 @@ written at shutdown. `cmd/termp/presence_off_test.go` runs the real `run` loop t
 shutdown save and the save after presence returns (#953).
 
 A reload reaches the Discord writer before the detector gets it and before `config reloaded` is
-logged, so after that line nothing the new config forbids can be published, however slow Discord
-is (#981). `run` reduces the last detection to what the new config allows (`Detection.Under`, see
-[`detector.md`](detector.md)) and renders it with the new config. Whether presence is
-cleared depends on what Discord shows (`Writer.Shown`), not on the tool selected last: after a pin
-or tool change Discord keeps the previous tool until the next allowed write, up to 15 s. If the new
-config still allows the shown tool, or no longer allows only a detail of it, the new activity
-replaces it at that write, without a gap. If it forbids the shown tool (disabled, removed, excluded
-or taken over), presence is cleared at once and stays empty until the scan has handed over the next
-tool and the 15 s have passed (before #981 the forbidden tool stayed for that time). An activity
-that is being sent counts as shown, so it is cleared right after that call returns. `run` keeps the
-detections of the shown and of the last sent activity for this check, and drops them when it hands
-the writer a clear, so a tool that quit is not kept (`TestQuitToolIsReleased`). `last` keeps the whole
-detection: `Under` starts from it at every reload, so a tool that is switched off and on again
-between two scans is not lost. Start times are kept. When a detector reload changes
-nothing that is shown, nothing is sent and the forced scan publishes as before. Detections go
-through `Under` too, because one may have been buffered before the reload. Not covered: a shorter
-`idle_clear_timeout` can hide the tool only at the next scan, because only a scan reads terminal
-activity. `cmd/termp/reload_tighten_test.go` has one
-row for each display, privacy and tool option that can hide something; per-tool overrides and
-`details_format` take the same path.
+logged (#981). `run` reduces the last detection to what the new config allows (`Detection.Under`,
+see [`detector.md`](detector.md)), renders it with the new config and hands the result to the
+writer. A detector reload that renders exactly what the writer was handed last hands over nothing
+and leaves publishing to the scan it forces. Detections go through `Under` too, because one may
+have been buffered before the reload. `last` keeps the whole detection, not the reduced one: `Under`
+starts from it at every reload, so a tool that is switched off and on again before the scan of the
+first reload ends is shown again without waiting for that scan (run by hand; no test guards this).
+Start times are kept.
 
-Known limits of that check, each run through the real loop with a fake client (#981). A is the tool
-Discord shows, B a newer one:
+Guarantee: once `config reloaded` is logged, the writer starts no write that carries a tool or a
+detail the new config forbids, however slow Discord is, and the loop and the writer log no tool
+that config forbids. The one exception is a shorter `idle_clear_timeout`: it hides an idle tool
+only at the next scan, because only a scan reads terminal activity.
+`TestReloadTightensBeforeItIsLogged` (`cmd/termp/reload_tighten_test.go`) has one row for each
+display, privacy and tool option that can hide something; per-tool overrides and `details_format`
+take the same path. For the log, `TestPresenceOffDropsDetectionInFlight` and
+`TestToolRemovedDropsDetectionInFlight` read everything logged after that line. The log part is
+about tools: the `scan result` debug line prints the `id` of an allowed tool also when `tool_name`
+is off, as before #981.
 
-- *The `id` of the shown custom tool changes:* the loop reads that as the tool being removed, the
-  safe reading. Presence is cleared at once and the tool returns under its new `id` at the next
-  allowed write, up to 15 s later plus the time that write takes. Before #981 there was no gap.
-- *Discord refuses B for good (code 4000) while a reload forbids A:* if the reload arrives while
-  the write of B is in flight, the check sees B, which is allowed, and sends no clear. After the
-  refusal Discord still shows A and nothing checks it again. A stays until the next accepted write,
-  and without end if the next activity equals the refused one, which is not sent again. This is
-  the same as before #981, never longer. A reload that arrives after the refusal clears A at once,
-  because `Shown` is A again.
-- *Discord refuses B for good while a reload forbids B:* the clear meant for B lands after the
+What Discord already shows is a separate matter: a write cannot be recalled, and the writer spaces
+writes 15 s apart. The reload path hands the writer a clear in two cases:
+
+1. *Nothing is left to show.* The reduced last detection renders no activity, for example because
+   presence is off, or because every tool that detection held is disabled, removed, excluded, taken
+   over by another entry or has a new `id`. This case does not look at what Discord shows.
+2. *The shown tool is forbidden.* The new activity is not empty, the loop holds the detection of the
+   activity Discord shows (`Writer.Shown`; an activity that is being sent counts), and the new
+   config no longer allows that tool, the pin aside. This clear also drops what was handed over
+   before it, the new activity of this reload included. The scan of a detector reload hands over
+   the next one; a display-only reload scans nothing.
+
+The writer carries out a clear when it is free: an open connect or write returns first. When
+neither case applies, Discord keeps what it shows until the next allowed write, which carries the
+activity handed over last. Examples are a pin change, a hidden or changed detail, and an edit to a
+tool that is not shown yet while the last detection still holds another tool that may be shown. A
+detail that Discord already shows stays until that write, as before #981.
+
+A clear closes the connection to Discord. Presence then stays empty until the next activity has
+been handed over, the 15 s since the last accepted write have passed, and a new connect and the
+write are done. Before #981 the forbidden tool stayed visible instead, and the next tool appeared
+earlier by the time of that connect (measured with a 3 s connect: 15 s after the last write before,
+18 s now).
+
+For case 2 the loop holds the detection of the activity it handed over last and of the activity
+Discord showed at that moment. It drops both when it hands over a clear, so a tool that quit is not
+kept (`TestQuitToolIsReleased`). `TestReloadClearsOnlyWhatIsShown` has five rows that must clear and
+five that must not.
+
+Known limits, each run through the real loop with a fake client; the probes are not in the
+repository. A is the tool Discord shows, B a newer one. "Refused" means that Discord rejects the
+write for good (code 4000):
+
+- *A new `id` counts as a removal.* Changing the `id` of the shown custom tool clears presence, and
+  the tool returns under its new `id` as after any clear. Changing the `id` of the only tool the
+  last detection holds clears presence too (case 1), also when that tool is not shown yet and
+  Discord still shows another tool that has quit and is still allowed. Run: Codex CLI is shown and
+  quits, a custom tool is pinned, and 2 s later its `id` changes. Presence is empty from then until
+  the custom tool is written, 11 s later. Before #981 neither left a gap: the old tool stayed.
+- *B is refused after something was handed over during its write.* While B is being sent, `Shown`
+  is B, so a hand-over at that time (a detection, a display-only reload, or a detector reload that
+  changes the activity) drops the detection of A. After the refusal Discord shows A again, but case
+  2 cannot apply to it any more: a later reload that forbids A sends no clear, and A stays until
+  the next accepted write, as before #981. Run: a reload that changes nothing arrives during the
+  write, B is refused, a reload disables A 5 s later, and A is still shown 8 s after that. Without
+  the hand-over during the write, that reload cleared A in the run; review four saw 2 of 50 such
+  runs clear it one write later.
+- *A reload forbids A during the write of B, and B is refused.* The check saw B, which is allowed,
+  and sent no clear. A stays until the next accepted write, so for as long as the next activity
+  equals the refused one, which is not sent again. The same as before #981.
+- *The same, followed by a display-only reload: worse than before #981.* If nothing was handed over
+  during the write of B (the first reload renders the same activity, and its scan ends after the
+  refusal), the loop still holds the detection of A. The next reload then clears A (case 2) and
+  drops its own new activity with it. A display-only reload scans nothing, so presence stays empty
+  until the next detection or reload, although B is running and allowed. Before #981 that reload
+  showed B. Run: empty from that reload to the end of the run, 20 s later; review four saw 260 s.
+- *A reload forbids B during its write, and B is refused.* The clear meant for B lands after the
   call returns and removes A, which is still allowed. A returns with the next write, which the
-  write spacing does not delay, so the gap is one connect and one write. Before #981 there was no
-  gap.
-- *A quits while B takes its place:* the loop keeps the detection of A until the first detection
+  write spacing does not delay: the gap is one connect and one write. Before #981 there was no gap.
+- *A quits while B takes its place.* The loop keeps the detection of A until the first detection
   or reload after Discord shows B (see [`detector.md`](detector.md)).
 
 `detectorConfig(cfg)` is the only builder of `detector.Config`: the daemon, live watch,

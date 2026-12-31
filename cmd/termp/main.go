@@ -1493,7 +1493,9 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 					}
 					// Discord can still show an older tool. It stays until the next
 					// allowed write, unless this config forbids that tool. Then it is
-					// cleared now, and the scan this reload forces brings the next one.
+					// cleared now, which also drops the activity handed over above. The
+					// scan of a detector reload brings the next one. A display-only
+					// reload scans nothing: a known limit, see docs/context/cli.md.
 					if shown := writer.Shown(); shown != nil && activity != nil {
 						was, noPin := from[shown], next.detectorConfig
 						noPin.Pin = ""
