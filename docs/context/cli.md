@@ -1035,13 +1035,33 @@ everywhere else (`UserHomeDir` in `$GOROOT/src/os/file.go`), so a harness that s
 `HOME` is a silent no-op on Windows: the code under test keeps resolving the runner's
 real home. `TestHomeDirectoryWiringRendersTildeNotAccountName` hit exactly that — it
 passed on macOS and Linux and failed all three subtests on `windows-latest`, because
-`resolveHomeDir()` returned the real home, the `homePathsEqual` check missed, and
+the real home was used, the `homePathsEqual` check missed, and
 `DirectoryDisplay` fell back to `filepath.Base`, publishing the fake account name the
 test exists to catch (#620). Tests that redirect home now set `HOME` and `USERPROFILE`
 together, matching `withTermpConfigHome` and the `config` package's helpers. Since #616,
 `TestMain`'s package-wide redirect does set `USERPROFILE`, so the package has a floor;
 per-test redirection is still what carries the guarantee for a test that substitutes
 its own home. Same defect class as #616.
+
+**Home reached through a link (#734).** The process scan reports the physical working
+directory, so comparing it with a raw `$HOME` such as `/home/alice -> /var/home/alice`
+missed and published the account name. `displayPaths` (`main.go`) is the single gate for
+`buildActivity` (daemon, `watch`) and `debugDetectionDirectory`: it applies
+`DirectoryAllowed`, then on Unix resolves home with `config.ResolveLinks`, the same
+function the darwin allowlist uses. The raw `$HOME` is compared first, as before #734: no
+known scan reports a cwd through home's own link, but if one did, the resolved home alone
+would miss it and publish the link's name. The cwd is shown as the scan spelled it: the
+kernel already reports it physically (macOS `proc_pidinfo`, Linux `/proc/<pid>/cwd`), and
+following a link in it could show a location the allowlist check did not approve
+(`TestDisplayKeepsWorkingDirectorySpelling`). When home is unset, missing, a dangling link
+or a link loop, the directory is hidden, because any component could be the account name.
+Windows returns early and compares the reported paths as before, because its cwd is not
+physical. On Linux the allowlist itself still compares literally (see `config.md`), so `~`
+does not match a physical cwd under a linked home and the directory stays hidden; the
+README and config schema tell those users to write the physical path. Home is resolved only
+when a directory is about to be published, i.e. once per detection change or config
+reload, not per scan, and not at all while `show_directory` is off; nothing is cached.
+Coverage: `symlinked_home_test.go`.
 
 Cost note: broadening eligibility means commands that load config for their own work now
 also pay `main()`'s pre-dispatch `LoadReadOnly` — one extra settled read, the same one

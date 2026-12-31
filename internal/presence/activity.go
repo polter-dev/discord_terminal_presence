@@ -46,8 +46,9 @@ type DisplayOptions struct {
 	// Home is the resolved user home directory, used only to render it as "~"
 	// in directory display instead of leaking the OS account name
 	// (filepath.Base($HOME) is normally the user's real login name). Callers
-	// resolve this once (e.g. via os.UserHomeDir()) and pass it in; leave it
-	// empty when home cannot be resolved to fall back to prior behavior.
+	// resolve this once, links included, and pass it in. Empty means no "~"
+	// rendering, so a caller that cannot resolve home should not set
+	// ShowDirectory either (#734).
 	// DirectoryDisplay itself never calls os.UserHomeDir so it stays a pure,
 	// easily-tested function.
 	Home string
