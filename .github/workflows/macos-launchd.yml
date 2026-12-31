@@ -92,30 +92,81 @@ jobs:
           termp autostart install
           launchctl print "gui/$(id -u)/dev.termp.daemon"
 
-      - name: "Check 5: what the refusal advises works for a plist that cannot be read (#939)"
+      - name: "Check 5: what a refusal advises works for a plist that cannot be read (#939)"
+        timeout-minutes: 5
         run: |
           plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
+          job="gui/$(id -u)/dev.termp.daemon"
           failed=0
-          for kind in unreadable pipe null-link folder-link socket; do
+          bad() { echo "::error::$kind: $*"; failed=1; }
+          # termp as a user runs it, but killed after 20 seconds, naming what it waited for.
+          bounded() {
+            echo "\$ termp $*"
+            termp "$@" >termp.out 2>&1 &
+            pid=$!
+            for _ in $(seq 40); do
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 0.5
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+              bad "termp $* did not return in 20 s; it was running: $(ps -axo ppid=,pid=,command= | awk -v p="$pid" '$1 == p')"
+              children=$(pgrep -P "$pid" || true)
+              kill -9 "$pid" $children
+            fi
+            status=0
+            wait "$pid" || status=$?
+            cat termp.out
+            return "$status"
+          }
+          job_is() { # loaded or gone; a job may take a moment to end
+            for _ in $(seq 20); do
+              now=gone
+              if launchctl print "$job" >/dev/null 2>&1; then now=loaded; fi
+              if [ "$now" = "$1" ]; then echo "job: $now"; return; fi
+              sleep 0.5
+            done
+            bad "the job is $now, want it $1"
+          }
+          for kind in unreadable pipe socket null-link folder-link empty-folder filled-folder; do
             echo "--- $kind ---"
-            termp autostart install >/dev/null
+            bounded autostart install || bad "install failed: $(cat termp.out)"
+            job_is loaded
+            advice='remove it or run `termp autostart uninstall --force`'
+            rm -rf "$HOME/folder"
+            mkdir "$HOME/folder"
+            touch "$HOME/folder/mine"
+            [ "$kind" = unreadable ] || rm "$plist"
             case $kind in
               unreadable) chmod 0 "$plist" ;;
-              pipe) rm "$plist"; mkfifo "$plist" ;;
-              null-link) ln -sf /dev/null "$plist" ;;
-              folder-link) mkdir -p "$HOME/folder"; rm "$plist"; ln -s "$HOME/folder" "$plist" ;;
-              socket) rm "$plist"; (cd "${plist%/*}" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' "${plist##*/}") ;;
+              pipe) mkfifo "$plist" ;;
+              socket) (cd "${plist%/*}" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' "${plist##*/}") ;;
+              null-link) ln -s /dev/null "$plist" ;;
+              folder-link) ln -s "$HOME/folder" "$plist" ;;
+              *-folder) mkdir "$plist"; advice='it is a folder, so move or remove it yourself' ;;
             esac
+            [ "$kind" != filled-folder ] || touch "$plist/mine"
             ls -ld "$plist"
-            # perl ends a command that waits forever.
-            if perl -e 'alarm 30; exec @ARGV' termp autostart install --force; then
-              echo "::error::$kind: install --force succeeded"; failed=1
+
+            if bounded autostart install --force; then bad "install --force succeeded"; fi
+            grep -qF "$advice" termp.out || bad "install --force does not advise: $advice"
+            job_is loaded
+            if [ "$kind" = filled-folder ]; then
+              if bounded autostart uninstall --force; then bad "uninstall --force succeeded"; fi
+              grep -qF "$advice" termp.out || bad "uninstall --force does not advise: $advice"
+              job_is loaded
+              [ -e "$plist/mine" ] || bad "the file in the folder is gone"
+              rm -rf "$HOME/moved"
+              mv "$plist" "$HOME/moved"
+            else
+              bounded autostart uninstall --force || bad "uninstall --force failed"
+              job_is gone
+              if [ -e "$plist" ] || [ -L "$plist" ]; then bad "something is still at the plist path"; rm -rf "$plist"; fi
+              [ -e "$HOME/folder/mine" ] || bad "the file in the linked folder is gone"
+              bounded autostart uninstall || bad "a second uninstall failed"
             fi
-            perl -e 'alarm 60; exec @ARGV' termp autostart uninstall --force || { echo "::error::$kind: uninstall --force failed"; failed=1; }
-            if [ -e "$plist" ] || [ -L "$plist" ]; then echo "::error::$kind: the plist is still there"; failed=1; rm -f "$plist"; fi
-            if launchctl print "gui/$(id -u)/dev.termp.daemon" >/dev/null 2>&1; then
-              echo "::error::$kind: the job is still loaded"; failed=1
-              launchctl bootout "gui/$(id -u)/dev.termp.daemon"
-            fi
+            # The refused command, run again.
+            bounded autostart install || bad "install failed after following the advice"
+            job_is loaded
           done
-          exit $failed
+          [ -c /dev/null ] || bad "/dev/null is no longer a device"
+          exit "$failed"

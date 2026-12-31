@@ -141,7 +141,11 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
-	if err := s.unload(path); err != nil {
+	unload := s.unload
+	if definitionAdvice(path) != "" {
+		unload = s.unloadLabel
+	}
+	if err := unload(path); err != nil {
 		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("%w; service definition kept at %s so uninstall can be retried", err, path)
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -289,6 +293,16 @@ func (s darwinService) unload(path string) error {
 			err,
 			strings.TrimSpace(string(out)),
 		)
+	}
+	return nil
+}
+
+// unloadLabel is unload for a plist launchctl must not be given, because it opens the path
+// and waits on a pipe forever (#939).
+func (s darwinService) unloadLabel(string) error {
+	out, err := s.runner.Run("launchctl", "bootout", "gui/"+currentUID()+"/"+Label)
+	if err != nil && !isBenignLaunchctlUnloadError(out) {
+		return fmt.Errorf("launchctl bootout failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
