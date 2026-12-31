@@ -57,6 +57,10 @@ func TestWindowsSchtasksIntegration(t *testing.T) {
 // testWindowsTaskWithSecondAction reads a task with an action before termp's back
 // from the real Task Scheduler (#884). The task only starts at logon, so nothing runs.
 func testWindowsTaskWithSecondAction(t *testing.T, manager Manager) {
+	// Refuses a real install's task, so nothing below can replace or remove one.
+	if _, err := manager.Uninstall(false); err != nil {
+		t.Fatalf("initial Uninstall() error = %v", err)
+	}
 	t.Cleanup(func() { _, _ = manager.Uninstall(true) })
 	account, err := user.Current()
 	if err != nil {
