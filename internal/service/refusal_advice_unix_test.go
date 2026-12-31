@@ -3,6 +3,7 @@
 package service
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,7 +14,8 @@ import (
 	"time"
 )
 
-// boundedAction runs action and fails when it waits on the pipe at path, which it then releases.
+// boundedAction runs action. When that waits on the pipe at path, it releases the pipe and ends
+// the test as failed.
 func boundedAction(t *testing.T, path string, action func() (State, error)) (state State, err error) {
 	t.Helper()
 	done := make(chan struct{})
@@ -35,7 +37,7 @@ func boundedAction(t *testing.T, path string, action func() (State, error)) (sta
 		}
 		select {
 		case <-done:
-			return state, err
+			t.FailNow()
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
@@ -144,7 +146,7 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 								t.Fatal(err)
 							}
 						}
-						if state, err := action(manager); err != nil || state.ForeignTask {
+						if state, err := boundedAction(t, path, func() (State, error) { return action(manager) }); err != nil || state.ForeignTask {
 							t.Errorf("after the advised %s: %+v, %v", advice, state, err)
 						}
 					}
@@ -195,5 +197,147 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// #942: drop-ins in a folder that cannot be listed were left behind without a word.
+func TestSystemdForcedUninstallWarnsAboutDropInFolderThatCannotBeListed(t *testing.T) {
+	const warning = "the drop-in folder could not be read, so any drop-in files in it were left in place and will apply again if autostart is reinstalled: open DIR: "
+	unreadable := func(t *testing.T, dir string) error {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.conf"), []byte("[Service]\nNice=5\n"), 0o644); err != nil {
+			return err
+		}
+		t.Cleanup(func() {
+			_ = os.Chmod(dir, 0o755)
+			if _, err := os.Stat(filepath.Join(dir, "a.conf")); err != nil {
+				t.Errorf("drop-in was touched: %v", err)
+			}
+		})
+		if err := os.Chmod(dir, 0); err != nil {
+			return err
+		}
+		if _, err := os.ReadDir(dir); err == nil {
+			t.Skip("test account can list mode-000 folders")
+		}
+		return nil
+	}
+	// uninstall removes a unit with what create puts in the place of its drop-in folder.
+	uninstall := func(t *testing.T, unit string, create func(t *testing.T, dir string) error) (message, calls string) {
+		path := writeDefinition(t, "linux", unit)
+		dir := path + ".d"
+		if err := create(t, dir); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.Lstat(dir)
+		runner := activeSystemdRunner()
+		state, err := boundedAction(t, dir, func() (State, error) {
+			return Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}.Uninstall(true)
+		})
+		if err != nil || state.ForeignTask {
+			t.Errorf("Uninstall(force) = %+v, %v; want it to succeed", state, err)
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("unit left behind: %v", err)
+		}
+		if after, _ := os.Lstat(dir); (before == nil) != (after == nil) || before != nil && (!os.SameFile(before, after) || before.Mode() != after.Mode()) {
+			t.Errorf("drop-in folder changed from %v to %v", before, after)
+		}
+		return strings.ReplaceAll(state.Message, dir, "DIR"), strings.Join(runner.calls, "\n")
+	}
+	for name, folder := range map[string]struct {
+		want   string
+		create func(t *testing.T, dir string) error
+	}{
+		"unreadable": {warning + "permission denied", unreadable},
+		"link to an unreadable folder": {warning + "permission denied", func(t *testing.T, dir string) error {
+			if err := unreadable(t, dir+".target"); err != nil {
+				return err
+			}
+			return os.Symlink(dir+".target", dir)
+		}},
+		"link loop": {warning + syscall.ELOOP.Error(), func(_ *testing.T, dir string) error { return os.Symlink(filepath.Base(dir), dir) }},
+		// Nothing can be left in these.
+		"missing":       {"", func(*testing.T, string) error { return nil }},
+		"empty":         {"", func(_ *testing.T, dir string) error { return os.Mkdir(dir, 0o755) }},
+		"file":          {"", func(_ *testing.T, dir string) error { return os.WriteFile(dir, nil, 0o600) }},
+		"dangling link": {"", func(_ *testing.T, dir string) error { return os.Symlink("missing", dir) }},
+		"pipe":          {"", func(_ *testing.T, dir string) error { return syscall.Mkfifo(dir, 0o600) }},
+	} {
+		for owner, unit := range map[string]string{"own": ownSystemdUnit, "foreign": releasedUnit("/opt/foreign/daemon")} {
+			t.Run(name+"/"+owner, func(t *testing.T) {
+				queries := "systemctl --user is-enabled termp.service\nsystemctl --user is-active termp.service"
+				wantCalls := "systemctl --user disable --now termp.service\nsystemctl --user daemon-reload\n" + queries
+				if owner == "own" && folder.want == "" {
+					wantCalls = queries + "\n" + wantCalls // systemd is asked about termp's own unit only
+				}
+				message, calls := uninstall(t, unit, folder.create)
+				if message != folder.want {
+					t.Errorf("message = %q, want %q", message, folder.want)
+				}
+				if calls != wantCalls {
+					t.Errorf("systemctl calls = %q, want %q", calls, wantCalls)
+				}
+			})
+		}
+	}
+}
+
+// plistRunner answers every launchctl call alike and keeps the plists it was given.
+type plistRunner struct {
+	out    string
+	err    error
+	plists []string
+}
+
+func (r *plistRunner) Run(_ string, args ...string) ([]byte, error) {
+	if args[0] == "bootout" || args[0] == "unload" {
+		content, err := os.ReadFile(args[len(args)-1])
+		if err != nil {
+			return nil, err
+		}
+		r.plists = append(r.plists, string(content))
+	}
+	return []byte(r.out), r.err
+}
+
+// The plist launchctl gets instead of an unreadable one names the job, and is not left behind.
+func TestForcedUninstallRemovesTemporaryPlist(t *testing.T) {
+	failed := errors.New("exit status 5")
+	for name, launchctl := range map[string]struct {
+		runner plistRunner
+		calls  int
+		fails  bool
+	}{
+		"unloaded":        {plistRunner{}, 1, false},
+		"job not loaded":  {plistRunner{out: "Could not find specified service", err: failed}, 1, false},
+		"both calls fail": {plistRunner{out: "Input/output error", err: failed}, 2, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeDefinition(t, "darwin", "")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			temp := t.TempDir()
+			t.Setenv("TMPDIR", temp)
+			_, err := Manager{GOOS: "darwin", Runner: &launchctl.runner, Executable: systemdTestExe}.Uninstall(true)
+			if (err != nil) != launchctl.fails {
+				t.Errorf("Uninstall(force) error = %v, want one: %t", err, launchctl.fails)
+			}
+			plists := launchctl.runner.plists
+			if len(plists) != launchctl.calls || slices.ContainsFunc(plists, func(plist string) bool {
+				return !strings.Contains(plist, "<string>"+Label+"</string>")
+			}) {
+				t.Errorf("launchctl got the plists %q, want %d with the job's label", plists, launchctl.calls)
+			}
+			if left, err := os.ReadDir(temp); err != nil || len(left) != 0 {
+				t.Errorf("temporary folder holds %v, %v; want nothing", left, err)
+			}
+		})
 	}
 }
