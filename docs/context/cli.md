@@ -1185,6 +1185,15 @@ The interactive shells of the completion tests are not covered: they end when th
 of daemon runs, the replaced one included. It is Unix only, like the tests it covers. The
 `cmd/termpw` test's stand-in daemon on Windows is bounded by its own two-minute sleep instead.
 
+**A child process a test waits for has a deadline (#972).** `TestDaemonLogFileIsSanitized` once hung on
+Windows CI for the whole package timeout, cause unknown, with nothing to show where. Start a copy of
+the test binary, or a built termp, with `runChild` (`child_process_test.go`): the copy gets a test
+timeout of its own, 2 minutes, and a child still running after 3 is killed. The error then holds the last
+64 KB of its stdout, its stderr and every `termp.log` under the folder it is given, quoted line by line.
+The log matters most: `start` points stderr there, so that is where the goroutine dump lands. A dump
+names the wait inside termp; a killed child without one was stuck in process start or exit. Killing a
+process on Windows leaves its children, so `runChild` is only for children that start none.
+
 The #590 call-site audit found three direct test references: the start test in
 `command_more_test.go` injects `XDG_RUNTIME_DIR`, the PID-path test in `main_test.go`
 injects the runtime/cache/home inputs, and `stop_darwin_test.go` injects both HOME and

@@ -5,11 +5,18 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	psprocess "github.com/shirou/gopsutil/v4/process"
 )
+
+// logFileChildEnv marks the child of TestDaemonLogFileIsSanitized; "stall" makes it wait.
+const logFileChildEnv = "TERMP_TEST_LOG_FILE_CHILD"
 
 const hostileLogPath = "/Users/alice/a\x1b]0;x\a\x1b[31mb\u009b1mc\x7fd\u202ee\r\n2026/01/02 03:04:05 termp: forged"
 
@@ -17,12 +24,10 @@ const hostileLogPath = "/Users/alice/a\x1b]0;x\a\x1b[31mb\u009b1mc\x7fd\u202ee\r
 // owns its log (#907). It runs in a child, because start also points the process's stderr
 // at the log, and start stops there: the PID folder is below a file, so no daemon runs.
 func TestDaemonLogFileIsSanitized(t *testing.T) {
-	const childEnv = "TERMP_TEST_LOG_FILE_CHILD"
-	if os.Getenv(childEnv) == "" {
-		command := exec.Command(os.Args[0], "-test.run=^TestDaemonLogFileIsSanitized$")
-		command.Env = append(os.Environ(), childEnv+"=1")
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("child: %v\n%s", err, output)
+	mode := os.Getenv(logFileChildEnv)
+	if mode == "" {
+		if err := runLogFileChild(t, childTimeout, "1"); err != nil {
+			t.Fatalf("child: %v", err)
 		}
 		return
 	}
@@ -43,6 +48,11 @@ func TestDaemonLogFileIsSanitized(t *testing.T) {
 	log.SetPrefix("termp: ")
 	if err := start([]string{"--foreground", "--" + daemonLogFlag}); err == nil {
 		t.Fatal("start() succeeded without a PID folder")
+	}
+	if mode == "stall" {
+		fmt.Fprintf(os.Stderr, "\x1b[31mstalled pid=%d\n", os.Getpid())
+		time.Sleep(time.Minute) // bounded, so it ends even if every deadline is broken
+		t.Fatal("nothing stopped the stalled child")
 	}
 	read := func(path string) string {
 		t.Helper()
@@ -89,6 +99,64 @@ func TestDaemonLogFileIsSanitized(t *testing.T) {
 	next := strings.Index(current, "\n") + 1
 	if len(rotated) > detachedLogMaxBytes || len(rotated)+next <= detachedLogMaxBytes {
 		t.Errorf("rotated at %d bytes with a %d byte record to write, cap %d", len(rotated), next, detachedLogMaxBytes)
+	}
+}
+
+// runLogFileChild runs the child of TestDaemonLogFileIsSanitized with its files in a
+// folder of its own, where runChild finds the log.
+func runLogFileChild(t *testing.T, limit time.Duration, mode string, args ...string) error {
+	t.Helper()
+	root := t.TempDir()
+	_, _, err := runChild(limit, root, append(os.Environ(), logFileChildEnv+"="+mode, "TERMP_TEST_ROOT="+root),
+		os.Args[0], append([]string{"-test.run=^TestDaemonLogFileIsSanitized$"}, args...)...)
+	return err
+}
+
+// TestDaemonLogStalledChildLeavesEvidence stalls that child, which starts no process of its
+// own, and checks that it is stopped and that the error shows where it was (#972).
+func TestDaemonLogStalledChildLeavesEvidence(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		limit time.Duration
+		args  []string
+		want  []string
+	}{
+		{"own timeout", 4 * time.Second, nil, []string{"exit status 2", "panic: test timed out after 4s", "time.Sleep(", "TestDaemonLogFileIsSanitized("}},
+		{"killed", 3 * time.Second, []string{"-test.timeout=0"}, []string{"killed after 4.5s"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			started := time.Now()
+			err := runLogFileChild(t, tt.limit, "stall", tt.args...)
+			if err == nil {
+				t.Fatal("the stalled child succeeded")
+			}
+			if elapsed := time.Since(started); elapsed > 20*time.Second {
+				t.Errorf("returned after %v", elapsed)
+			}
+			text := err.Error()
+			t.Log(text)
+			assertTerminalSafe(t, text)
+			for _, want := range tt.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("error does not contain %q", want)
+				}
+			}
+			match := regexp.MustCompile(`stalled pid=(\d+)`).FindStringSubmatch(text)
+			if match == nil {
+				t.Fatal("error does not contain the child's last output")
+			}
+			pid, err := strconv.ParseInt(match[1], 10, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The path tells the child from a process that was given its id since.
+			if process, err := psprocess.NewProcess(int32(pid)); err == nil {
+				if path, _ := process.Exe(); filepath.Base(path) == filepath.Base(os.Args[0]) {
+					t.Errorf("child %d is still running", pid)
+				}
+			}
+		})
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -203,12 +204,10 @@ func TestRotatingLogWriterCapturesPanicOnRedirectedStderr(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "termp.log")
-	command := exec.Command(os.Args[0], "-test.run=^TestRotatingLogWriterCapturesPanicOnRedirectedStderr$")
-	command.Env = append(os.Environ(), "TERMP_TEST_PANIC_LOG="+path)
-	command.Stdout = nil
-	command.Stderr = nil
-	if err := command.Run(); err == nil {
-		t.Fatal("panic helper exited successfully")
+	_, _, err := runChild(childTimeout, filepath.Dir(path), append(os.Environ(), "TERMP_TEST_PANIC_LOG="+path),
+		os.Args[0], "-test.run=^TestRotatingLogWriterCapturesPanicOnRedirectedStderr$")
+	if !errors.As(err, new(*exec.ExitError)) {
+		t.Fatalf("panic helper did not exit with a failure: %v", err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

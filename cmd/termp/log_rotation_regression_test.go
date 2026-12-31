@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -34,12 +33,11 @@ func TestRotatingLogWriterBoundsRedirectedRawStderr(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "termp.log")
-			command := exec.Command(os.Args[0], "-test.run=^TestRotatingLogWriterBoundsRedirectedRawStderr$")
-			command.Env = append(os.Environ(),
+			env := append(os.Environ(),
 				rawStderrHelperPathEnv+"="+path,
 				rawStderrHelperModeEnv+"="+test.mode,
 			)
-			if err := command.Run(); err != nil {
+			if _, _, err := runChild(childTimeout, filepath.Dir(path), env, os.Args[0], "-test.run=^TestRotatingLogWriterBoundsRedirectedRawStderr$"); err != nil {
 				t.Fatalf("raw stderr helper failed: %v", err)
 			}
 
