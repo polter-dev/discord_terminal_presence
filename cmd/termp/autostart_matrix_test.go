@@ -251,16 +251,15 @@ const (
 	matrixHook           = "[Service]\nExecStartPre=/usr/bin/logger termp starts\n"
 	matrixOtherCommand   = "[Service]\nExecStart=\nExecStart=/opt/other/bin/daemon\n"
 	matrixOtherWindows   = `C:\Users\dev\scoop\apps\termp\current\termpw.exe`
+	matrixMixedWindows   = `C:\Tools\backup.exe</Command></Exec><Exec><Command>EXE`
 )
 
 // matrixWindows scripts Task Scheduler. command is what the task runs ("" for no
-// task, "EXE" for this executable); the query kinds fail as named.
+// task, "EXE" stands for this executable); the query kinds fail as named.
 func matrixWindows(command string, invalidXML, cannotRun, xmlQueryFails bool) func(*testing.T, *matrixEnv) {
 	return func(t *testing.T, env *matrixEnv) {
 		command, invalidXML, xmlQueryFails := command, invalidXML, xmlQueryFails // every cell starts from the same state
-		if command == "EXE" {
-			command = env.exe
-		}
+		command = strings.Replace(command, "EXE", env.exe, 1)
 		enabled := true
 		task := func() string {
 			if command == "" {
@@ -335,6 +334,7 @@ func matrixStates(goos string) []matrixState {
 			{name: "termp's own task, enabled", on: true, build: matrixWindows("EXE", false, false, false)},
 			{name: "no task", build: matrixWindows("", false, false, false)},
 			{name: "task of another install (Scoop copy), enabled", unverified: true, on: true, build: matrixWindows(matrixOtherWindows, false, false, false)},
+			{name: "termp's own task with another program added as an action, enabled", unverified: true, on: true, build: matrixWindows(matrixMixedWindows, false, false, false)},
 			{name: "task exists, schtasks returns invalid XML", unverified: true, build: matrixWindows("EXE", true, false, false)},
 			{name: "schtasks cannot run, no task exists", unverified: true, unreachable: true, build: matrixWindows("", false, true, false)},
 			{name: "termp's own task, the /XML query is refused", unverified: true, unreachable: true, build: matrixWindows("EXE", false, false, true)},

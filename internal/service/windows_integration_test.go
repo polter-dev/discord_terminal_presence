@@ -3,8 +3,11 @@
 package service
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,6 +49,48 @@ func TestWindowsSchtasksIntegration(t *testing.T) {
 			testWindowsSchtasksLifecycle(t, manager, alias.path)
 		})
 	}
+	t.Run("task with a second action", func(t *testing.T) {
+		testWindowsTaskWithSecondAction(t, manager)
+	})
+}
+
+// testWindowsTaskWithSecondAction reads a task with an action before termp's back
+// from the real Task Scheduler (#884). The task only starts at logon, so nothing runs.
+func testWindowsTaskWithSecondAction(t *testing.T, manager Manager) {
+	// Refuses a real install's task, so nothing below can replace or remove one.
+	if _, err := manager.Uninstall(false); err != nil {
+		t.Fatalf("initial Uninstall() error = %v", err)
+	}
+	t.Cleanup(func() { _, _ = manager.Uninstall(true) })
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := BuildWindowsTaskXML(manager.Executable, windowsFallbackArguments, account.Username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := windowsService{runner: manager.Runner, executable: manager.Executable}
+	if err := service.createTask(task); err != nil {
+		t.Fatal(err)
+	}
+	assertWindowsIntegrationState(t, "one action", manager.Status(), true, "true", "true")
+
+	second := utf16LE(`<Exec><Command>C:\Windows\System32\whoami.exe</Command></Exec><Exec>`)
+	if err := service.createTask(bytes.Replace(task, utf16LE("<Exec>"), second, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Uninstall(false); err == nil || !strings.Contains(err.Error(), unknownMessage) {
+		t.Fatalf("unforced Uninstall() error = %v, want a refusal", err)
+	}
+	if exists, err := service.taskExists(context.Background()); err != nil || !exists {
+		t.Fatalf("task exists = %t, %v after a refused Uninstall(), want it kept", exists, err)
+	}
+	state, err := manager.Uninstall(true)
+	if err != nil {
+		t.Fatalf("Uninstall(force) error = %v", err)
+	}
+	assertWindowsIntegrationState(t, "forced uninstall", state, false, "false", "false")
 }
 
 func testWindowsSchtasksLifecycle(t *testing.T, manager Manager, installExe string) {
