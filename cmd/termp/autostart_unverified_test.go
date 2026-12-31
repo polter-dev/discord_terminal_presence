@@ -304,3 +304,115 @@ func TestForcedUninstallWarnsAboutUnreadableDropInFolder(t *testing.T) {
 		})
 	}
 }
+
+// #1005: `install --force` was advised for a read-only definition, where the write fails. Every
+// command is run, what it advises is followed, and then the command is run again.
+func TestReadOnlyDefinitionAdviceWorks(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions")
+	}
+	commands := map[string]matrixCommand{}
+	for _, command := range matrixCommands() {
+		commands[command.name] = command
+	}
+	advising := 0
+	for goos, build := range map[string]func(*testing.T, *matrixEnv){
+		"darwin": matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, ""),
+		"linux":  matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", true),
+	} {
+		for _, shape := range []string{"file", "link"} {
+			setup := func(t *testing.T) (env *matrixEnv, target string) {
+				env = newMatrixEnv(t, goos, matrixState{build: build})
+				path := env.manager.DefinitionState().Path
+				target = path
+				if shape == "link" {
+					target = filepath.Join(env.home, "dotfiles")
+					if err := os.Rename(path, target); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(target, path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Chmod(target, 0o444); err != nil {
+					t.Fatal(err)
+				}
+				return env, target
+			}
+			run := func(t *testing.T, env *matrixEnv, command string) string {
+				var cell matrixCell
+				commands[command].run(t, env, &cell)
+				return cell.text
+			}
+			for name := range commands {
+				t.Run(goos+"/"+shape+"/"+name, func(t *testing.T) {
+					env, _ := setup(t)
+					definition := env.definition()
+					text := run(t, env, name)
+					var advised []string
+					if strings.Contains(text, "install or uninstall with --force") {
+						advised = append(advised, "autostart install --force")
+					}
+					if strings.Contains(text, "uninstall --force") || strings.Contains(text, "uninstall with --force") {
+						advised = append(advised, "autostart uninstall --force")
+					}
+					if len(advised) == 0 {
+						if strings.Contains(text, "error: ") || strings.Contains(text, "skipped autostart") {
+							t.Errorf("refused without advice: %s", text)
+						}
+						return
+					}
+					advising++
+					if env.definition() != definition || env.runner.summary(false) != "nothing" {
+						t.Errorf("a refusal changed something: %s", env.runner.summary(true))
+					}
+					for _, advice := range advised {
+						env, target := setup(t)
+						run(t, env, name)
+						if out := run(t, env, advice); strings.Contains(out, "error: ") {
+							t.Errorf("advised by %q: %q fails: %s", text, advice, out)
+							continue
+						}
+						if again := run(t, env, name); strings.Contains(again, "error: ") || strings.Contains(again, "--force") {
+							t.Errorf("after the advised %q: %s", advice, again)
+						}
+						if shape == "link" {
+							content, err := os.ReadFile(target)
+							info, statErr := os.Stat(target)
+							if err != nil || statErr != nil || string(content) != definition || info.Mode() != 0o444 {
+								t.Errorf("the linked file was touched: %q, %v", content, info)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+	t.Logf("%d commands gave advice", advising)
+}
+
+// #1005: a folder that is left in place was not removed, and drop-ins beside it stay too.
+func TestForcedUninstallSaysFolderWasNotRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd and systemd definitions name Unix paths")
+	}
+	for goos, build := range map[string]func(*testing.T, *matrixEnv){
+		"darwin": matrixDarwin(nil, true, ""),
+		"linux":  matrixLinux(nil, matrixHarmlessDropIn, true),
+	} {
+		t.Run(goos, func(t *testing.T) {
+			env := newMatrixEnv(t, goos, matrixState{build: build})
+			path := env.manager.DefinitionState().Path
+			matrixFile(t, filepath.Join(path, "mine"), []byte("mine"))
+			want := "turned autostart off: " + path + " (binary was not removed)\nWarning: remove " + path +
+				": directory not empty, so the folder was left in place; move or remove it yourself"
+			if goos == "linux" {
+				want += "; drop-in files were left in place and will apply again if autostart is reinstalled: " + filepath.Join(path+".d", "override.conf")
+			}
+			out, err := captureStdout(t, func() error { return uninstallAutostart(true, false) })
+			if err != nil || strings.TrimSpace(out) != want {
+				t.Errorf("output = %q, %v; want %q", out, err, want)
+			}
+		})
+	}
+}

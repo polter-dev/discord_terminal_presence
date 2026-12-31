@@ -5,6 +5,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -45,10 +46,26 @@ func boundedAction(t *testing.T, path string, action func() (State, error)) (sta
 }
 
 // #939: the refusal advised `install --force` for a definition that no install can replace,
-// where it failed or waited on a pipe forever. Everything a refusal names must work.
-func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
+// where it failed or waited on a pipe forever; #1005: and for a read-only one, where the write
+// was refused. Everything a refusal names must work.
+func TestRefusalAdviceWorksForDefinitionThatCannotBeReplaced(t *testing.T) {
 	const uninstallAdvice = "; run `termp autostart uninstall --force` to remove it"
 	const folderAdvice = "; it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there"
+	const readOnlyAdvice = "; it is read-only, so run `termp autostart uninstall --force` to remove it"
+	readOnly := func(t *testing.T, path, file string) error {
+		content := releasedUnit("/opt/foreign/daemon")
+		if strings.HasSuffix(path, ".plist") {
+			content = plistWith("<key>Program</key><string>/opt/foreign/daemon</string>")
+		}
+		if err := os.WriteFile(file, []byte(content), 0o444); err != nil {
+			return err
+		}
+		if handle, err := os.OpenFile(file, os.O_WRONLY, 0); err == nil {
+			_ = handle.Close()
+			t.Skip("test account can write mode-0444 files")
+		}
+		return nil
+	}
 	filledFolder := func(path string) error {
 		if err := os.Mkdir(path, 0o755); err != nil {
 			return err
@@ -91,8 +108,22 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 			return os.Symlink(path+".target", path)
 		}, uninstallAdvice, false},
 		"link to the null device": {func(_ *testing.T, path string) error { return os.Symlink(os.DevNull, path) }, uninstallAdvice, false},
-		"empty folder":            {func(_ *testing.T, path string) error { return os.Mkdir(path, 0o755) }, folderAdvice, false},
-		"folder with a file":      {func(_ *testing.T, path string) error { return filledFolder(path) }, folderAdvice, true},
+		"read-only file":          {func(t *testing.T, path string) error { return readOnly(t, path, path) }, readOnlyAdvice, false},
+		"link to a read-only file": {func(t *testing.T, path string) error {
+			if err := readOnly(t, path, path+".target"); err != nil {
+				return err
+			}
+			before := fileTree(t, path+".target")
+			t.Cleanup(func() {
+				info, err := os.Stat(path + ".target")
+				if err != nil || info.Mode() != 0o444 || !maps.Equal(fileTree(t, path+".target"), before) {
+					t.Errorf("the linked file was touched: %v, %v", info, err)
+				}
+			})
+			return os.Symlink(path+".target", path)
+		}, readOnlyAdvice, false},
+		"empty folder":       {func(_ *testing.T, path string) error { return os.Mkdir(path, 0o755) }, folderAdvice, false},
+		"folder with a file": {func(_ *testing.T, path string) error { return filledFolder(path) }, folderAdvice, true},
 	} {
 		for _, goos := range []string{"linux", "darwin"} {
 			// setup returns a check that nothing was changed and no service manager asked.
@@ -175,10 +206,11 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 			}
 			uninstall := func(t *testing.T, manager Manager, path string) {
 				state, err := boundedAction(t, path, func() (State, error) { return manager.Uninstall(true) })
-				// The real launchctl opens a path it is given, and waits on a pipe forever.
+				// The real launchctl opens a path it is given, and waits on a pipe forever. It can read a read-only file.
 				calls := runnerCalls(manager.Runner)
-				if slices.ContainsFunc(calls, func(call string) bool { return strings.Contains(call, path) }) {
-					t.Errorf("service manager calls = %q, want none that names the path", calls)
+				wantPath := goos == "darwin" && fixture.advice == readOnlyAdvice
+				if slices.ContainsFunc(calls, func(call string) bool { return strings.Contains(call, path) }) != wantPath {
+					t.Errorf("service manager calls = %q, want one that names the path: %t", calls, wantPath)
 				}
 				if err != nil || state.ForeignTask {
 					t.Fatalf("state = %+v, error = %v; want autostart removed", state, err)

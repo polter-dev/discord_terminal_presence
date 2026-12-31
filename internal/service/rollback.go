@@ -40,20 +40,34 @@ func unixRefusal(status State) error {
 }
 
 // definitionAdvice says how to clear a definition that no install can replace, because it
-// cannot be read back for a rollback. It is "" for a readable regular file. Removing the
-// file by hand is not advised: launchd would keep running a loaded job.
+// cannot be read back for a rollback, or is read-only (#1005). It is "" for a regular file
+// that can be read and written. Removing the file by hand is not advised: launchd would keep
+// running a loaded job.
 func definitionAdvice(path string) string {
 	if isFolder(path) {
 		return "it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there"
 	}
-	// Opening a pipe would wait for a writer.
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		if file, err := os.Open(path); err == nil {
-			_ = file.Close()
-			return ""
-		}
+	if !opens(path, os.O_RDONLY) {
+		return "run `termp autostart uninstall --force` to remove it"
 	}
-	return "run `termp autostart uninstall --force` to remove it"
+	if !opens(path, os.O_WRONLY) {
+		return "it is read-only, so run `termp autostart uninstall --force` to remove it"
+	}
+	return ""
+}
+
+// opens reports whether path is, or links to, a regular file that can be opened with flag.
+func opens(path string, flag int) bool {
+	// Opening a pipe would wait for its other end.
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := os.OpenFile(path, flag, 0)
+	if err != nil {
+		return false
+	}
+	_ = file.Close()
+	return true
 }
 
 func isFolder(path string) bool {
@@ -64,7 +78,7 @@ func isFolder(path string) bool {
 // folderLeftBehind is the state after a forced uninstall that turned the service off but
 // could not remove the folder in the definition's place. Its contents are not termp's.
 func folderLeftBehind(path string, err error) State {
-	return State{Supported: true, Path: path, Loaded: "false", Enabled: "false",
+	return State{Supported: true, Path: path, Loaded: "false", Enabled: "false", FolderLeft: true,
 		Message: fmt.Sprintf("%v, so the folder was left in place; move or remove it yourself", err)}
 }
 

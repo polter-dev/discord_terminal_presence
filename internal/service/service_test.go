@@ -2087,6 +2087,19 @@ func TestUnixForceMutatesForeignDefinitions(t *testing.T) {
 	}
 }
 
+// lockingRunner makes the definition at path read-only at every call.
+type lockingRunner struct {
+	*sequenceRunner
+	path string
+}
+
+func (r lockingRunner) Run(name string, args ...string) ([]byte, error) {
+	if err := os.Chmod(r.path, 0o444); err != nil {
+		return nil, err
+	}
+	return r.sequenceRunner.Run(name, args...)
+}
+
 // #700: Status() reports a foreign definition as not loaded and not enabled, so
 // a forced takeover has to probe the live state itself for rollback to put back
 // what was there before.
@@ -2109,12 +2122,12 @@ func TestUnixForceRollbackRestoresForeignActivation(t *testing.T) {
 	linuxFailedInstall := []string{enabledCall, activeCall, reloadCall, enableNowCall, disableNowCall, reloadCall}
 
 	tests := []struct {
-		name     string
-		goos     string
-		readOnly bool
-		probes   map[string]scriptedRunnerResult
-		want     []string
-		wantErr  string
+		name       string
+		goos       string
+		lockedLate bool // becomes read-only after the install has looked at it
+		probes     map[string]scriptedRunnerResult
+		want       []string
+		wantErr    string
 	}{
 		{
 			name:    "darwin running",
@@ -2124,12 +2137,12 @@ func TestUnixForceRollbackRestoresForeignActivation(t *testing.T) {
 			wantErr: "restored and reloaded, presence is unaffected",
 		},
 		{
-			name:     "darwin running, plist write fails",
-			goos:     "darwin",
-			readOnly: true,
-			probes:   map[string]scriptedRunnerResult{printCall: {out: "service data\n"}},
-			want:     []string{printCall, bootoutCall, bootstrapCall},
-			wantErr:  "restored and reloaded, presence is unaffected",
+			name:       "darwin running, plist write fails",
+			goos:       "darwin",
+			lockedLate: true,
+			probes:     map[string]scriptedRunnerResult{printCall: {out: "service data\n"}},
+			want:       []string{printCall, bootoutCall, bootstrapCall},
+			wantErr:    "restored and reloaded, presence is unaffected",
 		},
 		{
 			name:    "darwin not running",
@@ -2174,7 +2187,7 @@ func TestUnixForceRollbackRestoresForeignActivation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.readOnly && os.Geteuid() == 0 {
+			if tt.lockedLate && os.Geteuid() == 0 {
 				t.Skip("root ignores file modes")
 			}
 			home := fakeHome(t)
@@ -2191,16 +2204,12 @@ func TestUnixForceRollbackRestoresForeignActivation(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			mode := os.FileMode(0o644)
-			if tt.readOnly {
-				mode = 0o444
-			}
-			if err := os.WriteFile(path, original, mode); err != nil {
+			if err := os.WriteFile(path, original, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			// Only the first activation, the replacement's, fails.
 			results := map[string][]scriptedRunnerResult{strings.Replace(loadCall, "PATH", path, 1): {failed}, enableNowCall: {failed}}
-			if !tt.readOnly {
+			if !tt.lockedLate {
 				results[strings.Replace(bootstrapCall, "PATH", path, 1)] = []scriptedRunnerResult{failed}
 			}
 			for call, result := range tt.probes {
@@ -2208,6 +2217,9 @@ func TestUnixForceRollbackRestoresForeignActivation(t *testing.T) {
 			}
 			runner := &sequenceRunner{results: results}
 			manager := Manager{GOOS: tt.goos, Runner: runner, Executable: newExe}
+			if tt.lockedLate {
+				manager.Runner = lockingRunner{runner, path}
+			}
 
 			state := manager.Status()
 			if !state.ForeignTask || state.Installed || state.Loaded != "false" || state.Enabled != "false" || len(runner.calls) != 0 {

@@ -172,7 +172,7 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 		return State{Supported: true, Path: path}, err
 	}
 	unload := s.unload
-	if definitionAdvice(path) != "" {
+	if !opens(path, os.O_RDONLY) {
 		unload = s.unloadUnreadable
 	}
 	if err := unload(path); err != nil {

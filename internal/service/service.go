@@ -85,6 +85,8 @@ type State struct {
 	// Orphaned: launchd has the job loaded although its plist is gone (macOS, #1012).
 	// From Uninstall and Disable: it had, and they unloaded it.
 	Orphaned bool
+	// FolderLeft: a forced Uninstall turned the service off, but left the folder at Path in place.
+	FolderLeft bool
 }
 
 func NewManager() Manager {
