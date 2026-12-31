@@ -508,6 +508,132 @@ esac
 	})
 }
 
+// The script may say "installed" only when the binary is at BINDIR/termp. A folder name
+// that begins with "-" is not an option, and a folder in the binary's place stays (#877).
+func TestInstallerPutsTheBinaryAtBindirTermp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is not used on Windows")
+	}
+	script, err := filepath.Abs("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, bindir, tmpdir string // relative to the current folder
+		setup                string // runs in the current folder first
+		sudo                 bool
+		refused              string // the error; empty when the install must work
+	}{
+		{name: "BINDIR -tmp", bindir: "-tmp"},
+		{name: "BINDIR -bin", bindir: "-bin"},
+		{name: "BINDIR --help", bindir: "--help"},
+		{name: "BINDIR - with sudo", bindir: "-bin", setup: "chmod 555 ./-bin", sudo: true},
+		{name: "TMPDIR -tmp", tmpdir: "-tmp"},
+		{name: "TMPDIR --help", tmpdir: "--help"},
+		{name: "folder", setup: "mkdir bin/termp", refused: "bin/termp is a directory"},
+		{name: "folder with sudo", setup: "mkdir bin/termp; chmod 555 bin", sudo: true, refused: "bin/termp is a directory"},
+		{name: "folder only sudo can see", setup: "mkdir bin/termp; chmod 0 bin", sudo: true, refused: "bin/termp is a directory"},
+		{name: "folder with odd name", bindir: "b\x1bn", setup: `mkdir "$BINDIR/termp"`, refused: "b?n/termp is a directory"},
+		{name: "link to a folder", setup: "mkdir other; ln -s ../other bin/termp", refused: "bin/termp is a directory"},
+		{name: "link to nothing", setup: "ln -s ../none bin/termp"},
+		{name: "FIFO", setup: "mkfifo bin/termp"},
+		{name: "BINDIR is a file", setup: "rmdir bin; echo mine >bin", refused: "install directory does not exist: bin"},
+	} {
+		for _, shell := range []string{"sh", "dash"} {
+			shellPath, err := exec.LookPath(shell)
+			if err != nil {
+				continue
+			}
+			t.Run(tt.name+" in "+shell, func(t *testing.T) {
+				if tt.sudo && os.Geteuid() == 0 {
+					t.Skip("root can write to a read-only folder")
+				}
+				bindir, tmpdir := tt.bindir, tt.tmpdir
+				if bindir == "" {
+					bindir = "bin"
+				}
+				if tmpdir == "" {
+					tmpdir = "tmp"
+				}
+				root, stubs := t.TempDir(), t.TempDir()
+				for _, dir := range []string{bindir, tmpdir} {
+					if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				writeExecutable(t, stubs, "uname", "#!/bin/sh\n[ \"$1\" = -s ] && echo Linux || echo x86_64\n")
+				writeExecutable(t, stubs, "sha256sum", "#!/bin/sh\nprintf '%064d  %s\\n' 0 \"$1\"\n")
+				writeExecutable(t, stubs, "tar", "#!/bin/sh\necho binary >\"$4/termp\"\n")
+				writeExecutable(t, stubs, "sudo", "#!/bin/sh\nchmod 755 \"$SUDO_DIR\"\n\"$@\"\nstatus=$?\nchmod \"$SUDO_MODE\" \"$SUDO_DIR\"\nexit $status\n")
+				writeExecutable(t, stubs, "curl", `#!/bin/sh
+while [ "$2" != -o ]; do shift; done
+case "$1" in
+	*/checksums.txt) printf '%064d  termp_1.2.3_linux_amd64.tar.gz\n' 0 >"$3" ;;
+	*) echo archive >"$3" ;;
+esac
+`)
+				command := func(args ...string) *exec.Cmd {
+					command := exec.Command(shellPath, args...)
+					command.Dir = root
+					command.Env = []string{
+						"PATH=" + stubs + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + root, "TMPDIR=" + tmpdir,
+						"BINDIR=" + bindir, "VERSION=v1.2.3", "SUDO_DIR=" + filepath.Join(root, bindir),
+					}
+					return command
+				}
+				if output, err := command("-c", tt.setup).CombinedOutput(); err != nil {
+					t.Fatalf("setup: %v\n%s", err, output)
+				}
+				binPath := filepath.Join(root, bindir)
+				info, err := os.Stat(binPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Lets the test and its cleanup read the folder after the install.
+				defer func() { _ = os.Chmod(binPath, 0o755) }()
+
+				install := command(script)
+				install.Env = append(install.Env, fmt.Sprintf("SUDO_MODE=%o", info.Mode().Perm()))
+				output, err := install.CombinedOutput()
+				_ = os.Chmod(binPath, 0o755)
+
+				if left, _ := os.ReadDir(filepath.Join(root, tmpdir)); len(left) != 0 {
+					t.Errorf("left in TMPDIR: %v", left)
+				}
+				dest := filepath.Join(binPath, "termp")
+				if tt.refused != "" {
+					if err == nil || !strings.Contains(string(output), tt.refused+"\n") || strings.Contains(string(output), "installed to") {
+						t.Errorf("error = %v, want %q:\n%s", err, tt.refused, output)
+					}
+					if info.IsDir() {
+						if inside, err := os.ReadDir(dest); err != nil || len(inside) != 0 {
+							t.Errorf("the folder at %s changed: %v, %v", dest, inside, err)
+						}
+						if inside, _ := os.ReadDir(binPath); len(inside) != 1 {
+							t.Errorf("left in BINDIR: %v", inside)
+						}
+					} else if kept, _ := os.ReadFile(binPath); string(kept) != "mine\n" {
+						t.Errorf("BINDIR changed: %q", kept)
+					}
+					return
+				}
+				if err != nil || !strings.Contains(string(output), bindir+"/termp\n") {
+					t.Errorf("error = %v, want success:\n%s", err, output)
+				}
+				if inside, _ := os.ReadDir(binPath); len(inside) != 1 {
+					t.Errorf("BINDIR holds %v, want only termp", inside)
+				}
+				if info, err := os.Lstat(dest); err != nil || info.Mode() != 0o755 {
+					t.Fatalf("installed file: %v, %v", info, err)
+				}
+				if got, err := os.ReadFile(dest); err != nil || string(got) != "binary\n" {
+					t.Errorf("installed %q, %v", got, err)
+				}
+			})
+		}
+	}
+}
+
 // eachInstallerShell runs test under every installed sh and awk that install.sh
 // may meet. run executes code after install.sh's function definitions.
 func eachInstallerShell(t *testing.T, test func(t *testing.T, run func(code string, env ...string) string)) {
