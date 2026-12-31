@@ -3634,6 +3634,32 @@ func TestLinuxUninstallAbsentIsNoOp(t *testing.T) {
 	}
 }
 
+// A login service folder that is not a folder, or lies below a file, holds no definition,
+// so uninstall is the same no-op as for a missing one (#886).
+func TestUninstallBelowARegularFileIsNoOp(t *testing.T) {
+	for goos, folder := range map[string]string{"linux": ".config", "darwin": "Library"} {
+		t.Run(goos, func(t *testing.T) {
+			file := filepath.Join(fakeHome(t), folder)
+			if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}}
+			state, err := (Manager{GOOS: goos, Runner: runner}).Uninstall(false)
+			if err != nil || state.Installed {
+				t.Fatalf("Uninstall() = %+v, %v; want not installed and no error", state, err)
+			}
+			for _, call := range runner.calls {
+				if strings.Contains(call, "disable") || strings.Contains(call, "bootout") || strings.Contains(call, "daemon-reload") {
+					t.Errorf("Uninstall() ran %q", call)
+				}
+			}
+			if data, err := os.ReadFile(file); err != nil || string(data) != "mine" {
+				t.Errorf("the user's file changed: %q, %v", data, err)
+			}
+		})
+	}
+}
+
 func userID() string {
 	return currentUID()
 }
