@@ -43,7 +43,7 @@ func plistWith(keys string) string {
 // A definition that does not provably run this termp must not be changed
 // without --force (#729).
 func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
-	current := filepath.Join(t.TempDir(), "termp")
+	current := unixPath(filepath.Join(t.TempDir(), "termp"))
 	ownArguments := `<key>ProgramArguments</key><array><string>` + current + `</string><string>start</string></array>`
 	definitions := []struct {
 		name, goos, content string

@@ -373,14 +373,30 @@ any `[Unit]`, `[Service]` or `[Install]` setting means unknown ownership, becaus
 refuses some values outright (`WorkingDirectory=`, `User=`, `Group=` and others return
 `-ENOEXEC`) and termp does not model them; and a non-empty `ExecStart=` must be one
 `config_parse_exec` is sure to take: no prefix, an absolute path of valid length that has no
-character `string_is_safe` refuses. The unit file is spared that last check because termp has
-released units whose quoted path holds a quote or backslash; systemd refuses such a unit, so it
-never starts. Known limit: a prefix that systemd refuses in the unit file, such as `@@`, `+!` or
+character `string_is_safe` refuses. The unit file is spared that last check because termp up to
+v0.1.4 wrote units whose quoted path holds a quote or backslash; systemd refuses such a unit, so
+it never starts. It stays termp's own, so `uninstall` removes it without `--force`. Known limit: a prefix that systemd refuses in the unit file, such as `@@`, `+!` or
 `--`, or an `@` without its argv[0], also still reads as termp's own; systemd then runs nothing
 from that line. The costs: `ExecStart=-/bin/.` above a reset in the unit needs `--force`,
 although systemd skips a refused line that starts with `-`; and a drop-in that sets something
 above its own `ExecStart=` lines needs `--force` even when those lines only repeat termp's
 command.
+The writer puts a path with white space in double quotes and doubles every `%`; nothing else needs
+escaping, and an ordinary path is written as it is, as in every release. `systemdInstallUnit`
+refuses, before any `systemctl` call or write and also with `--force`, a path that no unit can
+carry (#941). systemd removes quotes and escapes first and then checks the result
+(`string_is_safe` in `config_parse_exec`, the same in v249, v255 and v257), so no spelling of a
+quote, a backslash or a control character (tab included) is accepted. Also refused: `$$` and
+`${`, because `replace_env_argv` expands them in argv[0], by which termp finds itself, while the
+path stays as written (a lone `$` or `$NAME` inside a word is not expanded; the `:` prefix that
+turns this off is not known to systemd v239); invalid UTF-8 and Unicode noncharacters
+(`utf8_is_valid`); a path of 4096 bytes or a name over 255; and what termp's own reader does not
+take (a byte-order mark). The error wraps `ErrRefusedPath`, by which setup follows #664: it prints
+the refusal, skips autostart, saves the other choices and exits 0. The path is checked before
+ownership, with or without a foreign unit, which is left alone either way.
+`BuildSystemdUnit` itself still writes such paths; only `systemdInstallUnit` may be used to
+install. `systemdWouldRun` in the tests is a separate model of systemd's reading, and
+`TestSystemdInstallTakesWhatSystemdRuns` holds that exactly the paths it runs are taken.
 The unit file must be termp's own by itself. Then the `.conf` files in `termp.service.d/`
 beside it are applied through the same reading, in file-name order as systemd does, each with
 its own sections and continuations. The unit stays owned, with no `--force` needed, when termp

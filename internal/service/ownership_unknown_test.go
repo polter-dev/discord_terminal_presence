@@ -40,7 +40,7 @@ func TestUnixUnparseableDefinitionsRequireForce(t *testing.T) {
 				t.Fatal(err)
 			}
 			runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}}
-			current := filepath.Join(t.TempDir(), "termp")
+			current := unixPath(filepath.Join(t.TempDir(), "termp"))
 			manager := Manager{GOOS: platform.goos, Runner: runner, Executable: current}
 
 			state, err := manager.InstallDefinition(current, false)
@@ -78,7 +78,7 @@ func TestUnixUnparseableDefinitionsRequireForce(t *testing.T) {
 				t.Fatal(err)
 			}
 			runner := &recordingRunner{fail: map[string]error{}, out: map[string]string{}}
-			current := filepath.Join(t.TempDir(), "termp")
+			current := unixPath(filepath.Join(t.TempDir(), "termp"))
 			manager := Manager{GOOS: platform.goos, Runner: runner, Executable: current}
 
 			state, err := manager.InstallDefinition(current, true)

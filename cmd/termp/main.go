@@ -653,6 +653,9 @@ func installSetupAutostart(manager setupServiceManager, path string, daemonRunni
 // is not provably termp's own into setup's warning, so setup leaves that definition
 // alone and still saves the other choices (#830). The refusal comes before any change.
 func setupLeavesAutostart(manager setupServiceManager, state service.State, err error, removing bool) error {
+	if errors.Is(err, service.ErrRefusedPath) {
+		return tui.SetupSkipAutostartError{Err: err} // as for a path ValidateInstallExecutable refuses (#664)
+	}
 	if err == nil || !state.ForeignTask {
 		return err
 	}

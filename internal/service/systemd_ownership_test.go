@@ -153,7 +153,15 @@ func TestSystemdReleasedUnitsStayOwned(t *testing.T) {
 				if state := manager.Status(); !state.Installed || state.ForeignTask {
 					t.Fatalf("Status() = %+v, want an owned unit", state)
 				}
-				if state, err := run(manager); err != nil || state.ForeignTask {
+				state, err := run(manager)
+				if strings.HasPrefix(action, "install") && strings.ContainsAny(form.exe, `"'\`) {
+					// Own, but systemd runs no such path, so it is not written again (#941).
+					if err == nil || state.ForeignTask || !strings.Contains(err.Error(), "cannot install autostart from") {
+						t.Fatalf("state = %+v, error = %v, want the path refused", state, err)
+					}
+					return
+				}
+				if err != nil || state.ForeignTask {
 					t.Fatalf("state = %+v, error = %v, want no --force needed", state, err)
 				}
 			})
