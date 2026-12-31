@@ -367,8 +367,9 @@ url = %q       # URL for the CTA button.
 # [[custom_tools]]
 # id = "lazygit"            # Stable tool ID.
 # display_name = "lazygit"  # Name shown in Discord.
-# match = { name = "lazygit" } # Match by executable name; regex is also supported.
-# exclude = "--helper"       # Optional regex rejecting helper processes by path or command line.
+# match = { name = "lazygit" } # Exact program name, or a regex: { regex = '(^|/)lazygit(\.exe)?$' }
+#                              A regex is tested on the program's name and on its path, not on its arguments.
+# exclude = "--helper"       # Optional regex rejecting helper processes by name, path, or first argument.
 # image_url = "https://example.com/lazygit.png" # Logo URL used by Discord.
 # priority = 10              # Higher priority wins when multiple tools match.
 `, cfg.Enabled, cfg.StartAtLogin, cfg.UpdateCheck, cfg.AutoUpdate, cfg.ScanInterval, cfg.IdleClearTimeout, cfg.Pin, cfg.HeadlinerIdleTimeout,
