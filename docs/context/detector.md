@@ -128,6 +128,12 @@ there hides the earlier one. When the active mount is not `devpts`, or its polic
 trustworthy, `Atime` returns an error, `AtimeKnown` stays false and the CPU signal above
 decides, failing open without a CPU sample. An unreadable or malformed table withholds
 atime for every terminal in the same way.
+Mount lines are split on the single ASCII space the kernel writes between fields (#948).
+The kernel escapes space, tab, newline and backslash in names (and `#` in the source and
+type), so any other whitespace, such as U+00A0, is part of a name and cannot forge a field.
+An empty source is legal and leaves a leading space. An empty mount point, type or options
+field, or a literal tab, is malformed. More than six fields is not: 9p options on WSL2 can
+hold a raw space, and everything the check reads comes before them.
 Known limit: a mount added later at a shorter path (`tmpfs` over `/dev` after `/dev/pts`)
 hides `/dev/pts` in the kernel, but the hidden `devpts` is still returned. Line order
 cannot settle it, since RHEL-style systems list the real `/` after `/dev/pts` and hide

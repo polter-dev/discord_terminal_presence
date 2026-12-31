@@ -283,6 +283,66 @@ func TestLinuxTTYAtimeUsesActiveMountWhenStacked(t *testing.T) {
 	}
 }
 
+// The kernel separates fields with one ASCII space and escapes only space, tab,
+// newline, backslash and # in names; an empty source leaves a leading space (#948).
+func TestLinuxMountLineFields(t *testing.T) {
+	const (
+		strict   = "devpts /dev/pts devpts rw,strictatime 0 0\n"
+		relatime = "devpts /dev/pts devpts rw,relatime 0 0\n"
+	)
+	want := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name        string
+		mounts      string
+		path        string
+		wantTime    bool
+		wantUnknown bool
+	}{
+		{name: "forged by U+00A0 in a source", mounts: relatime + "x\u00a0/dev/pts\u00a0devpts\u00a0strictatime /mnt tmpfs rw 0 0\n"},
+		{name: "forged by U+0085 in a source", mounts: relatime + "x\u0085/dev/pts\u0085devpts\u0085strictatime /mnt tmpfs rw 0 0\n"},
+		{name: "forged by a vertical tab in a source", mounts: relatime + "x\v/dev/pts\vdevpts\vstrictatime /mnt tmpfs rw 0 0\n"},
+		{name: "forged by U+00A0 in a mount point", mounts: relatime + "x /dev/pts\u00a0devpts\u00a0strictatime tmpfs rw 0 0\n"},
+		{name: "U+00A0 in a mount point is part of it", mounts: relatime + "devpts /dev/pts/a\u00a0b devpts rw,strictatime 0 0\n", path: "/dev/pts/a\u00a0b/7", wantTime: true},
+		{name: "U+00A0 in an unrelated mount", mounts: strict + "/dev/sdb1 /media/My\u00a0Disk vfat rw,relatime 0 0\n", wantTime: true},
+		{name: "empty source tmpfs over devpts", mounts: strict + " /dev/pts tmpfs rw 0 0\n"},
+		{name: "empty source relatime devpts over devpts", mounts: strict + " /dev/pts devpts rw,relatime 0 0\n"},
+		{name: "empty source on the first line", mounts: " /dev/pts devpts rw,strictatime 0 0\n", wantTime: true},
+		{name: "empty source on an unrelated mount", mounts: strict + " /mnt tmpfs rw,relatime 0 0\n", wantTime: true},
+		{name: "raw space in 9p options", mounts: strict + `C:\134Program\040Files /Docker/host 9p rw,noatime,aname=drvfs;path=C:\Program Files;symlinkroot=/mnt/,trans=fd 0 0` + "\n", wantTime: true},
+		{name: "ordinary source names", mounts: strict + `//server/share /smb cifs rw,relatime 0 0
+host:/export /nfs nfs4 rw,relatime 0 0
+[fe80::1]:/export /nfs6 nfs4 rw,relatime 0 0
+LABEL=x /label ext4 rw,relatime 0 0
+systemd-1 /proc/sys/fs/binfmt_misc autofs rw,relatime,fd=29,pgrp=1,timeout=0 0 0
+user@host:/a\040b /home/u/s fuse.sshfs rw,nosuid,relatime,user_id=1000 0 0
+a\043b /hash tmpfs rw,relatime 0 0
+nsfs /run/docker/netns/default nsfs rw 0 0
+`, wantTime: true},
+		{name: "empty mount point", mounts: strict + "tmpfs  tmpfs rw 0 0\n", wantUnknown: true},
+		{name: "empty type", mounts: strict + "tmpfs /mnt  rw 0 0\n", wantUnknown: true},
+		{name: "empty options", mounts: strict + "tmpfs /mnt tmpfs  0 0\n", wantUnknown: true},
+		{name: "doubled leading space", mounts: strict + "  /dev/pts tmpfs rw 0 0\n", wantUnknown: true},
+		{name: "tab between fields", mounts: strict + "tmpfs\t/dev/pts tmpfs rw 0 0\n", wantUnknown: true},
+		{name: "only spaces", mounts: strict + "   \n", wantUnknown: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := test.path
+			if path == "" {
+				path = "/dev/pts/7"
+			}
+			mounts, err := parseLinuxMounts([]byte(test.mounts))
+			if (err != nil) != test.wantUnknown {
+				t.Errorf("parseLinuxMounts() error = %v, want error %t", err, test.wantUnknown)
+			}
+			source := linuxTTYAtimeSource{mounts: mounts, mountErr: err, stat: func(string) (time.Time, error) { return want, nil }}
+			if got, err := source.Atime(path); (err == nil) != test.wantTime {
+				t.Errorf("Atime() = %s, %v; want trusted %t", got, err, test.wantTime)
+			}
+		})
+	}
+}
+
 // Constructed samples of ordinary systems, not captures. The root line comes
 // after /dev/pts where an initramfs moved it into place, so a later mount at a
 // shorter path does not prove that /dev/pts is hidden.
