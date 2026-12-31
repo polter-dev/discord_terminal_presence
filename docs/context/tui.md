@@ -148,6 +148,9 @@ arrives, not on the one-second redraw, and `watch --once` runs it before `Render
 one-character line is therefore missing, and a `…` at the end of a line is Discord's limit
 (or the user's own text): the card never shortens a line to the terminal's width, it wraps.
 `cmd/termp/watch_payload_unix_test.go` compares the card with what a fake Discord receives.
+The card lists `details` above `state`, as Discord's documentation does (line 2 and line 3 in
+[Setting Rich Presence](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence));
+the order was not checked against a live client (#903).
 
 `RenderCard` does no I/O and never renders a raw asset URL. `imageNameFromURL` sanitizes the
 name it returns, because `url.Parse` percent-decodes the path and so can create control
@@ -170,7 +173,10 @@ published. `RenderCard` itself stays width-free: watch sets the width on the car
 `watch --once` always prints the natural width. When the view is taller than the terminal,
 `tightView` gives up the title and blank rows, the oldest recent detections, the end of the
 banner (marked `… run termp status`) and last the end of the card (also marked), because Bubble
-Tea would drop the top lines, banner first. `termp status` does not repeat a
+Tea would drop the top lines, banner first. That end is not cut strictly from the bottom:
+`cutCard` gives up the rows of `details` before those of `state` below them, because `state` can
+hold the folder (#903). It finds those rows by rendering parts of the card, so it must be given the
+same connection state: the two status lines wrap at different widths. `termp status` does not repeat a
 `config watcher error`; a taller terminal shows it whole. Setup
 confirmation/navigation semantics and Ctrl+C's immediate exit must remain stable.
 

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -188,8 +189,8 @@ func (m WatchModel) tightView(state CardState, banner, quit string) string {
 		state.Recent = state.Recent[:len(state.Recent)-1]
 		card = m.fitCard(state, m.styles)
 	}
+	styles := m.styles
 	if lipgloss.Height(card)+len(lines) > room {
-		styles := m.styles
 		styles.Card = styles.Card.PaddingTop(0).PaddingBottom(0)
 		card = m.fitCard(state, styles)
 	}
@@ -200,9 +201,31 @@ func (m WatchModel) tightView(state CardState, banner, quit string) string {
 	}
 	cardLines := strings.Split(card, "\n")
 	if keep := max(room-len(lines), 1); len(cardLines) > keep {
-		cardLines = append(cardLines[:keep-1], m.styles.Muted.Render("… terminal too short for the whole card"))
+		cardLines = append(m.cutCard(cardLines, keep-1, state, styles), m.styles.Muted.Render("… terminal too short for the whole card"))
 	}
 	return strings.Join(append(append(lines, cardLines...), quit), "\n")
+}
+
+// cutCard keeps the first rows of the card, but gives up details before the state line
+// below it, which can hold the folder.
+func (m WatchModel) cutCard(lines []string, keep int, state CardState, styles CardStyles) []string {
+	activity := state.Activity
+	if activity == nil {
+		return lines[:keep]
+	}
+	part := presence.Activity{Name: activity.Name, LargeImage: activity.LargeImage}
+	state.Activity, state.Recent = &part, nil
+	end := func() int { return lipgloss.Height(m.fitCard(state, styles)) - 1 } // the border
+	detailsRow := end()
+	part.Details = activity.Details
+	stateRow := end()
+	part.State = activity.State
+	stateEnd := end()
+	if keep <= detailsRow || keep >= stateEnd {
+		return lines[:keep]
+	}
+	stateRows := min(stateEnd-stateRow, keep-detailsRow)
+	return slices.Concat(lines[:keep-stateRows], lines[stateRow:stateRow+stateRows])
 }
 
 func (m *WatchModel) pushRecent(name string) {

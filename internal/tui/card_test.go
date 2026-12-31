@@ -242,6 +242,16 @@ func TestRenderCardSanitizesDecodedImageURL(t *testing.T) {
 	}
 }
 
+// Discord shows details on line 2 and state on line 3 (#903).
+func TestRenderCardShowsDetailsAboveState(t *testing.T) {
+	activity := &presence.Activity{Name: "Neovim", Details: "also: lazygit", State: "📁 website"}
+	got := RenderCard(CardState{Activity: activity}, DefaultCardStyles())
+	details, state := strings.Index(got, activity.Details), strings.Index(got, activity.State)
+	if details < 0 || state < details {
+		t.Errorf("details at %d, state at %d, want details first:\n%s", details, state, got)
+	}
+}
+
 func ptrTime(t time.Time) *time.Time {
 	return &t
 }

@@ -107,13 +107,14 @@ func writeActivity(b *strings.Builder, activity *presence.Activity, now time.Tim
 		b.WriteByte('\n')
 		b.WriteString(st.Muted.Render(image))
 	}
-	if state := terminaltext.Sanitize(activity.State); state != "" {
-		b.WriteByte('\n')
-		b.WriteString(state)
-	}
+	// Discord shows details on line 2 and state on line 3.
 	if details := terminaltext.Sanitize(activity.Details); details != "" {
 		b.WriteByte('\n')
 		b.WriteString(details)
+	}
+	if state := terminaltext.Sanitize(activity.State); state != "" {
+		b.WriteByte('\n')
+		b.WriteString(state)
 	}
 	if activity.StartTimestamp != nil {
 		if elapsed := elapsedString(now, *activity.StartTimestamp); elapsed != "" {
