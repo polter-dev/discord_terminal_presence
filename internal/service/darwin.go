@@ -174,7 +174,7 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 		return State{Supported: true, Path: path}, err
 	}
 	unload := s.unload
-	if definitionAdvice(path) != "" {
+	if !opens(path, os.O_RDONLY) {
 		unload = s.unloadUnreadable
 	}
 	if err := unload(path); err != nil {
@@ -252,6 +252,7 @@ func (s darwinService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
+		state.Unremovable = state.ForeignTask && cannotRemove(path) != ""
 	}
 	return state
 }

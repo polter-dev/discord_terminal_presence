@@ -22,15 +22,35 @@ failure. Installed definitions are owned by their executable command; foreign de
 and definitions whose ownership cannot be verified, are not modified without force.
 
 A refusal on macOS and Linux names only what works for what is at the path (`unixRefusal`,
-`definitionAdvice`, #939). For a readable regular file that is "re-run autostart install or
-uninstall with --force". Anything else (an unreadable file, a pipe, a socket, a link to a folder
+`definitionAdvice`, #939). For a regular file termp can read and write that is "re-run autostart
+install or uninstall with --force". For one it can read but not write (mode 0444, or a link to such
+a file) it is "it is read-only, so run `termp autostart uninstall --force` to remove it" (#1005):
+`replaceDefinition` refuses a read-only definition on purpose and writes through a link, so replacing
+it would override the user's lock or change a file elsewhere. `install --force` therefore refuses it
+before any service-manager call; the uninstall unloads by path as for a writable file, and removes
+the file or the link, never the linked file.
+`opens` finds this out by opening the file for writing, without changing it. A read-only definition
+that is termp's own gets no advice: a plain install still fails with "permission denied".
+Where the removal would fail as well, a refusal names no command and says what to change first
+(`cannotRemove`): "termp cannot change or remove it: it is locked; unlock <path> first" or "... it is
+in a folder you cannot write to (<folder>); make that folder writable first". The folder is asked with
+`access(2)`, which changes nothing (`isUnwritable`); the macOS lock (`chflags uchg` or `schg`, Finder's
+"Locked") is a flag in the file's `lstat` (`isLocked`), so a link to a locked file, which can be
+removed, still gets the uninstall advice. This holds for a file that cannot be read, too.
+`State.Unremovable` carries it to `termp stop`, and the drop-in refusal then says only "remove them".
+Limits: Linux's immutable attribute needs an ioctl and is not read, and an append-only flag, an ACL
+that denies only deletion and a sticky folder are not seen, so the uninstall advice is wrong there. A
+writable file in a folder termp cannot write to keeps the advice "install or uninstall with --force",
+of which only the install works, in place. `uninstall --force` itself still turns the service off
+before it fails on the removal in all these cases. Anything else (an unreadable file, a pipe, a socket, a link to a folder
 or a device) cannot be read back for a rollback, so `install --force` refuses it too, before any
 service-manager call and without opening a pipe; the advice is "run `termp autostart uninstall
 --force` to remove it", which removes the file or the link, never what a link points at. Removing
 the file by hand is not advised, because launchd keeps running a loaded job without its plist. For
 a folder the advice adds to move or remove it yourself if it is still there: `uninstall --force`
 turns the service off, removes an empty folder, and leaves one with contents in place and says so
-(`folderLeftBehind`, exit 0), because they are not termp's. On macOS a forced removal of any of
+(`folderLeftBehind`, exit 0), because they are not termp's. `State.FolderLeft` marks that, and on
+Linux the same message names drop-ins left beside the folder (`dropInsLeftBehind`, #1005). On macOS a forced removal of any of
 these gives `launchctl` a temporary plist with termp's label instead of the path
 (`unloadUnreadable`), because `launchctl bootout gui/<uid> <path>` never returned for a pipe on a
 real runner. `launchctl bootout gui/<uid>/<label>` needs no plist, but the stop that follows it

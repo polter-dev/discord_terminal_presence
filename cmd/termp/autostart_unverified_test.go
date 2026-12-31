@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -302,5 +303,209 @@ func TestForcedUninstallWarnsAboutUnreadableDropInFolder(t *testing.T) {
 				t.Errorf("output = %q, want no raw character from the path", cell.text)
 			}
 		})
+	}
+}
+
+// #1005: `install --force` was advised for a read-only definition, where the write fails. Every
+// command is run, what it advises is followed, and then the command is run again. Where
+// `uninstall --force` would fail too, a refusal says what to change and names no command.
+func TestReadOnlyDefinitionAdviceWorks(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions")
+	}
+	commands := map[string]matrixCommand{}
+	for _, command := range matrixCommands() {
+		commands[command.name] = command
+	}
+	advising := 0
+	for goos, build := range map[string]func(*testing.T, *matrixEnv){
+		"darwin": matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, ""),
+		"linux":  matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", true),
+	} {
+		for shape, kind := range map[string]struct{ link, locked, folder bool }{
+			"file":                    {},
+			"link":                    {link: true},
+			"link to a locked file":   {link: true, locked: true},
+			"locked file":             {locked: true},
+			"file in a locked folder": {folder: true, locked: true},
+			"file in a 0555 folder":   {folder: true},
+			"link in a 0555 folder":   {link: true, folder: true},
+		} {
+			setup := func(t *testing.T) (env *matrixEnv, target string) {
+				env = newMatrixEnv(t, goos, matrixState{build: build})
+				path := env.manager.DefinitionState().Path
+				target = path
+				if kind.link {
+					target = filepath.Join(env.home, "dotfiles")
+					if err := os.Rename(path, target); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(target, path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Chmod(target, 0o444); err != nil {
+					t.Fatal(err)
+				}
+				folder := filepath.Dir(path)
+				switch {
+				case kind.locked && kind.folder:
+					lockFile(t, folder)
+				case kind.locked: // its mode would allow writing
+					if err := os.Chmod(target, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					lockFile(t, target)
+				case kind.folder:
+					t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+					if err := os.Chmod(folder, 0o555); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return env, target
+			}
+			run := func(t *testing.T, env *matrixEnv, command string) string {
+				var cell matrixCell
+				commands[command].run(t, env, &cell)
+				return cell.text
+			}
+			for name := range commands {
+				t.Run(goos+"/"+shape+"/"+name, func(t *testing.T) {
+					env, target := setup(t)
+					definition := env.definition()
+					text := run(t, env, name)
+					if kind.folder || kind.locked && !kind.link {
+						if strings.Contains(name, "uninstall") && commands[name].forced {
+							return // it fails and says why, without advice
+						}
+						path := env.manager.DefinitionState().Path
+						want := "; termp cannot change or remove it: it is locked; unlock " + path + " first"
+						if kind.folder {
+							want = "; termp cannot change or remove it: it is in a folder you cannot write to (" + filepath.Dir(path) + "); make that folder writable first"
+						}
+						if name != "status" && name != "stop" && !strings.Contains(text, want) ||
+							strings.Contains(text, "install --force") || strings.Contains(text, "with --force") {
+							t.Errorf("text = %s\nwant no --force command and %q", text, want)
+						}
+						if env.definition() != definition || env.runner.summary(false) != "nothing" {
+							t.Errorf("a refusal changed something: %s", env.runner.summary(true))
+						}
+						return
+					}
+					mode := os.FileMode(0o444)
+					if info, err := os.Stat(target); err == nil {
+						mode = info.Mode()
+					}
+					var advised []string
+					if strings.Contains(text, "install or uninstall with --force") {
+						advised = append(advised, "autostart install --force")
+					}
+					if strings.Contains(text, "uninstall --force") || strings.Contains(text, "uninstall with --force") {
+						advised = append(advised, "autostart uninstall --force")
+					}
+					if len(advised) == 0 {
+						if strings.Contains(text, "error: ") || strings.Contains(text, "skipped autostart") {
+							t.Errorf("refused without advice: %s", text)
+						}
+						return
+					}
+					advising++
+					if env.definition() != definition || env.runner.summary(false) != "nothing" {
+						t.Errorf("a refusal changed something: %s", env.runner.summary(true))
+					}
+					for _, advice := range advised {
+						env, target := setup(t)
+						run(t, env, name)
+						if out := run(t, env, advice); strings.Contains(out, "error: ") {
+							t.Errorf("advised by %q: %q fails: %s", text, advice, out)
+							continue
+						}
+						if again := run(t, env, name); strings.Contains(again, "error: ") || strings.Contains(again, "--force") {
+							t.Errorf("after the advised %q: %s", advice, again)
+						}
+						if kind.link {
+							content, err := os.ReadFile(target)
+							info, statErr := os.Stat(target)
+							if err != nil || statErr != nil || string(content) != definition || info.Mode() != mode {
+								t.Errorf("the linked file was touched: %q, %v", content, info)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+	t.Logf("%d commands gave advice", advising)
+}
+
+// #1005: a folder that is left in place was not removed, and drop-ins beside it stay too.
+func TestForcedUninstallSaysFolderWasNotRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd and systemd definitions name Unix paths")
+	}
+	for goos, build := range map[string]func(*testing.T, *matrixEnv){
+		"darwin":                           matrixDarwin(nil, true, ""),
+		"linux":                            matrixLinux(nil, matrixHarmlessDropIn, true),
+		"linux, unreadable drop-in folder": matrixLinux(nil, matrixHarmlessDropIn, true),
+	} {
+		t.Run(goos, func(t *testing.T) {
+			goos, unreadable, _ := strings.Cut(goos, ", ")
+			env := newMatrixEnv(t, goos, matrixState{build: build})
+			path := env.manager.DefinitionState().Path
+			matrixFile(t, filepath.Join(path, "mine"), []byte("mine"))
+			want := "turned autostart off: " + path + " (binary was not removed)\nWarning: remove " + path +
+				": directory not empty, so the folder was left in place; move or remove it yourself"
+			if unreadable != "" {
+				t.Cleanup(func() { _ = os.Chmod(path+".d", 0o755) })
+				if err := os.Chmod(path+".d", 0); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.ReadDir(path + ".d"); err == nil {
+					t.Skip("test account can list mode-000 folders")
+				}
+				want += "; the drop-in folder could not be read, so any drop-in files in it were left in place and will apply again if autostart is reinstalled: open " + path + ".d: permission denied"
+			} else if goos == "linux" {
+				want += "; drop-in files were left in place and will apply again if autostart is reinstalled: " + filepath.Join(path+".d", "override.conf")
+			}
+			out, err := captureStdout(t, func() error { return uninstallAutostart(true, false) })
+			if err != nil || strings.TrimSpace(out) != want {
+				t.Errorf("output = %q, %v; want %q", out, err, want)
+			}
+		})
+	}
+}
+
+// lockFile sets the flag of `chflags uchg` on a file or folder of this test.
+func lockFile(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS has the user-immutable flag")
+	}
+	t.Cleanup(func() {
+		if out, err := exec.Command("/usr/bin/chflags", "nouchg", path).CombinedOutput(); err != nil {
+			t.Errorf("unlock: %v: %s", err, out)
+		}
+	})
+	if out, err := exec.Command("/usr/bin/chflags", "uchg", path).CombinedOutput(); err != nil {
+		t.Fatalf("lock: %v: %s", err, out)
+	}
+}
+
+// #1005: the refusal for drop-ins offers no forced uninstall where the unit cannot be removed.
+func TestDropInAdviceWhereUnitCannotBeRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions")
+	}
+	manager, runner, unitPath := systemdUnit(t, "", startPreHook)
+	folder := filepath.Dir(unitPath)
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	if err := errors.Join(os.Chmod(unitPath, 0o444), os.Chmod(folder, 0o555)); err != nil {
+		t.Fatal(err)
+	}
+	for _, force := range []bool{false, true} {
+		_, err := manager.Install(unverifiedTestExe, force)
+		if err == nil || !strings.HasSuffix(err.Error(), "override.conf; remove them") || len(runner.calls) != 0 {
+			t.Errorf("Install(force %t) error = %v, calls = %q; want only the drop-in named", force, err, runner.calls)
+		}
 	}
 }

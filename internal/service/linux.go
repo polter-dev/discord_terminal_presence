@@ -182,7 +182,11 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	}
 	if err := os.Remove(path); err != nil && isFolder(path) {
 		_, _ = s.runner.Run("systemctl", "--user", "daemon-reload") // systemd forgets the unit it had loaded
-		return folderLeftBehind(path, err), nil
+		state := folderLeftBehind(path, err)
+		if warning := dropInsLeftBehind(path); warning != "" {
+			state.Message += "; " + warning
+		}
+		return state, nil
 	} else if err != nil && !os.IsNotExist(err) {
 		return State{Supported: true, Path: path}, err
 	}
@@ -191,12 +195,22 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	}
 	state := s.Status()
 	// Only after a forced removal: the drop-ins may be why it needed --force.
-	if dropIns, err := systemdDropIns(path); status.ForeignTask && err != nil {
-		state.Message = fmt.Sprintf("the drop-in folder could not be read, so any drop-in files in it were left in place and will apply again if autostart is reinstalled: %v", err)
-	} else if status.ForeignTask && len(dropIns) > 0 {
-		state.Message = fmt.Sprintf("drop-in files were left in place and will apply again if autostart is reinstalled: %s", strings.Join(dropIns, ", "))
+	if warning := dropInsLeftBehind(path); status.ForeignTask && warning != "" {
+		state.Message = warning
 	}
 	return state, nil
+}
+
+// dropInsLeftBehind warns about the drop-ins that a forced uninstall leaves beside the unit, "" for none.
+func dropInsLeftBehind(path string) string {
+	dropIns, err := systemdDropIns(path)
+	if err != nil {
+		return fmt.Sprintf("the drop-in folder could not be read, so any drop-in files in it were left in place and will apply again if autostart is reinstalled: %v", err)
+	}
+	if len(dropIns) > 0 {
+		return fmt.Sprintf("drop-in files were left in place and will apply again if autostart is reinstalled: %s", strings.Join(dropIns, ", "))
+	}
+	return ""
 }
 
 // forceOff finishes what `systemctl disable --now` may leave undone, with or without an
@@ -309,6 +323,7 @@ func (s linuxService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
+		state.Unremovable = state.ForeignTask && cannotRemove(path) != ""
 	}
 	return state
 }
@@ -372,6 +387,9 @@ const dropInReason = "because of drop-in files that may change what it runs"
 // message, which is also shown when systemd cannot be reached.
 func linuxRefusal(status State) error {
 	if strings.Contains(status.Message, dropInReason) {
+		if status.Unremovable {
+			return errors.New(status.Message + "; remove them")
+		}
 		return errors.New(status.Message + "; remove them or run `termp autostart uninstall --force`")
 	}
 	return unixRefusal(status)

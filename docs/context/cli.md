@@ -247,6 +247,12 @@ service-manager call; on Windows only Task Scheduler knows whose task it is, so 
 `Status()` there (two `schtasks /Query` calls for an existing task, one for none).
 The explicit commands' refusals are composed without asking the service manager, so they
 keep their `--force` advice even when it cannot be reached.
+`TestReadOnlyDefinitionAdviceWorks` runs every one of these commands against a read-only foreign
+definition (a file, and a link to one), follows what it advises and runs it again (#1005). Where a
+forced uninstall could not remove the file (locked on macOS, or in a folder the user cannot write
+to), it holds that no command is advised; `termp stop` then names only `termp autostart status`.
+After a forced uninstall that had to leave a folder at the definition's path (`State.FolderLeft`)
+the first line is "turned autostart off: <path>" instead of "removed autostart: <path>".
 `TestAutostartMatrix` runs every autostart-touching command against every definition state
 per OS through the real command functions (`status` included) and holds the outcome and the
 full list of service-manager calls in `testdata/autostart_matrix_<os>.txt`.
