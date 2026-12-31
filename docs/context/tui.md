@@ -111,7 +111,9 @@ and adds the width: buttons that are too wide lose their borders and the key hin
 question or an answer still does not fit it returns "terminal too small" and false. Every screen that
 shows a dialog must show the view from `screen` (setup and settings, with their title and the
 completion path) or from `Screen` (a dialog that is the whole screen, `termp uninstall --all`), and
-must ignore every key but its cancel keys while `Screen` returns false (#861, #887). The question is
+must ignore every key but its cancel keys while `Screen` returns false (#861, #887). Setup and
+settings go through `viewIn`, which adds `ctrl+c quit` under the notice from 2 rows and 11 columns
+up; uninstall keeps the bare notice. The question is
 not wrapped, so a dialog needs the width of its question, and 10 columns more in a one-row terminal:
 21 for "Apply these settings?", 30 for "Are you sure you want to exit?". The dialog's own key hint is
 whole from 31 columns and may be cut below that.

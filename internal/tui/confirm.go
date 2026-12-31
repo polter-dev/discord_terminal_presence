@@ -131,6 +131,20 @@ func (d ConfirmDialog) screen(view, detail string, width, height int) (string, b
 	return fitted, true
 }
 
+// quitHint goes under a notice that the terminal is too small. It does not name q: the question
+// that q asks may not fit either.
+const quitHint = "\nctrl+c quit"
+
+// viewIn is the view of screen for setup and settings, where Ctrl+C always quits: the notice
+// says so when the terminal has room for it (#887).
+func (d ConfirmDialog) viewIn(view, detail string, width, height int) string {
+	view, visible := d.screen(view, detail, width, height)
+	if !visible && height != 1 && width >= lipgloss.Width(quitHint) {
+		view += quitHint
+	}
+	return view
+}
+
 // answers is the two buttons as plain text on one line.
 func (d ConfirmDialog) answers() string {
 	selected := accentButtonStyle(true, d.accentColor).UnsetBorderStyle().UnsetPadding()

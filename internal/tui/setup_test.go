@@ -911,7 +911,7 @@ func TestSetupNeverChangesAChoiceWhoseStateIsCut(t *testing.T) {
 				// Only the size of the terminal may cut the message.
 				shown := strings.Join(strings.Fields(view), " ")
 				if shown == "" || err == nil && !strings.HasPrefix(strings.ReplaceAll(message, " ", ""), strings.ReplaceAll(shown, " ", "")) ||
-					width >= 8 && height >= 5 && !strings.HasPrefix(shown, strings.TrimSuffix(message, " ctrl+c quit")) {
+					width >= 8 && height >= 7 && !strings.HasPrefix(shown, message) {
 					t.Fatalf("%s: want %q:\n%s", where, message, view)
 				}
 				// No key in this order undoes the others, so one look at the end is enough.

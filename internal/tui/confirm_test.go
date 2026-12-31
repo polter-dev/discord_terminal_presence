@@ -217,8 +217,13 @@ func TestConfirmDialogNeverActsOnAnUnseenAnswer(t *testing.T) {
 						// The answers on one line are 10 columns wide.
 						fits := width >= len(tt.question) && (height > 1 || width >= len(tt.question)+10)
 						if !fits {
-							if !strings.HasPrefix("terminal too small", view) && !strings.HasPrefix("too small", view) || width >= 9 && !strings.Contains(view, "too small") {
-								t.Fatalf("%s: the screen does not say that the terminal is too small:\n%s", where, view)
+							want := fitHint(width, "terminal too small", "too small")
+							want = strings.TrimSpace(want[:min(len(want), width)])
+							if height > 1 && width >= len("ctrl+c quit") {
+								want += " ctrl+c quit"
+							}
+							if shown := strings.Join(strings.Fields(view), " "); shown != want {
+								t.Fatalf("%s: the screen says %q, want %q:\n%s", where, shown, want, view)
 							}
 							// No key in this order undoes the others, so one look at the end is enough.
 							behind := model

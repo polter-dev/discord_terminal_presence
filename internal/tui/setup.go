@@ -310,8 +310,7 @@ func (m SetupModel) View() string {
 	}
 	if m.exitConfirm != nil {
 		b.WriteString(m.exitConfirm.View())
-		view, _ := m.exitConfirm.screen(b.String(), "", m.width, m.height)
-		return m.fitView(view)
+		return m.fitView(m.exitConfirm.viewIn(b.String(), "", m.width, m.height))
 	}
 	switch m.step {
 	case 0:
@@ -346,8 +345,7 @@ func (m SetupModel) View() string {
 			b.WriteString("\n\n")
 		}
 		b.WriteString(m.applyConfirm.View())
-		view, _ := m.applyConfirm.screen(b.String(), detail, m.width, m.height)
-		return m.fitView(view)
+		return m.fitView(m.applyConfirm.viewIn(b.String(), detail, m.width, m.height))
 	case 2:
 		summary := m.summary()
 		wrapped := lipgloss.NewStyle().Width(m.width).Render(summary)
@@ -391,8 +389,7 @@ func (m SetupModel) tooSmall() string {
 	case m.height > 0 && m.height < 3:
 		return "terminal too short for setup"
 	case m.width > 0 && m.width < minWidth:
-		// Not q: the question it asks does not fit here either.
-		return ansi.Wrap("terminal too narrow for setup\nctrl+c quit", m.width, "")
+		return ansi.Wrap("terminal too narrow for setup"+quitHint, m.width, "")
 	}
 	return ""
 }
