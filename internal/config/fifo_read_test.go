@@ -354,7 +354,7 @@ func TestWatchReportsRefusedTargetOnce(t *testing.T) {
 					if err := syscall.Mkfifo(target, 0o600); err != nil {
 						t.Skipf("named pipes unavailable here: %v", err)
 					}
-					// Both ends, so that nothing blocks. On Linux every write is an event.
+					// Both ends, so that nothing blocks.
 					end, err := os.OpenFile(target, os.O_RDWR|syscall.O_NONBLOCK, 0)
 					if err != nil {
 						t.Fatal(err)

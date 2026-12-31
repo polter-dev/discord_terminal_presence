@@ -422,7 +422,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 					continue
 				}
 				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
-					// Every write to a device or pipe can be an event, so ask the check about those (#898).
+					// A new time on a device or folder is an event on some systems, so ask the check about those (#898).
 					if now, err := os.Stat(m.path); err == nil && !now.Mode().IsRegular() && !m.fileChanged() {
 						continue
 					}
