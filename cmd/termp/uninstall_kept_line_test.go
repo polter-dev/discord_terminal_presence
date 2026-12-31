@@ -13,14 +13,20 @@ import (
 	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 )
 
-// dataPathKinds put something other than a plain termp folder at path; kept is true when full
-// uninstall leaves it there because it is not a termp folder. mine is an empty folder of the user's.
+// dataPathKinds put something at path; kept is true when full uninstall leaves it there because
+// it is not a termp folder. mine is an empty folder of the user's.
 var dataPathKinds = []struct {
 	name  string
 	kept  bool
 	plant func(t *testing.T, path, mine string) error
 }{
 	{"nothing", false, func(*testing.T, string, string) error { return nil }},
+	{"termp folder", false, func(_ *testing.T, path, _ string) error {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(path, "config.toml"), []byte("termp"), 0o600)
+	}},
 	{"dangling link", true, func(_ *testing.T, path, mine string) error {
 		return os.Symlink(filepath.Join(mine, "gone"), path)
 	}},
@@ -106,9 +112,10 @@ func TestUninstallAllReportsPathsThatAreNotTermpFolders(t *testing.T) {
 				named := target.label + ": " + target.path
 				planned, removed := "  "+named+"\n", "Removed "+named+"\n"
 				willKeep, kept := "Will keep "+named+" (it is not a termp folder)\n", "Kept "+named+" (it is not a termp folder)\n"
-				want, reject := []string{planned, removed}, []string{willKeep, kept}
+				// Nothing is kept, so not the log, its lock, the rotated logs or the PID file either (#949).
+				want, reject := []string{planned, removed}, []string{"Will keep ", "Kept "}
 				if kind.kept {
-					want, reject = reject, want
+					want, reject = []string{willKeep, kept}, []string{planned, removed}
 					if statErr != nil || after.Mode() != before.Mode() {
 						t.Errorf("the path was changed: %v, %v", after, statErr)
 					}

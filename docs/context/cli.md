@@ -364,7 +364,9 @@ relaunches the daemon as soon as the first stop ends it, so that stop accepts a 
 when its new owner passes the usual daemon validation, without signalling or removing it (#736).
 It does not ask the service manager first: before the removal any definition may relaunch, and
 the second stop validates and ends whatever daemon is left. The second stop is strict, like the
-one after `termp autostart uninstall` and `disable`, because nothing should relaunch by then. An
+one after `termp autostart uninstall` and `disable`, because nothing should relaunch by then: if
+another daemon takes the PID file during it, the run ends with an error and keeps that file and
+all data (#949). An
 owner that does not validate still ends the run before autostart or any file is touched
 (`TestUninstallAllSurvivesRelaunchBeforeAutostartRemoval`).
 
