@@ -122,7 +122,7 @@ func TestWatchFollowsRepointedConfig(t *testing.T) {
 				must(os.MkdirAll(filepath.Dir(at(link)), 0o755))
 				symlinkOrSkip(t, at(target), at(link))
 			}
-			mv := func(from, to string) { t.Helper(); must(os.Rename(at(from), at(to))) }
+			mv := func(from, to string) { t.Helper(); must(renameInUse(at(from), at(to))) }
 			rm := func(p string) { t.Helper(); must(os.Remove(at(p))) }
 
 			// Where the two files sit before the repoint, if it moves them.
@@ -215,7 +215,7 @@ func TestWatchKeepsConfigWhenRepointedTargetDisappears(t *testing.T) {
 	}
 	remove := func(path string) {
 		t.Helper()
-		if err := os.Remove(path); err != nil {
+		if err := removeInUse(path); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -68,7 +68,7 @@ func writeConfig(t *testing.T, path, content string) {
 	if err := tmp.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := renameInUse(tmpPath, path); err != nil {
 		t.Fatal(err)
 	}
 }

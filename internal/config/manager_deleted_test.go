@@ -84,7 +84,7 @@ func TestWatchNoticesDeletedConfig(t *testing.T) {
 			manager := newManagerPathWithHorizon(path, snapshotConfigFile, time.Now, time.Sleep, time.Hour)
 			watchForTest(t, manager)
 			for _, after := range []string{"the first deletion", "the second deletion"} {
-				if err := os.Remove(file); err != nil {
+				if err := removeInUse(file); err != nil {
 					t.Fatal(err)
 				}
 				awaitManager(t, manager, "defaults after "+after, func() bool {
@@ -105,7 +105,7 @@ func TestWatchNoticesDeletedConfig(t *testing.T) {
 			// The hold ends when the test sets the horizon to 0, not by the clock.
 			manager := newManagerPathWithHorizon(path, snapshotConfigFile, time.Now, time.Sleep, time.Hour)
 			watchForTest(t, manager)
-			if err := os.Remove(file); err != nil {
+			if err := removeInUse(file); err != nil {
 				t.Fatal(err)
 			}
 			awaitManager(t, manager, "a hold for the deletion", func() bool { return manager.pendingLoosening.retry != nil })
@@ -258,7 +258,7 @@ func TestWatchKeepsConfigWhenFolderDisappears(t *testing.T) {
 			manager := newManagerPathWithHorizon(path, snapshotConfigFile, time.Now, time.Sleep, 50*time.Millisecond)
 			watchForTest(t, manager)
 			folder, away := filepath.Dir(file), filepath.Join(filepath.Dir(filepath.Dir(file)), "away")
-			if err := os.Rename(folder, away); err != nil {
+			if err := renameInUse(folder, away); err != nil {
 				t.Fatal(err)
 			}
 			if tc.replaced {
