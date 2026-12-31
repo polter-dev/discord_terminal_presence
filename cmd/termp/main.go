@@ -1333,6 +1333,13 @@ func daemonExitMessage(runErr error, shutdownRequested bool) string {
 	return terminaltext.SanitizeSingleLine("daemon exiting: reason=" + reason)
 }
 
+// newDaemonLister and newDiscordClient are the daemon's process source and
+// Discord client; tests swap them.
+var (
+	newDaemonLister  = func() detector.ProcessLister { return detector.NewGopsutilLister() }
+	newDiscordClient = func() presence.Client { return &presence.RichClient{} }
+)
+
 func run(ctx context.Context, manager *config.Manager, control *daemonControl, restart *updateRestart) error {
 	cfg, initialConfigErr := manager.Current()
 	fallbackMessage := selectFallbackMessage(cfg.FallbackMessages)
@@ -1340,7 +1347,7 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 	if err != nil {
 		return err
 	}
-	det, err := detector.New(applied.registry, detector.NewGopsutilLister(), applied.detectorConfig)
+	det, err := detector.New(applied.registry, newDaemonLister(), applied.detectorConfig)
 	if err != nil {
 		return err
 	}
@@ -1356,7 +1363,7 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 	if verbose {
 		writerOptions = append(writerOptions, presence.WithDebugf(debugf))
 	}
-	writer, err := presence.NewWriter(&presence.RichClient{}, presence.DefaultAppID, writerOptions...)
+	writer, err := presence.NewWriter(newDiscordClient(), presence.DefaultAppID, writerOptions...)
 	if err != nil {
 		return err
 	}
@@ -1427,6 +1434,10 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 			case detection, ok := <-detections:
 				if !ok {
 					return
+				}
+				if !applied.config.Enabled {
+					// Buffered before the reload that turned presence off (#879).
+					detection = detector.Detection{None: true}
 				}
 				last, haveLast = detection, true
 				restart.observe(detection)
@@ -1613,6 +1624,7 @@ func detectorConfig(cfg config.Config) detector.Config {
 		CorroborateIdleWithCPU: detector.DefaultCorroborateIdleWithCPU,
 		ActivitySwitching:      cfg.ActivitySwitching,
 		DisabledTools:          disabledTools,
+		Off:                    !cfg.Enabled,
 	}
 }
 
@@ -1935,6 +1947,10 @@ func status(args []string) error {
 			}
 			if err := ctx.Err(); err != nil {
 				return detector.Detection{}, err
+			}
+			if loadErr != nil {
+				// Which tools are disabled is not known, so name none (#879).
+				return detector.Detection{}, errors.New("config is invalid")
 			}
 			return detector.ActiveDetectionWithPresence(reg, newOneShotLister(), detectorConfig(cfg))
 		},

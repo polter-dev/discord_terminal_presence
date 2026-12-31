@@ -122,6 +122,10 @@ type Config struct {
 	CorroborateIdleWithCPU bool
 	ActivitySwitching      bool
 	DisabledTools          map[string]bool
+	// Off means presence is off, so Run and RunReadOnly do not scan: they
+	// report None, and nothing about running tools is logged or saved (#879).
+	// ActiveDetectionWithPresence, which records nothing, still scans.
+	Off bool
 }
 
 // ScanFailureClearThreshold is the number of consecutive process-list failures
@@ -272,6 +276,9 @@ type Selector struct {
 	// so an unchanged one skips the matcher. Rebuilt every scan, dropped on
 	// Reconfigure.
 	noMatch map[noMatchKey]struct{}
+	// episodesCleared means the saved episodes were emptied when presence went
+	// off, so the first scan after it returns has to save them again.
+	episodesCleared bool
 }
 
 // matchProcess is the registry matcher; tests replace it to count calls.
@@ -326,6 +333,12 @@ func (s *Selector) Reconfigure(reg *registry.Registry, config Config) {
 	if reg == nil {
 		return
 	}
+	if config.Off && !s.config.Off && s.saveEpisodes != nil {
+		// Empty the file as disabling every tool would (#637). The anchors stay
+		// in memory, so elapsed timers survive presence coming back.
+		s.saveEpisodes(NewEpisodeStore())
+		s.episodesCleared = true
+	}
 	s.registry = reg
 	s.config = normalizeConfig(config)
 	s.noMatch = nil
@@ -362,7 +375,8 @@ func (s *Selector) SelectWithEnricher(processes []Process, enricher ProcessEnric
 	now := s.clock.Now()
 	eligibleEpisodes := make(map[string]struct{})
 	observedProcesses := make(map[string]struct{})
-	episodesChanged := false
+	episodesChanged := s.episodesCleared
+	s.episodesCleared = false
 	noMatch := make(map[noMatchKey]struct{}, len(s.noMatch))
 	for _, proc := range processes {
 		key := newNoMatchKey(proc)
@@ -816,7 +830,11 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 	}
 	selector := newSelectorWithEpisodes(d.registry, d.config, systemClock{}, episodes, saveEpisodes)
 	if saveEpisodes != nil {
-		defer saveEpisodes(episodes)
+		defer func() {
+			if !d.config.Off {
+				saveEpisodes(episodes)
+			}
+		}()
 	}
 
 	var ticker *time.Ticker
@@ -846,7 +864,11 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 
 	scan := func() bool {
 		for {
-			processes, err := listProcesses(d.lister)
+			var processes []Process
+			var err error
+			if !d.config.Off {
+				processes, err = listProcesses(d.lister)
+			}
 			if err != nil {
 				scanFailures++
 				d.debugf("process scan failed: %v", err)
@@ -870,12 +892,15 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 					return false
 				}
 			}
-			if scanFailures > 0 {
-				d.debugf("process scan recovered after %d failure(s)", scanFailures)
-				scanFailures = 0
+			current := Detection{None: true}
+			if !d.config.Off {
+				if scanFailures > 0 {
+					d.debugf("process scan recovered after %d failure(s)", scanFailures)
+					scanFailures = 0
+				}
+				d.debugf("process scan: processes=%d", len(processes))
+				current = selector.SelectWithEnricher(processes, processEnricher(d.lister))
 			}
-			d.debugf("process scan: processes=%d", len(processes))
-			current := selector.SelectWithEnricher(processes, processEnricher(d.lister))
 
 			if !candidateSet || !sameDetection(current, candidate) {
 				candidate = current

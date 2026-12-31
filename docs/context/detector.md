@@ -202,6 +202,15 @@ reconfigures the running detector and immediately re-resolves the selection whil
 preserving eligible tools' directories and episode anchors. Selection helpers must have
 live callers; the CI Staticcheck job treats orphaned helpers as errors.
 
+`Config.Off` (global presence off, #879) stops `Run` and `RunReadOnly` from scanning: each
+tick yields `None` without listing processes. Going from on to off empties `presence.json`, as
+disabling every tool would, but keeps the anchors in memory, so a tool that runs the whole time
+returns with the start time it had, and the first scan after presence returns saves the store
+again. A tool first seen after that starts at that moment, not at its process start. A detector
+that starts with `Off` leaves the file alone, also at shutdown: the startup seed is `Off` for
+three seconds on every start without an `enabled` key, and emptying the file there would lose
+the timers of a daemon stopped in that window. `ActiveDetectionWithPresence` ignores `Off`.
+
 Process-list failures retain the last presence for one or two consecutive
 scans. On the third consecutive failure, the detector emits `None` immediately
 so the writer clears stale Discord presence. A successful scan resets the
