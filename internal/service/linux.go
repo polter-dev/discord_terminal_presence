@@ -155,7 +155,7 @@ func (s linuxService) rollbackInstall(path string, previous definitionSnapshot, 
 
 func (s linuxService) Uninstall(force bool) (State, error) {
 	status := s.Status()
-	if status.ForeignTask && !force {
+	if status.ForeignTask && (!force || status.Unreadable) {
 		return status, linuxRefusal(status)
 	}
 	path, err := systemdUnitPath()
@@ -324,6 +324,8 @@ func (s linuxService) definition() State {
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
 		state.Unremovable = state.ForeignTask && cannotRemove(path) != ""
+	} else if errors.Is(err, os.ErrPermission) {
+		return unreadableDefinition(state, "systemd unit", err)
 	}
 	return state
 }

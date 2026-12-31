@@ -79,9 +79,12 @@ type State struct {
 	Path        string
 	Message     string
 	ForeignTask bool
-	// Unchecked comes with ForeignTask when the service manager could not be asked,
-	// so that even whether a definition exists is unknown.
+	// Unchecked comes with ForeignTask when the service manager could not be asked, or the
+	// definition could not be looked at, so that even whether one exists is unknown.
 	Unchecked bool
+	// Unreadable comes with Unchecked when the user may not look into the definition's folder
+	// (macOS and Linux). No command can change a definition there, with --force either (#923).
+	Unreadable bool
 	// Orphaned: launchd has the job loaded although its plist is gone (macOS, #1012).
 	// From Uninstall and Disable: it had, and they unloaded it.
 	Orphaned bool
@@ -351,7 +354,8 @@ func (m Manager) StatusContext(ctx context.Context) State {
 // DefinitionState reports what can be read without asking the service manager, so
 // that it stays known when the manager does not answer. On macOS and Linux that is
 // the definition file: whether it exists, whether it is termp's own and why not,
-// with Loaded and Enabled "unknown". On Windows only Task Scheduler holds the
+// with Loaded and Enabled "unknown"; in a folder the user may not look into, not even
+// whether it exists is known (Unreadable). On Windows only Task Scheduler holds the
 // definition, so nothing is known (ForeignTask and Unchecked).
 func (m Manager) DefinitionState() State {
 	switch m.GOOS {

@@ -134,9 +134,16 @@ does not answer within `statusTimeout`, `runStatusProbes` falls back to
 `DefinitionState()`: on macOS and Linux `Installed`, the path, the ownership verdict and its
 reason still come from the definition file, only `Loaded` and `Enabled` read "unknown", and
 the message ends with "status probe timed out"; on Windows `Installed` reads "unknown". It
-prints `Installed no` after a timeout when the definition file cannot be found, which is also
-what a definition folder the user cannot read looks like while autostart runs (open limit:
-#923, where the same happens without a timeout).
+prints `Installed no` after a timeout when the definition is known to be absent, and also when it is a link that loops.
+A definition folder the user cannot read (`State.Unreadable`, #923: made root's own by a command
+run with `sudo`, for example) is not that: with or without a timeout `Installed` reads "unknown"
+beside the live `Loaded` and `Enabled`, and the message names the folder. `stop` then counts
+autostart as able to relaunch when the service manager runs it, so a relaunch is no
+changed-ownership error, and says autostart could not be checked. Setup saves the choices and says
+"left unchanged and may still be on" or "skipped". The `autostart` actions refuse with the
+status message, with `--force` too, and no service-manager call.
+`TestUnreadableDefinitionFolderIsUnknown` holds every command for this state; it is not in the
+matrix files, because root can read every folder.
 `DefinitionState()` runs before the time limit starts, so it must not block: a named pipe in
 the definition's place prints as "yes, but not verified" (#830).
 With the launchd plist deleted by hand and its job still loaded (`State.Orphaned`, #1012), `status`
@@ -240,11 +247,12 @@ Setup and `termp autostart install` share the service layer's refusal for drop-i
 without a unit, so setup skips there with the text the command fails with.
 `start_at_login` is read by setup alone, so nothing later acts on the saved value.
 Any other install or removal failure still restores the saved config and fails setup.
-`termp uninstall --all` asks `autostartRemovalRefusal` before it stops the daemon when it is
-not forced, so a refused removal leaves the daemon running and prints only the refusal. The
-question is answered from `DefinitionState()`, so on macOS and Linux it makes no
-service-manager call; on Windows only Task Scheduler knows whose task it is, so it costs one
-`Status()` there (two `schtasks /Query` calls for an existing task, one for none).
+`termp uninstall --all` asks `autostartRemovalRefusal` before it stops the daemon, so a refused
+removal leaves the daemon running and prints only the refusal. The question is also asked with
+`--force`, where only a definition folder that cannot be read refuses (#923). It is answered
+from `DefinitionState()`, so on macOS and Linux it makes no service-manager call; on Windows
+only Task Scheduler knows whose task it is, so it costs one `Status()` there (two `schtasks
+/Query` calls for an existing task, one for none).
 The explicit commands' refusals are composed without asking the service manager, so they
 keep their `--force` advice even when it cannot be reached.
 `TestReadOnlyDefinitionAdviceWorks` runs every one of these commands against a read-only foreign

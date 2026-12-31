@@ -123,7 +123,20 @@ is unknown (#700).
 `Loaded`/`Enabled` (`loadedState`, `activationState`, the task XML's `Enabled`; "unknown" when
 that cannot be read) with `Installed` still false and `ForeignTask` set. Before #830 it showed
 a running, enabled unit, job or task as not loaded and not enabled on all three systems.
-`State.Unchecked` comes with `ForeignTask` when the service manager could not be asked at all
+When the user may not look into the definition's folder (`os.Stat` fails with a permission error,
+`unreadableDefinition`), whether there is a definition is unknown, not "no": `definition()` sets
+`ForeignTask`, `Unchecked` and `State.Unreadable`, with a message that names the folder to open
+(#923): the definition's own, or, where a link on the way to it leads into a closed folder
+elsewhere, that one (`folderToOpen`). A closed folder further along such a link shows only once
+the first is open, and is then named in turn. Known limit: when a link's target text passes
+through a closed folder and out again (`HOME/dot/scripts/../units/def` with only `scripts`
+closed), the message names a folder that is already open, and repeats: resolving the link drops
+`scripts/..` without looking inside `scripts`, while the system needs access to it. Every action,
+a forced one included, then refuses with that message before any service-manager call (`unixRefusal`), because none could change a
+definition there. A folder that is missing or is not a folder is still "not installed", an
+unreadable file in a readable folder is still a definition that is not verified, and a link loop
+is still an ordinary error.
+`State.Unchecked` also comes with `ForeignTask` when the service manager could not be asked at all
 (the Windows task queries failing or running out of time), so not even the existence of a
 definition is known; there `Loaded` and `Enabled` are "unknown". On macOS and Linux a refused
 action still runs no service-manager command, because it reads `Status()`.
@@ -170,8 +183,9 @@ one (#886), and so do `Disable` and `Enable` (#913): a loaded launchd job is unl
 below, and `termp autostart disable` goes on to stop the daemon. Only their text differs: an install
 cannot work there, so `State.Message` names what is in the way (`blockedBy`: "<path> is not a folder;
 move or remove it to set autostart up") and the CLI prints that in place of its install advice, also
-beside a loaded job. For a missing definition `Message` holds no such text. Every other `os.Stat` error is still
-returned. The macOS `status()` does not count such a path as a missing plist, so `Enable` marks the
+beside a loaded job. For a missing definition `Message` holds no such text. A permission error is
+refused earlier (#923, above); every other `os.Stat` error is still returned. The
+macOS `status()` does not count such a path as a missing plist, so `Enable` marks the
 orphan itself, `Disable` and `Uninstall` ask `launchctl print` once more than for a missing one, and
 `termp status` shows the loaded job without the `Orphaned` advice.
 On macOS launchd keeps running a loaded job whose plist was deleted by hand, and `KeepAlive`
