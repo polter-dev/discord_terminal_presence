@@ -12,7 +12,11 @@ concurrency:
 
 jobs:
   scout:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -83,7 +87,7 @@ jobs:
           fresh() {
             echo; echo "=== $1"
             $SC --user stop termp.service 2>/dev/null
-            rm -f "$UNIT" "$LINK"; $SC --user daemon-reload; $SC --user reset-failed termp.service 2>/dev/null
+            rm -f "$UNIT" "$LINK" "$UNIT.d/override.conf"; $SC --user daemon-reload; $SC --user reset-failed termp.service 2>/dev/null
             [ -z "$(daemons)" ] || { echo "FAILED: a daemon was left: $(daemons)"; exit 1; }
             "$T" autostart install > /dev/null 2>&1 || echo "FAILED: install"
             sleep 4
@@ -104,29 +108,16 @@ jobs:
           fresh "4 stop";                      gone; t stop; after
           fresh "5 uninstall --all --yes";     gone; t uninstall --all --yes; after
 
-      - name: Checks 6 to 9
+      - name: Checks 13 to 15
         if: always()
         timeout-minutes: 6
         run: |
           set +e; . "$HOME/lib.sh"
-          fresh "6 control: uninstall, unit present"; t autostart uninstall; after
-          fresh "7 control: stop, unit present"; t stop; after
-          fresh "8 positive control: SIGKILL with the unit file deleted (would systemd restart it?)"; gone
-          kill -9 $(daemons); sleep 3; look "3 s after SIGKILL"; t autostart uninstall; after
-          fresh "9 daemon-reload after the delete, then uninstall"; gone
-          $SC --user daemon-reload; look "daemon-reload"; t autostart status; t autostart uninstall; after
-
-      - name: Checks 10 to 12
-        if: always()
-        timeout-minutes: 6
-        run: |
-          set +e; . "$HOME/lib.sh"
-          fresh "10 daemon-reload after the delete, SIGKILL"; gone
-          $SC --user daemon-reload; kill -9 $(daemons); sleep 3; look "3 s after SIGKILL"
-          fresh "11 next login (start default.target) after uninstall --all, unit file still missing"; gone
-          t uninstall --all --yes; $SC --user daemon-reload; $SC --user start default.target; echo "  start default.target exit $?"; sleep 4; look "login"
-          fresh "12 the unit file comes back (Trash, dotfiles) after disable"; cp "$UNIT" "$HOME/unit.bak"; gone
-          t autostart disable; cp "$HOME/unit.bak" "$UNIT"; $SC --user daemon-reload; look "file back"
-          t autostart status; $SC --user start default.target; sleep 4; look "login"
-          t autostart uninstall; look "at once"
-          echo; echo "=== journal"; journalctl --user -u termp.service --no-pager -n 80 2>&1 | cat -v
+          for n in 1 2 3 4 5; do fresh "13.$n uninstall --all again"; gone > /dev/null; t uninstall --all --yes | grep -v Removed; look "at once"; sleep 5; look "after 5 s"; done
+          always() {
+            mkdir -p "$UNIT.d"; printf '[Service]\nRestart=always\n' > "$UNIT.d/override.conf"
+            $SC --user daemon-reload; $SC --user restart termp.service; sleep 4; look "Restart=always drop-in"
+          }
+          fresh "14 user drop-in Restart=always, unit file deleted"; always; gone; t autostart uninstall; after
+          t uninstall --all --yes; after
+          fresh "15 control: user drop-in Restart=always, unit file present"; always; t autostart uninstall; after
