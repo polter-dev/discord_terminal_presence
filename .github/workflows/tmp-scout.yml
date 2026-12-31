@@ -20,5 +20,6 @@ jobs:
           cache: true
       - run: go build -o out/termp.exe ./cmd/termp
       - run: go build -ldflags=-H=windowsgui -o out/termpw.exe ./cmd/termpw
+      - run: python -m pip install --disable-pip-version-check pywinpty==3.0.5
       - run: python .github/scripts/probe.py
         timeout-minutes: 20

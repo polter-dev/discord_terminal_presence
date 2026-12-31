@@ -189,9 +189,83 @@ if not k32.GetConsoleOutputCP():
 default = k32.GetConsoleOutputCP()
 names = {'ascii': 'Jose', 'e-acute': 'Jos\u00e9', 'cjk': '\u674e\u660e', 'emoji': 'a\U0001F600b'}
 failures = 0
-jobs = [lambda l=l, nm=nm, cp=cp: full(l, nm, cp) for cp in dict.fromkeys((k32.GetOEMCP(), default, 65001)) for l, nm in names.items()]
-jobs += [lambda l=l, nm=nm: capture(l, nm) for l, nm in names.items()]
-jobs += [lambda: account('Ren\u00e9e')]
+def new_console(args, env, flags):
+    path = os.path.join(WORK, 'nc.out')
+    with open(path, 'wb') as f:
+        code = subprocess.run(args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, creationflags=flags, timeout=90).returncode
+    return code, open(path, 'rb').read()
+
+
+def fresh(label, name):
+    print(f'\n===== FRESH CONSOLE with its own default code page: {label} =====')
+    set_cp(65001)
+    termp, env = layout(name)
+    NEW = 0x10
+    show('chcp in a new console', *new_console(['cmd', '/d', '/c', 'chcp'], env, NEW))
+    for a in (['install'], ['status'], ['disable'], ['install'], ['uninstall']):
+        show('termp autostart ' + ' '.join(a), *new_console([termp, 'autostart', *a], env, NEW))
+    raw([termp, 'autostart', 'install', '--force'], env)
+    from winpty import PtyProcess
+    os.environ.update(TEMP=env['TEMP'], TMP=env['TMP'], T=termp)
+    for c in ('chcp', '"%T%" autostart disable'):
+        pty = PtyProcess.spawn('cmd /d /c ' + c, dimensions=(40, 400))
+        out, end = '', time.time() + 40
+        while time.time() < end:
+            try:
+                out += pty.read()
+            except EOFError:
+                break
+        out = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07', '', out)
+        print(f'  [pseudo-console: {c}]', ascii(out.strip()))
+    show('termp setup in a pseudo-console, autostart on, task already there', *raw([sys.executable, '.github/scripts/drive-setup-tui.py', termp], env, 150))
+    cleanup()
+
+
+def fix(name):
+    print(f'\n===== FIX CANDIDATE: query on a hidden console switched to UTF-8: {ascii(name)} =====')
+    set_cp(437)
+    termp, env = layout(name)
+    raw([termp, 'autostart', 'install'], env)
+    code, data = new_console(f'cmd /d /c chcp 65001 >nul & schtasks /Query /TN "{TASK}" /XML', env, 0x08000000)
+    dump(f'exit {code}', data)
+    print('  user console afterwards:', k32.GetConsoleOutputCP())
+    code, _ = new_console(f'cmd /d /c chcp 65001 >nul & schtasks /Query /TN "\\no such task" /XML', env, 0x08000000)
+    print('  exit status for a task that does not exist:', code)
+    cleanup()
+
+
+def real_account(user):
+    print(f'\n===== REAL ACCOUNT {ascii(user)}, termp in C:\\Tools\\termp, run as that account =====')
+    set_cp(437)
+    d = r'C:\Tools\termp'
+    os.makedirs(d, exist_ok=True)
+    for f in ('termp.exe', 'termpw.exe'):
+        shutil.copy(os.path.join(SRC, f), d)
+    out = WORK + r'\acct'
+    script = r"""
+$name = [regex]::Unescape('NAME')
+$p = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid()) -AsPlainText -Force
+New-LocalUser -Name $name -Password $p | Out-Null
+Add-LocalGroupMember -Group Users -Member $name -ErrorAction SilentlyContinue
+$c = [pscredential]::new("$env:COMPUTERNAME\$name", $p)
+foreach ($a in 'install','status','disable','install','uninstall') {
+  $r = Start-Process C:\Tools\termp\termp.exe -ArgumentList 'autostart', $a -Credential $c -LoadUserProfile -WorkingDirectory C:\Tools -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput "OUT.o" -RedirectStandardError "OUT.e"
+  "[termp autostart $a] exit=$($r.ExitCode)"
+  Get-Content "OUT.o", "OUT.e" -Encoding utf8
+}
+""".replace('NAME', user.encode('unicode_escape').decode()).replace('OUT', out)
+    open(WORK + r'\acct.ps1', 'w').write(script)
+    show('session', *raw(['pwsh', '-NoProfile', '-NonInteractive', '-File', WORK + r'\acct.ps1'], timeout=240))
+    code, data = query()
+    dump('schtasks /XML as admin', data)
+    print('      LogonTrigger raw:', ascii(element(data, 'LogonTrigger')))
+    stored()
+    cleanup()
+
+
+jobs = [lambda l=l: fresh(l, names[l]) for l in ('ascii', 'e-acute', 'cjk')]
+jobs += [lambda l=l: fix(names[l]) for l in names]
+jobs += [lambda: real_account('Plainuser'), lambda: real_account('Ren\u00e9e')]
 for job in jobs:
     try:
         job()
