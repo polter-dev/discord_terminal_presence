@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/polter-dev/discord_terminal_presence/internal/completioninstall"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 	"github.com/polter-dev/discord_terminal_presence/internal/detector"
+	updatepkg "github.com/polter-dev/discord_terminal_presence/internal/update"
 	usagepkg "github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
@@ -39,8 +41,9 @@ func pathWithinTree(root, path string) bool {
 }
 
 // TestPIDFilePathStaysInsideTestTree asserts that TestMain's package-wide
-// environment contains the default PID path, plus every other production
-// state/config path this package's tests can reach: config.DefaultPath,
+// environment contains the default PID path, the update cache, the log, the
+// completion files, plus every other production state/config path this
+// package's tests can reach: config.DefaultPath,
 // usage.StatePath, detector.EpisodeStatePath, and daemonDiscordStatePath (the
 // remaining four production readers of XDG_CONFIG_HOME/XDG_STATE_HOME
 // enumerated on TestMain). On darwin the PID check fails without the
@@ -71,7 +74,7 @@ func pathWithinTree(root, path string) bool {
 // assertions below only confirm TestMain exported the variables at all, not
 // that a Windows path resolver would honor them.
 func TestPIDFilePathStaysInsideTestTree(t *testing.T) {
-	testRoot := os.Getenv("XDG_CACHE_HOME")
+	testRoot := testSignalRoot // not read from the environment, which is under test
 	if !pathWithinTree(testRoot, os.Getenv("HOME")) {
 		t.Fatalf("TestMain HOME %q lies outside test tree %q", os.Getenv("HOME"), testRoot)
 	}
@@ -81,23 +84,38 @@ func TestPIDFilePathStaysInsideTestTree(t *testing.T) {
 		t.Fatalf("pidFilePath() = %q, want a path inside TestMain tree %q", path, testRoot)
 	}
 
+	logPath, err := detachedLogPath()
+	if err != nil {
+		t.Fatal(err)
+	}
 	paths := map[string]string{
-		"config.DefaultPath()":        config.DefaultPath(),
-		"usage.StatePath()":           usagepkg.StatePath(),
-		"detector.EpisodeStatePath()": detector.EpisodeStatePath(),
-		"daemonDiscordStatePath()":    daemonDiscordStatePath(),
+		"config.DefaultPath()":         config.DefaultPath(),
+		"usage.StatePath()":            usagepkg.StatePath(),
+		"detector.EpisodeStatePath()":  detector.EpisodeStatePath(),
+		"daemonDiscordStatePath()":     daemonDiscordStatePath(),
+		"updatepkg.DefaultCachePath()": updatepkg.DefaultCachePath(),
+		"detachedLogPath()":            logPath,
+	}
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		targets, err := completioninstall.UninstallPaths(shell, os.UserHomeDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, target := range targets {
+			paths[fmt.Sprintf("%s completion file %d", shell, i+1)] = target
+		}
 	}
 	for name, p := range paths {
 		t.Logf("%s = %s (TestMain tree = %s)", name, p, testRoot)
 		if !pathWithinTree(testRoot, p) {
-			t.Fatalf("%s = %q, want a path inside TestMain tree %q — XDG_STATE_HOME/XDG_CONFIG_HOME leaked past TestMain's redirect", name, p, testRoot)
+			t.Fatalf("%s = %q, want a path inside TestMain tree %q — a real folder leaked past TestMain's redirect", name, p, testRoot)
 		}
 	}
 
 	// Smoke check only (see the doc comment): confirms TestMain exported
-	// both Windows-native variables into the tree, not that a Windows
+	// the Windows-native variables into the tree, not that a Windows
 	// resolver honors them — that's the resolver-seam tests' job.
-	for _, name := range []string{"APPDATA", "USERPROFILE"} {
+	for _, name := range []string{"APPDATA", "LOCALAPPDATA", "USERPROFILE"} {
 		v := os.Getenv(name)
 		if !pathWithinTree(testRoot, v) {
 			t.Fatalf("TestMain %s %q lies outside test tree %q", name, v, testRoot)

@@ -1011,6 +1011,16 @@ real `%USERPROFILE%` location") and asserts the same containment check fails —
 first case is not a tautology and that these tests would have caught the pre-#616-fix
 `TestMain`.
 
+**Child `go` commands (#742).** The redirect also moves Go's default module and build
+caches, so a bare `exec.Command("go", "build", ...)` in this package downloads every module
+again and fails offline. Build termp through `buildTermp`, or give the `go` command
+`hostEnviron`, the environment `TestMain` saves before it redirects anything. Only the `go`
+command gets it: a termp binary run with it would reach the developer's real state. Go's
+cache variables are not exported from `TestMain`, because `GOPATH` also feeds install-method
+detection. `TestPIDFilePathStaysInsideTestTree` compares against the root `TestMain`
+recorded, not the environment, and now also covers the update cache, the daemon log, the
+completion files and `LOCALAPPDATA`.
+
 Redirecting the home directory in a test takes two variables, not one.
 `os.UserHomeDir()` reads `%USERPROFILE%` on windows, `$home` on plan9, and `$HOME`
 everywhere else (`UserHomeDir` in `$GOROOT/src/os/file.go`), so a harness that sets only
