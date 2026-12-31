@@ -25,8 +25,8 @@ func TestRemoveKnownFilesFromDirectoryPreservesUnknownFiles(t *testing.T) {
 	}
 
 	target := uninstallRemovalTarget{label: "config", path: dir, directory: true}
-	if kept, err := removeKnownFilesFromDirectory(target, os.Remove, os.RemoveAll); err != nil || !kept {
-		t.Fatalf("removeKnownFilesFromDirectory() = %t, %v; want kept, nil", kept, err)
+	if reason, err := removeKnownFilesFromDirectory(target, os.Remove, os.RemoveAll); err != nil || reason == "" {
+		t.Fatalf("removeKnownFilesFromDirectory() = %q, %v; want kept, nil", reason, err)
 	}
 
 	if _, err := os.Stat(known); !os.IsNotExist(err) {
@@ -52,8 +52,8 @@ func TestRemoveKnownFilesFromDirectoryRemovesEmptiedDirectory(t *testing.T) {
 	}
 
 	target := uninstallRemovalTarget{label: "state", path: dir, directory: true}
-	if kept, err := removeKnownFilesFromDirectory(target, os.Remove, os.RemoveAll); err != nil || kept {
-		t.Fatalf("removeKnownFilesFromDirectory() = %t, %v; want removed, nil", kept, err)
+	if reason, err := removeKnownFilesFromDirectory(target, os.Remove, os.RemoveAll); err != nil || reason != "" {
+		t.Fatalf("removeKnownFilesFromDirectory() = %q, %v; want removed, nil", reason, err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("emptied termp directory still exists: %v", err)
@@ -95,8 +95,8 @@ func TestRemoveKnownFilesFromDirectoryKeepsUnknownFileInRunDirectory(t *testing.
 	}
 
 	target := uninstallRemovalTarget{label: "runtime directory", path: dir, directory: true}
-	if kept, err := removeKnownFilesFromDirectory(target, os.Remove, os.RemoveAll); err != nil || !kept {
-		t.Fatalf("removeKnownFilesFromDirectory() = %t, %v; want kept, nil", kept, err)
+	if reason, err := removeKnownFilesFromDirectory(target, os.Remove, os.RemoveAll); err != nil || reason == "" {
+		t.Fatalf("removeKnownFilesFromDirectory() = %q, %v; want kept, nil", reason, err)
 	}
 	if _, err := os.Stat(filepath.Join(run, "termp.pid")); !os.IsNotExist(err) {
 		t.Fatalf("PID file still exists: %v", err)

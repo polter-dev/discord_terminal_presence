@@ -146,6 +146,48 @@ func TestUninstallAllTreatsNotAFolderAsClean(t *testing.T) {
 	}
 }
 
+// A non-directory at the target itself survives uninstall and must be reported as kept (#912).
+func TestUninstallAllReportsKeptNonDirectory(t *testing.T) {
+	for _, kind := range []string{"regular file", "link to a file", "dangling link"} {
+		t.Run(kind, func(t *testing.T) {
+			root := notAFolderHome(t)
+			path := filepath.Join(root, "termp")
+			file := path
+			if kind != "regular file" {
+				file = filepath.Join(root, "mine")
+			}
+			if kind != "dangling link" {
+				if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if path != file {
+				if err := os.Symlink(file, path); err != nil {
+					t.Skipf("cannot create a link: %v", err)
+				}
+			}
+			checkUninstallKeptNonDirectory(t, path)
+		})
+	}
+}
+
+func checkUninstallKeptNonDirectory(t *testing.T, path string) {
+	t.Helper()
+	targets := func() ([]uninstallRemovalTarget, error) {
+		return []uninstallRemovalTarget{{label: "config", path: path, directory: true}}, nil
+	}
+	var out bytes.Buffer
+	if err := uninstallAllWithDeps(false, true, stubbedUninstallDeps(&out, targets)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("expected %s to survive uninstall: %v", path, err)
+	}
+	if strings.Contains(out.String(), "Removed config:") || !strings.Contains(out.String(), "Kept config: "+path+" (not a termp folder)") {
+		t.Errorf("expected a kept path and the reason:\n%s", out.String())
+	}
+}
+
 // Only "not a folder" counts as clean: a folder termp may not read is still a failure (#886).
 func TestUninstallAllStillFailsOnUnreadableFolder(t *testing.T) {
 	if runtime.GOOS == "windows" {

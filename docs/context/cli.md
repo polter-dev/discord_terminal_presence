@@ -305,6 +305,10 @@ cache folder; a daemon found through `discord.json` is still stopped, and `termp
 is not running") and in the service `Uninstall` (the systemd unit is below `XDG_CONFIG_HOME`).
 Permission errors, link loops and every other failure still end in exit 1.
 
+When `ReadDir` reports a missing path or a non-directory, `Lstat` checks the target itself.
+If a dangling link, file, pipe or link to a file is still there, full uninstall prints
+`Kept <label>: <path> (not a termp folder)` (#912). Missing targets keep their usual output.
+
 Automatic updates are asynchronous and non-interactive; the no-sudo rule is absolute for
 them (an unattended update must never invoke `sudo`), so the destination-writability
 preflight below is narrowly fail-*closed*, not fail-open. Unix generic installs preflight
@@ -1332,10 +1336,9 @@ fixes in the same window:
   `XDG_RUNTIME_DIR` is unset), `defaultUninstallTargets` adds that `termp` directory as a
   "runtime directory" target, deduplicated where it equals the
   state or update-cache directory (Windows, Linux). `removeUninstallTarget` and
-  `removeKnownFilesFromDirectory` return `kept`, and a directory kept for files termp did
-  not create prints `Kept <label>: <path> (it holds files termp did not create)` instead
-  of `Removed`. The `$TMPDIR/termp-<euid>` PID fallback (no user cache directory) is not
-  a target.
+  `removeKnownFilesFromDirectory` return the reason for keeping a path. A directory
+  holding other files prints `Kept <label>: <path> (it holds files termp did not create)`.
+  The `$TMPDIR/termp-<euid>` PID fallback (no user cache directory) is not a target.
 - **#563 (single oversized log record bounded).** `rotatingLogWriter.Write` used to
   rotate only when the *existing* file was nonempty and the new record would push it over
   `maxBytes`, so one write larger than the cap went straight into an empty file whole,

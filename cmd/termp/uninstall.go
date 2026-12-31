@@ -120,13 +120,13 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 	// A completion file that stays does not keep the rest of the data (#794).
 	removalErrors := []error{completionErr}
 	for _, target := range targets {
-		kept, err := removeUninstallTarget(target, deps.removeFile, deps.removeAll)
+		keptReason, err := removeUninstallTarget(target, deps.removeFile, deps.removeAll)
 		if err != nil {
 			removalErrors = append(removalErrors, err)
 			continue
 		}
-		if kept {
-			fmt.Fprintf(deps.stdout, "Kept %s: %s (it holds files termp did not create)\n", target.label, terminaltext.SanitizeSingleLine(target.path))
+		if keptReason != "" {
+			fmt.Fprintf(deps.stdout, "Kept %s: %s (%s)\n", target.label, terminaltext.SanitizeSingleLine(target.path), keptReason)
 			continue
 		}
 		fmt.Fprintf(deps.stdout, "Removed %s: %s\n", target.label, terminaltext.SanitizeSingleLine(target.path))
@@ -212,20 +212,19 @@ func formatUninstallPlan(completionPaths []string, targets []uninstallRemovalTar
 	return b.String()
 }
 
-// removeUninstallTarget reports kept=true when a directory target survives
-// because it holds files termp did not create.
-func removeUninstallTarget(target uninstallRemovalTarget, removeFile, removeAll func(string) error) (bool, error) {
+// removeUninstallTarget returns the reason a target was kept, or "" if it is gone.
+func removeUninstallTarget(target uninstallRemovalTarget, removeFile, removeAll func(string) error) (string, error) {
 	if err := validateUninstallTarget(target); err != nil {
-		return false, err
+		return "", err
 	}
 	if target.directory {
 		return removeKnownFilesFromDirectory(target, removeFile, removeAll)
 	}
 	err := removeFile(target.path)
 	if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return false, nil
+		return "", nil
 	}
-	return false, fmt.Errorf("remove %s %s: %w", target.label, target.path, err)
+	return "", fmt.Errorf("remove %s %s: %w", target.label, target.path, err)
 }
 
 // knownUninstallFiles lists the exact basenames full uninstall may remove
@@ -271,14 +270,18 @@ func isKnownUninstallFile(name string) bool {
 // A directory holding only recognized files still ends up fully removed, so
 // this preserves the "everything termp created is gone" promise without the
 // blast radius of a full recursive delete.
-func removeKnownFilesFromDirectory(target uninstallRemovalTarget, removeFile, removeAll func(string) error) (bool, error) {
+func removeKnownFilesFromDirectory(target uninstallRemovalTarget, removeFile, removeAll func(string) error) (string, error) {
 	entries, err := os.ReadDir(target.path)
 	if err != nil {
-		// Below something that is not a folder there is nothing of termp's (#886).
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			return false, nil
+			// ReadDir follows links. Lstat still sees a dangling link or a
+			// non-directory at the target itself, unlike a missing path (#912).
+			if _, err := os.Lstat(target.path); err == nil {
+				return "not a termp folder", nil
+			}
+			return "", nil
 		}
-		return false, fmt.Errorf("read %s directory %s: %w", target.label, target.path, err)
+		return "", fmt.Errorf("read %s directory %s: %w", target.label, target.path, err)
 	}
 	var removalErrors []error
 	unknownRemains := false
@@ -290,11 +293,11 @@ func removeKnownFilesFromDirectory(target uninstallRemovalTarget, removeFile, re
 		}
 		full := filepath.Join(target.path, name)
 		if entry.IsDir() {
-			kept, err := removeKnownFilesFromDirectory(uninstallRemovalTarget{label: target.label, path: full, directory: true}, removeFile, removeAll)
+			keptReason, err := removeKnownFilesFromDirectory(uninstallRemovalTarget{label: target.label, path: full, directory: true}, removeFile, removeAll)
 			if err != nil {
 				removalErrors = append(removalErrors, err)
 			}
-			unknownRemains = unknownRemains || kept
+			unknownRemains = unknownRemains || keptReason != ""
 			continue
 		}
 		if err := removeFile(full); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -302,15 +305,15 @@ func removeKnownFilesFromDirectory(target uninstallRemovalTarget, removeFile, re
 		}
 	}
 	if err := errors.Join(removalErrors...); err != nil {
-		return false, err
+		return "", err
 	}
 	if unknownRemains {
-		return true, nil
+		return "it holds files termp did not create", nil
 	}
 	if err := removeAll(target.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, fmt.Errorf("remove %s %s: %w", target.label, target.path, err)
+		return "", fmt.Errorf("remove %s %s: %w", target.label, target.path, err)
 	}
-	return false, nil
+	return "", nil
 }
 
 func validateUninstallTarget(target uninstallRemovalTarget) error {
