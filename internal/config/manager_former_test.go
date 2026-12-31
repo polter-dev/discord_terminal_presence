@@ -17,7 +17,7 @@ func replaceBy(t *testing.T, path string, create func(next string)) {
 	next := filepath.Join(filepath.Dir(path), "next")
 	create(next)
 	if runtime.GOOS == "windows" { // which does not rename over a link to a folder
-		if err := os.Remove(path); err != nil {
+		if err := removeInUse(path); err != nil {
 			t.Fatal(err)
 		}
 	}

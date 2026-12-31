@@ -998,6 +998,9 @@ on all OSes (cases with a link to `/dev/null` not on Windows);
 `TestWatchIgnoresShortDisappearance` runs on Unix, and
 `TestWatchKeepsConfigWhenLinkIsRemovedNextToDevice` and
 `TestWatchNoticesDeletedConfigInRecreatedFolder` on macOS.
+Tests that remove or rename the config itself, a link's target or the folder holding it under a running
+Watch do it through `removeInUse` or `renameInUse` (`file_in_use_test.go`, #1003): `os.Open` on Windows
+does not share deletion, so there the system refuses while Watch reads the file, and they retry for up to 2 s.
 
 When the file vanishes while a loosening change of it is held, the reload keeps the last
 config and drops the hold but keeps its snapshot (`firstSeen` zero), so later events for the
