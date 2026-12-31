@@ -104,6 +104,15 @@ file has the marked name: a real `tool (deleted)` keeps its name. Only a marked 
 `Lstat`, about 0.5 microseconds. Limit: if both `tool` was deleted and a file `tool (deleted)` exists,
 the marker stays. `gopsutil_exe_linux_test.go` runs the real lister over a fake `/proc` (`HOST_PROC`).
 
+Linux marks `/proc/<pid>/cwd` the same way when the working directory is deleted, also if a new folder
+has since taken its name. termp then published `proj (deleted)`, and for a home folder that was made
+again the account name instead of `~`; an allowlist entry for that folder stopped matching (#1023).
+`enrichProcess`, the one place `Cwd` is read, passes it through `startedExe` too, so the directory is
+still shown as before and nothing is sent to Discord. While the home folder is missing, no directory
+is shown, as for any unresolvable home. Shared limit: the `Lstat` can block a scan if a marked path is
+on a dead network mount. `gopsutil_cwd_linux_test.go` covers the lister, and `cmd/termp/deleted_cwd_linux_test.go`
+follows the marker from a fake `/proc` to the Discord client.
+
 Presence and featured eligibility differ on Windows. Losing foreground starts
 the terminal idle clock; the window's last foreground time is retained across
 scans, and `idle_clear_timeout` controls the resulting grace period. While the
