@@ -24,7 +24,9 @@ const darwinIdentityHelperEnv = "TERMP_DARWIN_IDENTITY_HELPER"
 // TestDarwinUIDPrefilterDoesNotDropOwnedProcesses proves the early effective-
 // UID filter only drops processes that the real authoritative resolver does
 // not identify as owned. Processes that exit during the re-check are ignored:
-// the resolver fails closed for them, so they cannot become presence.
+// the resolver fails closed for them, so they cannot become presence. So are
+// processes that become owned after the snapshot: launchd starts a user's agent
+// as root and changes its uid later, with the same pid and start time (#1077).
 func TestDarwinUIDPrefilterDoesNotDropOwnedProcesses(t *testing.T) {
 	kprocs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
@@ -33,9 +35,10 @@ func TestDarwinUIDPrefilterDoesNotDropOwnedProcesses(t *testing.T) {
 
 	resolver := newSystemOwnerResolver()
 	euid := uint32(os.Geteuid())
+	dropped := func(kproc *unix.KinfoProc) bool { return kproc.Eproc.Ucred.Uid != euid }
 	for i := range kprocs {
 		kproc := &kprocs[i]
-		if kproc.Eproc.Ucred.Uid == euid {
+		if !dropped(kproc) {
 			continue
 		}
 		millis := kproc.Proc.P_starttime.Sec*1000 + int64(kproc.Proc.P_starttime.Usec)/1000
@@ -44,6 +47,10 @@ func TestDarwinUIDPrefilterDoesNotDropOwnedProcesses(t *testing.T) {
 			continue
 		}
 		if owned {
+			fresh, err := unix.SysctlKinfoProc("kern.proc.pid", int(kproc.Proc.P_pid))
+			if err != nil || fresh.Proc.P_starttime != kproc.Proc.P_starttime || !dropped(fresh) {
+				continue
+			}
 			t.Fatalf("prefilter dropped pid %d with uid %d, but unixOwnerResolver.Owned reported it owned", kproc.Proc.P_pid, kproc.Eproc.Ucred.Uid)
 		}
 	}
