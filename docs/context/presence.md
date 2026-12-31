@@ -129,6 +129,13 @@ bound; only after `normalizeActivity` runs (as `SetActivity` always does, and
 guaranteed bounded — callers that inspect a mapped `Activity` directly without normalizing
 it first (as several tests now do) see the raw, unbounded value.
 
+The verbose `presence push:` record (`logPush` in `writer.go`, used by the normal push and
+by the push after a requested reconnect) prints the `details` and `state` of
+`PublishedActivity`, so it holds the text that was sent (#904). Before, it printed the raw
+activity: it could show a one-rune value that was dropped, and it could hold more of a
+folder name than Discord ever received. The writer normalizes for this record only when
+`WithDebugf` was given. The values are printed with `%q`, so the record is always one line.
+
 Residual, stated plainly: the two URL fields (`Image.URL`, `Button.URL`) are the one part
 of the outbound payload `normalizeActivity` does not sanitize or bound. That is deliberate
 — sanitizing a URL would corrupt it — so config-load validation is the *only* defence for
