@@ -426,6 +426,8 @@ func systemdUnitPath() (string, error) {
 	return filepath.Join(home, ".config", "systemd", "user", ServiceName), nil
 }
 
+// BuildLaunchAgentPlist writes U+FFFD for what XML cannot hold in exe, so an install goes
+// through launchAgentInstallPlist.
 func BuildLaunchAgentPlist(exe string) ([]byte, error) {
 	var b bytes.Buffer
 	esc := func(s string) string {
