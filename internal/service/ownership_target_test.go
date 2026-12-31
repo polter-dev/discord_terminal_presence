@@ -70,6 +70,16 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 		{"darwin relative ProgramArguments", "darwin", plistWith(`<key>ProgramArguments</key><array><string>my-presence</string></array>`), ""},
 		{"darwin Program before ProgramArguments", "darwin", plistWith(`<key>Program</key><string>/opt/other/wrapper</string>` + ownArguments), ""},
 		{"darwin Program after ProgramArguments", "darwin", plistWith(ownArguments + `<key>Program</key><string>/opt/other/wrapper</string>`), ""},
+		// Apple's parser keeps white space in keys and values, so launchd runs another file (#1044).
+		{"darwin padded Program key", "darwin", plistWith(`<key> Program </key><string>` + current + `</string><key>ProgramArguments</key><array><string>/opt/other/tool</string></array>`), ""},
+		{"darwin padded ProgramArguments key", "darwin", plistWith(strings.Replace(ownArguments, "<key>", "<key>\n", 1)), ""},
+		{"darwin padded Program", "darwin", plistWith(`<key>Program</key><string>` + current + ` </string>`), ""},
+		{"darwin padded first ProgramArguments entry", "darwin", plistWith(`<key>ProgramArguments</key><array><string>` + current + ` </string><string>start</string></array>`), ""},
+		{"darwin white space as Program", "darwin", plistWith(`<key>Program</key><string>  </string>`), ""},
+		{"darwin white space as first ProgramArguments entry", "darwin", plistWith(`<key>ProgramArguments</key><array><string> </string><string>start</string></array>`), ""},
+		// The last of two equal keys wins, as in Apple's parser.
+		{"darwin duplicate Program, white space last", "darwin", plistWith(`<key>Program</key><string>` + current + `</string><key>Program</key><string>  </string>`), ""},
+		{"darwin duplicate Program, another program last", "darwin", plistWith(`<key>Program</key><string>` + current + `</string><key>Program</key><string>/opt/other/tool</string>`), ""},
 		// Case counts, and only symlinks are followed, so another name of termp's own file
 		// does not prove ownership (#1040).
 		{"linux hard link to termp", "linux", "[Service]\nExecStart=" + hardLink + " start\n", hardLink},
@@ -107,6 +117,13 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 				if got, err := os.ReadFile(path); err != nil || string(got) != definition.content {
 					t.Errorf("definition changed without --force: %q, %v", got, err)
 				}
+				if name == "uninstall" {
+					if _, err := manager.Uninstall(true); err != nil {
+						t.Errorf("Uninstall with --force: %v", err)
+					}
+				} else if state, err := manager.Install(current, true); err != nil || !state.Installed || state.ForeignTask {
+					t.Errorf("Install with --force: state = %+v, error = %v", state, err)
+				}
 			})
 		}
 	}
@@ -116,6 +133,15 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 // so that a template change cannot hide a break in recognising them.
 func TestUnixOwnDefinitionsStayOwned(t *testing.T) {
 	current := filepath.Join(t.TempDir(), "termp")
+	paddedLink := filepath.Join(filepath.Dir(current), "presence ")
+	if runtime.GOOS != "windows" { // where a file name cannot end in a space
+		if err := os.WriteFile(current, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(current, paddedLink); err != nil {
+			t.Fatal(err)
+		}
+	}
 	release := func(extraArgument, log string) string {
 		return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -158,8 +184,17 @@ WantedBy=default.target
 `, ""},
 		{"darwin Program with a bare argv[0]", "darwin", current, plistWith(`<key>Program</key><string>` + current + `</string><key>ProgramArguments</key><array><string>termp</string><string>start</string></array>`), ""},
 		{"darwin environment variable called Program", "darwin", current, plistWith(`<key>ProgramArguments</key><array><string>` + current + `</string></array><key>EnvironmentVariables</key><dict><key>Program</key><string>/opt/other/tool</string></dict>`), ""},
-		// The plist reader trims its target, so termp's own path has to be trimmed too (#962).
+		// White space is part of the file name, in the plist and in termp's own path (#962, #1044).
 		{"darwin file name ending in white space", "darwin", current + " ", plistWith(`<key>ProgramArguments</key><array><string>` + current + ` </string><string>start</string></array>`), ""},
+		// Apple's parser yields the unpadded key as Program; the padded one is another key, unknown to launchd (#1044).
+		{"darwin padded key after Program", "darwin", current, plistWith(`<key>Program</key><string>` + current + `</string><key> Program </key><string>/opt/other/tool</string>`), ""},
+		// The name with the space is a real link, and it leads to termp, as any other link may (#938).
+		{"darwin link whose name ends in white space", "darwin", current, plistWith(`<key>Program</key><string>` + paddedLink + `</string>`), ""},
+		// The same, with the space in termp's own name.
+		{"darwin link to a termp whose name ends in white space", "darwin", paddedLink, plistWith(`<key>Program</key><string>` + current + `</string>`), ""},
+		// The last of two equal keys wins, as in Apple's parser, whatever the first one holds.
+		{"darwin duplicate Program, termp last", "darwin", current, plistWith(`<key>Program</key><string>/opt/other/tool</string><key>Program</key><string>` + current + `</string>`), ""},
+		{"darwin duplicate Program, white space first", "darwin", current, plistWith(`<key>Program</key><string>  </string><key>Program</key><string>` + current + `</string>`), ""},
 		// systemd keeps the white space too, also when it applies a drop-in (#1040).
 		{"linux file name ending in white space", "linux", current + " ", "[Service]\nExecStart=" + systemdEscapeExecArg(current+" ") + " start\n", "[Service]\nRestart=always\n"},
 		// Hand-written (#1040). macOS runs nothing from the first; systemd ignores this white space.
@@ -168,6 +203,9 @@ WantedBy=default.target
 		{"linux continued empty last line", "linux", current, "[Service]\nExecStart=" + systemdEscapeExecArg(current) + " start\n\\", ""},
 	} {
 		t.Run(definition.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && strings.Contains(definition.content+definition.executable, paddedLink) {
+				t.Skip("a file name cannot end in a space here")
+			}
 			path := writeDefinition(t, definition.goos, definition.content)
 			if definition.dropIn != "" {
 				if err := os.Mkdir(path+".d", 0o755); err != nil {

@@ -442,13 +442,18 @@ the user may not read; a hard link then reads as own. Three parts of the compari
 an answer: `EvalSymlinks` already returns clean paths, so the two `filepath.Clean` calls after it do
 nothing; and `NewManager` stores what `filepath.Abs` returns, which is always absolute and clean,
 so the `IsAbs` check and the `Clean` of termp's own path matter only to a caller that builds a
-`Manager` by hand, as the install path tests do. (Trimming a macOS file name of only white space
-leaves a trailing slash, but then both paths are the same folder on disk.)
-The plist reader still trims white space around its target, and termp's own path with
-it. It also trims the keys. Known limit (#1040): Apple's plist parser keeps white space in both, so
-a hand-written plist with a padded `Program` key or a padded path can read as termp's own although
-launchd would look for another program, and a plain `uninstall` then removes it. No test asserts
-that. In a unit file systemd ignores the same white space as termp, around a line, a key and a
+`Manager` by hand, as the install path tests do.
+The plist reader takes keys, the `Program` value and the first `ProgramArguments` entry as Apple's
+parser yields them, with their white space, and compares them with termp's own path as it is
+(#1044; checked with `plutil`, and with real launchd on a macOS CI runner). A padded key is another
+key, which launchd ignores, and a padded path is another file, so such a hand-written plist is
+foreign when what launchd would run is not termp. Until #1044 the reader trimmed all of these. It
+also refused some plists that launchd runs as termp, which are own now: a padded key naming another
+program beside the real key, a link to termp when the link's name or termp's own file name ends in
+white space, and a value of only white space before the `Program` that counts. Of two equal keys
+the last one counts, for the reader as for launchd. The plists of every release still read as own,
+also for a termp whose file name ends in white space.
+In a unit file systemd ignores the same white space as termp, around a line, a key and a
 value (read in the v255 source, not run). A hand-written plist whose program path ends in `/` or `/.` reads as own only when the rest
 of it is the running termp's own path: through a different link to the same file it read as own
 before #938 and needs `--force` now, because such a path cannot be followed on disk. No release
