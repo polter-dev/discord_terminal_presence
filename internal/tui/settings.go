@@ -95,8 +95,8 @@ type Model struct {
 	saved         bool
 	saving        bool
 	savingCfg     config.Config // what the running save writes
-	quitAfterSave bool          // a save-and-quit was confirmed while another save was running
-	quitWaiting   bool          // any other quit waits for the running save; keys but Ctrl+C are ignored
+	quitAfterSave bool          // a confirmed save-and-quit waits until the screen is saved
+	quitWaiting   bool          // any other quit waits for the running save
 	openingURL    bool
 	quitting      bool
 	confirm       *ConfirmDialog
@@ -108,7 +108,6 @@ type Model struct {
 
 type settingsSaveResultMsg struct {
 	err   error
-	quit  bool
 	saved config.Config
 }
 
@@ -203,12 +202,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case settingsSaveResultMsg:
 		m.saving = false
-		quit, waiting := msg.quit || m.quitAfterSave, m.quitWaiting
+		quit, waiting := m.quitAfterSave, m.quitWaiting
 		m.quitAfterSave, m.quitWaiting = false, false
 		if msg.err != nil {
 			m.err = msg.err
 			m.saved = false
 			m.status = ""
+			m.confirm = nil // a quit question must not hide the error
 			return m, nil
 		}
 		m.err = nil
@@ -219,8 +219,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if !reflect.DeepEqual(m.cfg, msg.saved) {
 			m.saved = false
-			m.quitAfterSave = quit
-			return m.resumeSaveAndQuit()
+			if quit {
+				return m.startSave(true)
+			}
+			return m, nil
 		}
 		m.saved = true
 		if quit {
@@ -239,7 +241,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if key, ok := msg.(tea.KeyMsg); ok && m.quitWaiting && key.String() != "ctrl+c" {
+	if key, ok := msg.(tea.KeyMsg); ok && (m.quitWaiting || m.quitAfterSave) && key.String() != "ctrl+c" {
 		return m, nil
 	}
 	if key, ok := msg.(tea.KeyMsg); ok && m.confirm != nil {
@@ -249,7 +251,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if key.String() == "backspace" || key.String() == "esc" {
 			m.confirm = nil
-			return m.resumeSaveAndQuit()
+			return m, nil
 		}
 		if _, visible := m.confirm.Screen(m.width, m.height); !visible {
 			return m, nil
@@ -274,7 +276,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirmAction = rowQuit
 			}
 		}
-		return m.resumeSaveAndQuit()
+		return m, nil
 	}
 	if key, ok := msg.(tea.KeyMsg); ok && m.editing >= 0 {
 		switch key.String() {
@@ -754,16 +756,6 @@ func (m Model) quit() (tea.Model, tea.Cmd) {
 	return m, tea.Quit
 }
 
-// resumeSaveAndQuit starts the save that a confirmed save-and-quit still needs. An open question
-// holds it back, because the answer may be to discard those edits.
-func (m Model) resumeSaveAndQuit() (tea.Model, tea.Cmd) {
-	if m.saving || m.confirm != nil || !m.quitAfterSave {
-		return m, nil
-	}
-	m.quitAfterSave = false
-	return m.startSave(true)
-}
-
 func (m *Model) openDirtyQuitConfirm() {
 	dialog := NewConfirmDialog("Save changes before quitting?", ConfirmYes, m.cfg.UI.AccentColor)
 	m.confirm = &dialog
@@ -829,7 +821,7 @@ func (m Model) pinnedToolLabel() string {
 }
 
 func (m Model) keybindingFooter() string {
-	if m.quitWaiting {
+	if m.quitWaiting || m.quitAfterSave {
 		return fitHint(m.width, "Saving, then quitting…  •  ctrl+c force quit", "Saving, then quitting…\nctrl+c force quit")
 	}
 	var hints []string // longest first
@@ -1034,8 +1026,8 @@ func levenshteinDistance(left, right string) int {
 }
 
 func (m Model) startSave(quit bool) (tea.Model, tea.Cmd) {
+	m.quitAfterSave = quit
 	if m.saving {
-		m.quitAfterSave = m.quitAfterSave || quit
 		return m, nil
 	}
 	m.saving = true
@@ -1050,7 +1042,7 @@ func (m Model) startSave(quit bool) (tea.Model, tea.Cmd) {
 		if save != nil {
 			err = save(cfg)
 		}
-		return settingsSaveResultMsg{err: err, quit: quit, saved: cfg}
+		return settingsSaveResultMsg{err: err, saved: cfg}
 	}
 }
 

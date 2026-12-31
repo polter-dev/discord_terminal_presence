@@ -1149,14 +1149,13 @@ func TestModelSaveResultTracksSavedSnapshot(t *testing.T) {
 			saved = append(saved, cfg)
 			return nil
 		}, nil)
-		updated, cmd := model.startSave(true)
+		updated, cmd := model.startSave(false)
 		model = updated.(Model)
 		result := cmd()
 
 		model = openCategory(t, model, "Global")
 		model.columns[1].cursor = findColumnRow(t, model, 1, rowToggle, "Automatic updates")
-		updated, _ = model.Update(key(" "))
-		model = updated.(Model)
+		model = pressKeys(model, " ", "q", "enter").(Model)
 
 		updated, resave := model.Update(result)
 		model = updated.(Model)
