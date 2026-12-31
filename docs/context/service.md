@@ -36,7 +36,9 @@ these gives `launchctl` a temporary plist with termp's label instead of the path
 real runner. `launchctl bootout gui/<uid>/<label>` needs no plist, but the stop that follows it
 failed in 12 of 80 runs there, against 0 of 80 with a plist. The cause is not confirmed: that it
 returns before the daemon has ended is inferred, and in a later CI run the daemon had already
-exited after 39 of 39 unloads by label. Every other unload still passes the path. "Check 5" in
+exited after 39 of 39 unloads by label. For a job without a plist neither form failed in 85 runs
+(#1012). A job without a plist is unloaded the same way (below);
+every other unload still passes the path. "Check 5" in
 `.github/workflows/macos-launchd.yml` runs all of this against the real `launchctl` with a loaded
 job, each command under a time limit.
 
@@ -94,7 +96,7 @@ action still runs no service-manager command, because it reads `Status()`.
 `DefinitionState()` is the part that needs no service manager. On macOS and Linux it is what
 the definition file says (`definition()`, which `status` builds on): the path, whether a
 definition exists, whether it is termp's own and the reason when it is not, with `Loaded` and
-`Enabled` "unknown" (macOS without a plist: `Loaded` "false", as nothing can be loaded). On
+`Enabled` "unknown", also without a plist on macOS, whose job may still be loaded (#1012). On
 Windows nothing can be known without Task Scheduler, so it returns `ForeignTask` with
 `Unchecked`. `termp status` shows it when the service manager does not answer in time, and
 `termp uninstall --all` decides from it whether a removal would be refused (#830).
@@ -131,6 +133,35 @@ matching `Uninstall`, so the job can still be booted out on a retry (#539).
 macOS and Linux `Uninstall` treat a definition path below something that is not a folder
 (`ENOTDIR`, for example `XDG_CONFIG_HOME` set to a regular file) as not installed, like a missing
 one (#886). Every other `os.Stat` error is still returned.
+On macOS launchd keeps running a loaded job whose plist was deleted by hand, and `KeepAlive`
+restarts its daemon, so a missing plist does not mean that autostart is off (#1012). `Uninstall`
+(forced or not) and `Disable` then ask `launchctl print` (`removeOrphan`). A job that is not loaded
+is the old no-op. Otherwise `unloadOrphan` unloads it through `unloadUnreadable`'s temporary plist
+and believes only `launchctl print` afterwards, for up to 5 seconds, because without the file
+`bootout` by path fails and `unload -w <path>` prints an error but exits 0 with the job loaded.
+When the job stays, or launchd does not say, the action fails and names `launchctl bootout
+gui/<uid>/<label>`. "Could not find domain" (exit 112 on a real runner: nobody is logged in at the
+screen, as over ssh) means that no job can be loaded, but only where there is no plist
+(`orphanState`); any other failure is no answer. Under `sudo` termp asks `gui/0`, which can hold no
+job: `launchctl print` exits 125, "Domain does not support specified action", wherever the job is
+(measured on a macOS runner). For uid 0 only, that answer counts as not loaded without a plist, so
+`sudo termp` acts as it did before #1012. It is therefore still wrong when the job is in the
+user's `gui/<uid>`, or in `system`, where `sudo termp autostart install` puts it: `status` says not
+loaded and `uninstall` reports nothing to remove. What termp should do under `sudo` is an open
+question for the owner (#1027). For any other uid exit 125 is no answer, and a failure message for
+uid 0 names no `bootout` target. No `--force` is needed: the label is termp's own, there is no definition to
+lose, and leaving presence on is the harmful direction. `State.Orphaned` marks such a job, and
+after a successful `Uninstall` or `Disable` that there was one. `StatusContext` and `Enable` ask
+launchd too and explain the state in `Message`; `Enable` changes nothing. The plain `Status()` does
+not ask and reports a missing plist as not loaded, as it does a foreign one. An activating install
+over a missing plist asks first, unloads the old job the same way before it writes anything (an
+unknown answer does not stop an install), and fails with a rollback when launchd does not have the
+new job afterwards. `InstallDefinition` (setup beside a running daemon) only writes the plist.
+"Check 6" in `.github/workflows/macos-launchd.yml` runs this against the real launchd. The
+Linux `Uninstall` and `Disable` return early for a missing unit too, but on a real systemd the daemon
+then ends for good (point 5 of the systemd coverage below).
+Tests set the uid with `Manager.UID`, never through a package variable: the probe that `status`
+leaves behind on a timeout still reads the uid after its test has moved on, which was a data race.
 macOS is the only platform whose activating install unloads the running job before writing
 the new definition (Linux writes the unit before touching systemd; Windows creates the task
 before running it). The plist is now built before that unload, so a build failure leaves the
@@ -190,7 +221,17 @@ Tests isolate the home with `fakeHome`, which sets `HOME` and `USERPROFILE` beca
 `os.UserHomeDir` reads only `USERPROFILE` on Windows. Before #628 it set only `HOME`, so the
 unguarded simulated launchd/systemd tests wrote definitions into the real Windows profile and
 `TestDarwinDisableAndEnableAreIdempotent` passed there without hitting its injected failures;
-`TestFakeHomeRedirectsUserHomeDir` guards the helper. Tests that drive the real `launchctl` or
+`TestFakeHomeRedirectsUserHomeDir` guards the helper.
+**Warning:** since #1012 the macOS autostart commands act on the launchd job by its label even when
+the test's home has no plist, so a test that reached the real `launchctl` could turn off the
+developer's own autostart. Tests must never use the real runner. Every service-manager program is
+started through `ExecCommand` (`ExecRunner`'s only way to start one); the `TestMain` of this package
+and of `cmd/termp`, the only two that use the service layer, replace it with one that panics and
+names the call. A test gives a scripted `Runner` instead (`withoutAutostart` in `cmd/termp` for "not
+installed"). `allowRealCommands` is only for the tests of `ExecRunner` itself (`sh`, `sleep`) and the
+Windows integration test. The guard cannot reach a built termp binary: a test that runs one puts
+stub service managers first on `PATH`.
+Tests that drive the real `launchctl` or
 `systemctl` paths, or rely on Unix permission semantics, still carry `requireGOOS`. Simulated
 Windows rollback tests do not depend on a home directory and continue to run on every OS.
 

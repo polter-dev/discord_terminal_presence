@@ -41,14 +41,18 @@ type contextRunner interface {
 	RunContext(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
+// ExecCommand starts every service-manager program. Tests replace it, because a real
+// launchctl acts on the developer's own job, which has the same label (#1012).
+var ExecCommand = exec.CommandContext
+
 type ExecRunner struct{}
 
 func (ExecRunner) Run(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).CombinedOutput()
+	return ExecCommand(context.Background(), name, args...).CombinedOutput()
 }
 
 func (ExecRunner) RunContext(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := ExecCommand(ctx, name, args...)
 	cmd.WaitDelay = runContextWaitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() != nil {
@@ -64,6 +68,7 @@ type Manager struct {
 	GOOS       string
 	Runner     Runner
 	Executable string
+	UID        string // in launchd's gui/<uid>; "" is the current user's
 }
 
 type State struct {
@@ -77,6 +82,9 @@ type State struct {
 	// Unchecked comes with ForeignTask when the service manager could not be asked,
 	// so that even whether a definition exists is unknown.
 	Unchecked bool
+	// Orphaned: launchd has the job loaded although its plist is gone (macOS, #1012).
+	// From Uninstall and Disable: it had, and they unloaded it.
+	Orphaned bool
 }
 
 func NewManager() Manager {
@@ -272,7 +280,7 @@ func (m Manager) InstallDefinition(exe string, force bool) (State, error) {
 func (m Manager) install(exe string, launch, force bool) (State, error) {
 	switch m.GOOS {
 	case "darwin":
-		return darwinService{runner: m.runner(), executable: exe}.install(exe, launch, force)
+		return darwinService{runner: m.runner(), executable: exe, uid: m.UID}.install(exe, launch, force)
 	case "linux":
 		return linuxService{runner: m.runner(), executable: exe}.install(exe, launch, force)
 	case "windows":
@@ -285,7 +293,7 @@ func (m Manager) install(exe string, launch, force bool) (State, error) {
 func (m Manager) Uninstall(force bool) (State, error) {
 	switch m.GOOS {
 	case "darwin":
-		return darwinService{runner: m.runner(), executable: m.Executable}.Uninstall(force)
+		return darwinService{runner: m.runner(), executable: m.Executable, uid: m.UID}.Uninstall(force)
 	case "linux":
 		return linuxService{runner: m.runner(), executable: m.Executable}.Uninstall(force)
 	case "windows":
@@ -298,7 +306,7 @@ func (m Manager) Uninstall(force bool) (State, error) {
 func (m Manager) Disable() (State, error) {
 	switch m.GOOS {
 	case "darwin":
-		return darwinService{runner: m.runner(), executable: m.Executable}.Disable()
+		return darwinService{runner: m.runner(), executable: m.Executable, uid: m.UID}.Disable()
 	case "linux":
 		return linuxService{runner: m.runner(), executable: m.Executable}.Disable()
 	case "windows":
@@ -311,7 +319,7 @@ func (m Manager) Disable() (State, error) {
 func (m Manager) Enable() (State, error) {
 	switch m.GOOS {
 	case "darwin":
-		return darwinService{runner: m.runner(), executable: m.Executable}.Enable()
+		return darwinService{runner: m.runner(), executable: m.Executable, uid: m.UID}.Enable()
 	case "linux":
 		return linuxService{runner: m.runner(), executable: m.Executable}.Enable()
 	case "windows":
@@ -323,7 +331,7 @@ func (m Manager) Enable() (State, error) {
 
 // Status is what every action decides from. A definition that is not provably
 // termp's own reads as not loaded and not enabled here, without the service manager
-// being asked, so that a refused action runs nothing. StatusContext is the one to show.
+// being asked, so that a refused action runs nothing; so does a missing one on macOS. StatusContext is the one to show.
 func (m Manager) Status() State {
 	return m.status(context.Background(), false)
 }
@@ -344,7 +352,7 @@ func (m Manager) StatusContext(ctx context.Context) State {
 func (m Manager) DefinitionState() State {
 	switch m.GOOS {
 	case "darwin":
-		return darwinService{runner: m.runner(), executable: m.Executable}.definition()
+		return darwinService{runner: m.runner(), executable: m.Executable, uid: m.UID}.definition()
 	case "linux":
 		return linuxService{runner: m.runner(), executable: m.Executable}.definition()
 	case "windows":
@@ -357,7 +365,7 @@ func (m Manager) DefinitionState() State {
 func (m Manager) status(ctx context.Context, live bool) State {
 	switch m.GOOS {
 	case "darwin":
-		return darwinService{runner: m.runner(), executable: m.Executable}.status(ctx, live)
+		return darwinService{runner: m.runner(), executable: m.Executable, uid: m.UID}.status(ctx, live)
 	case "linux":
 		return linuxService{runner: m.runner(), executable: m.Executable}.status(ctx, live)
 	case "windows":

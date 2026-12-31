@@ -430,6 +430,7 @@ func TestStatusNamesNoToolWithInvalidConfig(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(configHome, "termp"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	withoutAutostart(t)
 	world := &fakeDaemonWorld{}
 	world.startTool(101, "claude")
 	restore := newOneShotLister
