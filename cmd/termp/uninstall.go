@@ -378,9 +378,10 @@ func windowsCommandQuote(value string) string {
 }
 
 type uninstallConfirmModel struct {
-	dialog    tui.ConfirmDialog
-	done      bool
-	confirmed bool
+	dialog        tui.ConfirmDialog
+	width, height int
+	done          bool
+	confirmed     bool
 }
 
 func (m uninstallConfirmModel) Init() tea.Cmd {
@@ -388,6 +389,9 @@ func (m uninstallConfirmModel) Init() tea.Cmd {
 }
 
 func (m uninstallConfirmModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		m.width, m.height = size.Width, size.Height
+	}
 	key, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return m, nil
@@ -396,6 +400,9 @@ func (m uninstallConfirmModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "ctrl+c", "esc":
 		m.done = true
 		return m, tea.Quit
+	}
+	if _, visible := m.dialog.Screen(m.width, m.height); !visible {
+		return m, nil
 	}
 	var selected bool
 	m.dialog, selected = m.dialog.Update(key)
@@ -411,7 +418,8 @@ func (m uninstallConfirmModel) View() string {
 	if m.done {
 		return ""
 	}
-	return m.dialog.View()
+	view, _ := m.dialog.Screen(m.width, m.height)
+	return view
 }
 
 func confirmCompleteUninstall(prompt string) (bool, error) {

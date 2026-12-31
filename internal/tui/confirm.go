@@ -106,6 +106,21 @@ func (d ConfirmDialog) fit(view, detail string, height int) string {
 	return strings.Join(append(details, rows...), "\n")
 }
 
+// Screen returns the dialog as a whole screen of its own, fitted to the terminal. When the
+// question and both answers cannot be shown in full it returns a notice and false: no key may
+// then act on the dialog (#861). A size of 0 is unknown and fits.
+func (d ConfirmDialog) Screen(width, height int) (string, bool) {
+	view := d.fit(d.View(), "", height)
+	body, _, _ := strings.Cut(view, d.hint()) // the hint may be cut at the edge
+	if width <= 0 || lipgloss.Width(body) <= width {
+		return view, true
+	}
+	if height > 2 {
+		return d.Screen(width, 2) // the answers are narrower without their borders
+	}
+	return fitHint(width, "terminal too small", "too small"), false
+}
+
 // answers is the two buttons as plain text on one line.
 func (d ConfirmDialog) answers() string {
 	selected := accentButtonStyle(true, d.accentColor).UnsetBorderStyle().UnsetPadding()

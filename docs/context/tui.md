@@ -106,8 +106,10 @@ the terminal it drops the title and the blank rows around the dialog, then the b
 and answers share the line. That line is exactly 40 columns for the longest question, "Are you
 sure you want to exit?", so a longer one needs another layout. The completion path comes last: it
 takes only the rows left, ends in `…` when cut, and is gone at 3 rows or less. Every screen that
-shows a dialog must pass its view through `fit`; setup and settings do. The `termp uninstall
---all` prompt in `cmd/termp` does not track the terminal height and does not.
+shows a dialog must pass its view through `fit`; setup and settings do. `ConfirmDialog.Screen` is
+for a dialog that is the whole screen (`termp uninstall --all`). It adds the width: buttons that are
+too wide lose their borders, and when the question or an answer still does not fit it returns
+"terminal too small" and false, and the caller must then ignore every key but cancel (#861).
 
 The summary's completion result and the setup error go through `renderTerminalLines`, which
 sanitizes and renders each line on its own, because `renderTerminalText` strips newlines and
