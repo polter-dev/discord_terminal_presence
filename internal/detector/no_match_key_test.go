@@ -167,6 +167,13 @@ func TestNoMatchKeyDecidesTheMatch(t *testing.T) {
 	} {
 		programs = append(programs, Process{Name: "python3.12", Exe: python, Argv: argv})
 	}
+	for _, argv := range [][]string{ // a value attached to a flag (#891)
+		{"bun", "-c=bunfig.toml"},
+		{"bun", "-c=bunfig.toml", "claude"},
+		{"bun", "--config=bunfig.toml", "claude"},
+	} {
+		programs = append(programs, Process{Name: "bun", Exe: "/opt/bun", Argv: argv})
+	}
 	programs = append(programs,
 		Process{Name: "python3.12", Exe: "/opt/claude", Argv: []string{"python3"}},
 		Process{Name: "claude", Exe: python, Argv: []string{"python3"}},
