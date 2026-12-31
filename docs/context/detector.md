@@ -120,6 +120,22 @@ Recovery establishes a fresh per-process baseline. Process observations are keye
 by PID and creation time, so starts, exits, and PID reuse cannot mix unrelated
 cumulative CPU totals.
 
+Which mount decides that trust on Linux (#882): `coveringDevptsMount` picks the active
+mount for the device path from `/proc/mounts` across all filesystem types, and only then
+asks whether it is `devpts`. The longest mount point that covers the path (whole
+components) wins; among mounts at the same point the last line wins, because a later mount
+there hides the earlier one. When the active mount is not `devpts`, or its policy is not
+trustworthy, `Atime` returns an error, `AtimeKnown` stays false and the CPU signal above
+decides, failing open without a CPU sample. An unreadable or malformed table withholds
+atime for every terminal in the same way.
+Known limit: a mount added later at a shorter path (`tmpfs` over `/dev` after `/dev/pts`)
+hides `/dev/pts` in the kernel, but the hidden `devpts` is still returned. Line order
+cannot settle it, since RHEL-style systems list the real `/` after `/dev/pts` and hide
+nothing. `/proc/self/mountinfo` parent ids could. The limit fails towards trusting, but it
+is close to unreachable: the resolver only reports devices it finds under `/dev` in its
+own namespace, and a hidden `/dev/pts` has none unless someone creates nodes in the new
+mount. Mounting `devpts` again after it adds a later line, which wins as it should.
+
 The selector keeps a negative match memo (#670): identities that matched no tool on the
 previous scan skip `registry.MatchProcess` on the next one. `noMatchKey` holds every input
 the matcher reads: `Name`, `Exe`, `Argv0` and `Cmdline` as given, plus the first

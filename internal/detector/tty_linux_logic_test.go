@@ -233,3 +233,123 @@ func TestLinuxMountParsingEscapesAndLongestCoveringMount(t *testing.T) {
 		t.Fatal("root mount did not cover absolute path")
 	}
 }
+
+// The mount that is active for the path decides, whatever its type (#882).
+func TestLinuxTTYAtimeUsesActiveMountWhenStacked(t *testing.T) {
+	const (
+		strict   = "devpts /dev/pts devpts rw,strictatime 0 0\n"
+		relatime = "devpts /dev/pts devpts rw,relatime 0 0\n"
+		tmpfs    = "tmpfs /dev/pts tmpfs rw,strictatime 0 0\n"
+		tmpfsDev = "tmpfs /dev tmpfs rw,strictatime 0 0\n"
+	)
+	want := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		mounts   string
+		path     string
+		wantTime bool
+	}{
+		{name: "relatime devpts over strictatime devpts", mounts: strict + relatime, path: "/dev/pts/7"},
+		{name: "strictatime devpts over relatime devpts", mounts: relatime + strict, path: "/dev/pts/7", wantTime: true},
+		{name: "tmpfs over devpts", mounts: strict + tmpfs, path: "/dev/pts/7"},
+		{name: "tmpfs over a devpts subpath", mounts: strict + "tmpfs /dev/pts/sub tmpfs rw 0 0\n", path: "/dev/pts/sub/7"},
+		{name: "beside a covered subpath", mounts: strict + "tmpfs /dev/pts/sub tmpfs rw 0 0\n", path: "/dev/pts/7", wantTime: true},
+		{name: "three mounts ending in strictatime devpts", mounts: relatime + tmpfs + strict, path: "/dev/pts/7", wantTime: true},
+		{name: "three mounts ending in relatime devpts", mounts: strict + tmpfs + relatime, path: "/dev/pts/7"},
+		{name: "duplicate line", mounts: strict + strict, path: "/dev/pts/7", wantTime: true},
+		{name: "devpts over tmpfs at dev", mounts: tmpfsDev + strict, path: "/dev/pts/7", wantTime: true},
+		{name: "dev remounted with its own devpts", mounts: strict + tmpfsDev + relatime, path: "/dev/pts/7"},
+		{name: "similar name is not a cover", mounts: strict + "tmpfs /dev/ptsx tmpfs rw 0 0\n", path: "/dev/pts/7", wantTime: true},
+		{name: "trailing slash", mounts: strict + "tmpfs /dev/pts/ tmpfs rw 0 0\n", path: "/dev/pts/7"},
+		{name: "escaped mount point", mounts: strict + `tmpfs /dev/pts/a\040b\011c\012d\134e tmpfs rw 0 0` + "\n", path: "/dev/pts/a b\tc\nd\\e/7"},
+		{name: "devpts bound elsewhere", mounts: relatime + "devpts /chroot/dev/pts devpts rw,strictatime 0 0\n", path: "/dev/pts/7"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mounts, err := parseLinuxMounts([]byte(test.mounts))
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := linuxTTYAtimeSource{mounts: mounts, stat: func(string) (time.Time, error) { return want, nil }}
+			got, err := source.Atime(test.path)
+			if test.wantTime {
+				if err != nil || !got.Equal(want) {
+					t.Fatalf("Atime() = %s, %v; want %s", got, err, want)
+				}
+			} else if err == nil {
+				t.Fatalf("Atime() = %s; want an error because the active mount is not a trustworthy devpts", got)
+			}
+		})
+	}
+}
+
+// Constructed samples of ordinary systems, not captures. The root line comes
+// after /dev/pts where an initramfs moved it into place, so a later mount at a
+// shorter path does not prove that /dev/pts is hidden.
+func TestLinuxCoveringMountOnOrdinarySystems(t *testing.T) {
+	tests := []struct {
+		name   string
+		mounts string
+		path   string
+		wantOK bool
+	}{
+		{name: "Ubuntu desktop", path: "/dev/pts/0", wantOK: true, mounts: `sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+udev /dev devtmpfs rw,nosuid,relatime,size=8000000k,nr_inodes=2000000,mode=755,inode64 0 0
+devpts /dev/pts devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000 0 0
+tmpfs /run tmpfs rw,nosuid,nodev,noexec,relatime,size=1600000k,mode=755,inode64 0 0
+/dev/nvme0n1p2 / ext4 rw,relatime,errors=remount-ro 0 0
+tmpfs /dev/shm tmpfs rw,nosuid,nodev,inode64 0 0
+hugetlbfs /dev/hugepages hugetlbfs rw,nosuid,nodev,relatime,pagesize=2M 0 0
+mqueue /dev/mqueue mqueue rw,nosuid,nodev,noexec,relatime 0 0
+`},
+		{name: "RHEL server", path: "/dev/pts/0", wantOK: true, mounts: `rootfs / rootfs rw 0 0
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+devtmpfs /dev devtmpfs rw,nosuid,size=4000000k,nr_inodes=1000000,mode=755 0 0
+tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0
+devpts /dev/pts devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000 0 0
+/dev/mapper/rhel-root / xfs rw,relatime,attr2,inode64,noquota 0 0
+`},
+		{name: "Arch desktop", path: "/dev/pts/0", wantOK: true, mounts: `proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+dev /dev devtmpfs rw,nosuid,relatime,size=8000000k,nr_inodes=2000000,mode=755,inode64 0 0
+run /run tmpfs rw,nosuid,nodev,relatime,mode=755,inode64 0 0
+/dev/sda2 / ext4 rw,relatime 0 0
+devpts /dev/pts devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000 0 0
+/dev/sdb1 /media/My\040Disk ext4 rw,relatime 0 0
+`},
+		{name: "WSL2", path: "/dev/pts/0", wantOK: true, mounts: `/dev/sdc / ext4 rw,relatime,discard,errors=remount-ro,data=ordered 0 0
+none /mnt/wsl tmpfs rw,relatime 0 0
+none /dev devtmpfs rw,nosuid,relatime,size=8000000k,nr_inodes=2000000,mode=755 0 0
+devpts /dev/pts devpts rw,nosuid,noexec,noatime,gid=5,mode=620,ptmxmode=000 0 0
+C:\134 /mnt/c 9p rw,noatime,dirsync,aname=drvfs;path=C:\134;uid=1000;gid=1000 0 0
+`},
+		{name: "Docker container", path: "/dev/pts/0", wantOK: true, mounts: `overlay / overlay rw,relatime,lowerdir=/l/A:/l/B,upperdir=/u,workdir=/w 0 0
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+tmpfs /dev tmpfs rw,nosuid,size=65536k,mode=755,inode64 0 0
+devpts /dev/pts devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=666 0 0
+shm /dev/shm tmpfs rw,nosuid,nodev,noexec,relatime,size=65536k,inode64 0 0
+devpts /dev/console devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=666 0 0
+`},
+		{name: "LXC container terminal", path: "/dev/tty1", wantOK: true, mounts: `/dev/sda2 / ext4 rw,relatime 0 0
+none /dev tmpfs rw,relatime,size=492k,mode=755,inode64 0 0
+devpts /dev/pts devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=666,max=1026 0 0
+devpts /dev/ptmx devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=666,max=1026 0 0
+devpts /dev/tty1 devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=666,max=1026 0 0
+`},
+		{name: "virtual console", path: "/dev/tty1", mounts: `/dev/sda2 / ext4 rw,relatime 0 0
+udev /dev devtmpfs rw,nosuid,relatime,mode=755 0 0
+devpts /dev/pts devpts rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000 0 0
+`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mounts, err := parseLinuxMounts([]byte(test.mounts))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := coveringDevptsMount(test.path, mounts); ok != test.wantOK {
+				t.Fatalf("coveringDevptsMount(%q) = %#v, %t; want ok=%t", test.path, got, ok, test.wantOK)
+			}
+		})
+	}
+}
