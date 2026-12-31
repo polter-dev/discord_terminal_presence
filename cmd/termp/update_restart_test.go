@@ -186,6 +186,8 @@ func TestTogglingAutoUpdateRestartsAtMostOnce(t *testing.T) {
 				r.configReloaded()
 				time.Sleep(50 * time.Microsecond)
 			}
+			// The second read has to wait for the first refresh, which writes files (#1004).
+			eventually(t, "a second config read", func() bool { return reads.Load() >= 2 })
 			time.Sleep(100 * time.Millisecond) // a loop would keep reading
 			if got := reads.Load(); got < 2 || got > offReloads+2 {
 				t.Fatalf("config read %d times for %d reloads", got, offReloads)
