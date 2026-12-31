@@ -22,9 +22,9 @@ func TestQueryTmuxPanesIsBoundedWhenChildHoldsOutput(t *testing.T) {
 	t.Setenv("PATH", dir)
 
 	start := time.Now()
-	snapshot := queryTmuxPanes()
+	snapshot := new(tmuxClient).queryPanes()
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
-		t.Fatalf("queryTmuxPanes returned after %s, want it bounded near %s", elapsed, 2*tmuxQueryTimeout)
+		t.Fatalf("queryPanes returned after %s, want it bounded near %s", elapsed, 2*tmuxQueryTimeout)
 	}
 	if detached, matched := snapshot.Detached("/dev/pts/1"); detached || matched {
 		t.Fatalf("timed-out tmux result = (%t, %t), want unknown (false, false)", detached, matched)
@@ -118,8 +118,9 @@ func TestLazyTmuxSnapshotIsScopedToOneScan(t *testing.T) {
 
 func TestLazyTmuxSnapshotPreservesMissingTmuxBehavior(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	eager := queryTmuxPanes()
-	lazy := &lazyTmuxPanes{query: queryTmuxPanes}
+	setTmuxFolders(t)
+	eager := new(tmuxClient).queryPanes()
+	lazy := &lazyTmuxPanes{query: new(tmuxClient).queryPanes}
 
 	wantDetached, wantMatched := eager.Detached("/dev/pts/1")
 	gotDetached, gotMatched := lazy.Detached("/dev/pts/1")

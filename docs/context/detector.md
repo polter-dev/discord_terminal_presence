@@ -163,6 +163,21 @@ The deadline alone was not enough: the tmux client passes its stdout to the serv
 server that has stopped responding keeps the pipe open after the client is killed, and the
 scan blocked until the server recovered. A timed-out query is an unknown snapshot too.
 
+The query must work with whatever environment started the daemon (#890). launchd gives it
+`PATH=/usr/bin:/bin:/usr/sbin:/sbin` and no `LANG`, and each of the two made the snapshot unknown, so
+a tool in a detached session stayed published. `tmuxClient` therefore looks on `PATH` first and then
+in `tmuxFolders`: `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin` (MacPorts) on macOS, and
+`/home/linuxbrew/.linuxbrew/bin` on Linux. The daemon runs what it finds there, so a folder belongs
+on the list only if it is absolute and takes administrator rights to create; home-relative folders
+and per-user Nix profiles are left out. The path is remembered by the lister and checked before each
+query; while no tmux is found, each query looks again, so one installed later is picked up without a
+restart. The server's own executable path is not used: it would mean running a path read from the
+process list, and Homebrew deletes that file when it upgrades tmux under a running server.
+For a client without a UTF-8 locale tmux 2.2 and later prints `_` for everything except printable
+ASCII, so the format is `#{session_attached} #{pane_tty}` with a space, not a tab, and the count
+first so that the path may hold any character except a line break. `list-panes` never starts a
+server. Tests that need tmux to be absent must also empty `tmuxFolders` (`setTmuxFolders`).
+
 When one tool has multiple eligible processes, the selector keeps the current
 representative unless the same challenger has a clear per-process CPU or recent
 terminal-activity advantage for two consecutive scans. With no distinguishing

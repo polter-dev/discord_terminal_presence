@@ -32,6 +32,8 @@ type GopsutilLister struct {
 	atimeOnce sync.Once
 	atime     TTYAtimeSource
 
+	tmux tmuxClient
+
 	episodesMu sync.RWMutex
 	episodes   *EpisodeStore
 }
@@ -76,7 +78,7 @@ func (l *GopsutilLister) NewScanProcessEnricher() ProcessEnricher {
 	enricher := &presenceProcessEnricher{
 		base:     l,
 		resolver: newSystemTTYResolver(),
-		tmux:     &lazyTmuxPanes{query: queryTmuxPanes},
+		tmux:     &lazyTmuxPanes{query: l.tmux.queryPanes},
 		atime:    l.ttyAtimeSource(),
 		owner:    newSystemOwnerResolver(),
 	}
