@@ -106,11 +106,12 @@ func Sanitize(value string) string {
 func stripANSIWithBoundedSequences(value string) string {
 	var bounded strings.Builder
 	bounded.Grow(len(value))
+	aborted := len(value) + 1 // no scan aborted yet
 
 	for len(value) > 0 {
 		if introducerLen := stringSequenceIntroducerLen(value); introducerLen > 0 {
 			payload := value[introducerLen:]
-			terminator, terminated := stringSequenceTerminator(payload, true)
+			terminator, terminated := stringSequenceTerminator(payload, true, &aborted)
 			if terminated {
 				value = payload[terminator:]
 			} else {
@@ -153,6 +154,9 @@ func stripANSI(value string) string {
 	var stripped strings.Builder
 	stripped.Grow(len(value))
 
+	// A BEL ends only an OSC, so an abort of another string says nothing about the next OSC.
+	aborted := len(value) + 1 // no scan aborted yet
+	oscAborted := aborted
 	state := parser.GroundState
 	for len(value) > 0 {
 		next, action := parser.Table.Transition(state, value[0])
@@ -160,7 +164,11 @@ func stripANSI(value string) string {
 		switch next {
 		case parser.DcsEntryState, parser.OscStringState, parser.SosStringState, parser.PmStringState, parser.ApcStringState:
 			// Without a terminator only the introducer goes; the payload is read as text.
-			if n, terminated := stringSequenceTerminator(value[1:], next == parser.OscStringState); terminated {
+			bel, abort := false, &aborted
+			if next == parser.OscStringState {
+				bel, abort = true, &oscAborted
+			}
+			if n, terminated := stringSequenceTerminator(value[1:], bel, abort); terminated {
 				size += n
 				stripped.WriteString(ansi.Strip("\x1b" + value[:size]))
 			}
@@ -210,7 +218,22 @@ func stringSequenceIntroducerLen(value string) int {
 // stringSequenceTerminator returns the number of payload bytes through a
 // legitimate ST terminator, or BEL if bel is set. ESC not followed by '\', CAN,
 // SUB, and end-of-input abort the sequence.
-func stringSequenceTerminator(payload string, bel bool) (n int, terminated bool) {
+//
+// aborted carries the last abort between calls on successive suffixes of one text with
+// the same bel, as the number of bytes left there. Text before it is not scanned again,
+// which keeps the total cost linear (#989).
+func stringSequenceTerminator(payload string, bel bool, aborted *int) (n int, terminated bool) {
+	if len(payload) >= *aborted {
+		// The payload can start inside a rune the earlier scan stepped over. Only the rest
+		// of that rune, at most three continuation bytes, reads differently now.
+		for i := 0; i < min(len(payload), utf8.UTFMax-1) && !utf8.RuneStart(payload[i]); i++ {
+			if payload[i] == ansi.ST {
+				return i + 1, true
+			}
+		}
+		return 0, false
+	}
+
 	// Advancing by utf8.DecodeRuneInString's size keeps the ansi.ST byte
 	// comparison safe from UTF-8 continuation bytes that equal 0x9C.
 	for offset := 0; offset < len(payload); {
@@ -225,8 +248,10 @@ func stringSequenceTerminator(payload string, bel bool) (n int, terminated bool)
 			if offset+1 < len(payload) && payload[offset+1] == '\\' {
 				return offset + 2, true
 			}
+			*aborted = len(payload) - offset
 			return 0, false
 		case ansi.CAN, ansi.SUB:
+			*aborted = len(payload) - offset
 			return 0, false
 		}
 
@@ -234,6 +259,7 @@ func stringSequenceTerminator(payload string, bel bool) (n int, terminated bool)
 		offset += size
 	}
 
+	*aborted = 0
 	return 0, false
 }
 

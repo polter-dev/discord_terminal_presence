@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -63,6 +64,31 @@ func TestTerminalLog(t *testing.T) {
 	if got, want := output.String(), "termp: naïve 漢字 👩‍👩‍👧 trailing \ntermp: remove /a ; FORGED: no\n"; got != want {
 		t.Fatalf("log = %q, want %q", got, want)
 	}
+}
+
+// TestInvalidFlagCostIsLinear pins #989 where a user meets it: 16 times the hostile flag
+// costs about 16 times the time, not 256 times. The limit of 80 is for a loaded machine.
+func TestInvalidFlagCostIsLinear(t *testing.T) {
+	perCall := func(size int) time.Duration {
+		args := []string{"-" + strings.Repeat("\x9d", size)}
+		calls, start := 0, time.Now()
+		for time.Since(start) < 20*time.Millisecond { // longer than a coarse clock's tick
+			fs := flag.NewFlagSet("status", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			if err := parseCommandFlags(fs, args); !errors.Is(err, errCommandUsage) {
+				t.Fatalf("parseCommandFlags error = %v, want errCommandUsage", err)
+			}
+			calls++
+		}
+		return time.Since(start) / time.Duration(calls)
+	}
+	var short, long time.Duration
+	for range 3 { // one quiet attempt is enough
+		if short, long = perCall(2048), perCall(16*2048); long < 80*short {
+			return
+		}
+	}
+	t.Errorf("a flag of 2 KB takes %v, one of 32 KB takes %v", short, long)
 }
 
 // captureTerminal runs fn with stdout, stderr and the logger set up as main does, and
