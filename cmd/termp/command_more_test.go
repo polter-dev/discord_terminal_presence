@@ -1042,10 +1042,10 @@ func findShell(t *testing.T, shell string) string {
 }
 
 // buildTermp builds termp into a folder of its own and returns that folder.
-func buildTermp(t *testing.T) string {
+func buildTermp(t *testing.T, flags ...string) string {
 	t.Helper()
 	bin := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(bin, "termp"), ".")
+	build := exec.Command("go", slices.Concat([]string{"build", "-o", filepath.Join(bin, "termp")}, flags, []string{"."})...)
 	build.Env = append(hostEnviron, "GOFLAGS=-buildvcs=false")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build termp: %v\n%s", err, out)

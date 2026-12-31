@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // hostEnviron is the environment before TestMain redirects it, for tests that
@@ -77,6 +79,19 @@ func TestMain(m *testing.M) {
 	startDetachedProcess = func(*exec.Cmd) error { return refused }
 	execDaemon = func(string, []string, []string) error { return refused }
 	hostEnviron = os.Environ()
+	// A test binary started by a test ends with its parent, which may be killed
+	// before it can clean up (#901). On Windows the parent id never changes.
+	if parent := os.Getenv("TERMP_TEST_PARENT"); parent != "" {
+		go func() {
+			for strconv.Itoa(os.Getppid()) == parent {
+				time.Sleep(100 * time.Millisecond)
+			}
+			os.Exit(1)
+		}()
+	}
+	if err := os.Setenv("TERMP_TEST_PARENT", strconv.Itoa(os.Getpid())); err != nil {
+		panic(err)
+	}
 	// A test binary started by a test makes its tree inside its parent's, because
 	// a helper that is killed, panics or calls os.Exit never removes its own (#875).
 	testRoot, err := os.MkdirTemp(os.Getenv("TERMP_TEST_ROOT"), "termp-test-cache")

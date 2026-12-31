@@ -1117,6 +1117,26 @@ test runs. `spawn_guard_test.go` covers all three; its checks run in an order th
 nothing if a refusal is missing. Keep that order, and never mutate these guards on a
 development machine.
 
+**No termp process a `cmd/termp` test starts outlives the test binary (#901).** A timeout panic,
+SIGTERM or SIGKILL skips every `t.Cleanup`, so a test must not rely on it alone.
+- A real daemon (`TestDaemonSurvivesHomebrewUpgrade`, `TestInstalledUpdateRestartsTheRealDaemon`)
+  is built with `lifelineTag`, which adds `daemon_lifeline.go`: the process exits when the pipe
+  on descriptor 3 closes. The test binary holds the only write end (`lifeline(t)`, passed as
+  `ExtraFiles`), and the descriptor survives both the detached launch and the in-place exec. A
+  tagged build without the pipe refuses to run. Releases are built without the tag, so the code
+  is not in them, and no environment variable or config turns it on. A new test that starts a
+  daemon must do the same.
+- A helper that is the test binary itself exits when its parent id is no longer
+  `TERMP_TEST_PARENT` (`TestMain`; checked every 100 ms). On Windows the parent id never
+  changes, so this does nothing there.
+- A stand-in program (`/bin/cat`, the built `unrelated`) reads a stdin pipe until it closes.
+
+The interactive shells of the completion tests are not covered: they end when their script does.
+
+`TestNoDaemonOutlivesAKilledTestBinary` kills a second test binary with SIGKILL while each kind
+of daemon runs, the replaced one included. It is Unix only, like the tests it covers. The
+`cmd/termpw` test's stand-in daemon on Windows is bounded by its own two-minute sleep instead.
+
 The #590 call-site audit found three direct test references: the start test in
 `command_more_test.go` injects `XDG_RUNTIME_DIR`, the PID-path test in `main_test.go`
 injects the runtime/cache/home inputs, and `stop_darwin_test.go` injects both HOME and
