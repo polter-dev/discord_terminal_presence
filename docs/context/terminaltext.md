@@ -94,6 +94,12 @@ The first uses Charm's decoder. The second, `stripANSI`, follows the transition 
 byte exposed by a truncated rune. Until #908 the second pass was `ansi.Strip` itself,
 which dropped everything after such an introducer, including the reason in an error
 message. Do not put a plain `ansi.Strip` back over text that is not bounded.
+Both passes take linear time (#989). The search for a terminator remembers where the last
+one was aborted, so an introducer before that point does not scan the tail again; until
+then 100 KB of raw `0x9d` took about 13 seconds. Two details keep the output the same as
+a full scan. A search that starts inside a rune first reads the rest of that rune (at most
+three bytes), because an `0x9c` there is ST for this search and part of a rune for the
+earlier one. In the second pass OSC has its own memory, because BEL ends only an OSC.
 Two limits remain, because the sanitizer cannot see where untrusted text ends. A
 non-string sequence left open at the end of a value takes the few bytes that complete it
 (`ESC [` followed by `: b`). A string opened in one value and terminated in a later one is
