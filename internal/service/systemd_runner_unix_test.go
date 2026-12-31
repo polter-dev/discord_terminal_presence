@@ -1,0 +1,207 @@
+//go:build unix
+
+package service
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// systemdRunner answers like a real `systemctl --user` whose unit is at path (#1030). The texts,
+// the exit statuses and what is left after each call were measured on Ubuntu runners with
+// systemd 255 and 259. Its enablement link is a real link beside the unit.
+type systemdRunner struct {
+	recordingRunner
+	version int
+	path    string
+	running bool
+	stuck   bool // the daemon cannot be stopped
+}
+
+func newSystemdRunner(t *testing.T, version int, path string, running, enabled bool) *systemdRunner {
+	t.Helper()
+	r := &systemdRunner{version: version, path: path, running: running}
+	if enabled {
+		r.enable()
+	}
+	return r
+}
+
+func (r *systemdRunner) link() string {
+	return filepath.Join(filepath.Dir(r.path), "default.target.wants", ServiceName)
+}
+
+func (r *systemdRunner) enabled() bool {
+	_, err := os.Lstat(r.link())
+	return err == nil
+}
+
+func (r *systemdRunner) enable() {
+	_ = os.MkdirAll(filepath.Dir(r.link()), 0o755)
+	_ = os.Symlink(r.path, r.link())
+}
+
+// unreadable is systemd's error for the unit, "" when it can be read.
+func (r *systemdRunner) unreadable() string {
+	item, err := os.Lstat(r.path)
+	if err != nil {
+		return "does not exist"
+	}
+	info, err := os.Stat(r.path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "does not exist"
+	case err != nil:
+		return err.Error()
+	case info.IsDir():
+		return "File " + ServiceName + ": Is a directory"
+	case info.Mode()&os.ModeSocket != 0:
+		return "File " + ServiceName + ": No such device or address"
+	case !info.Mode().IsRegular():
+		return "" // the null device; a pipe blocks the real systemd (#1031), which this does not show
+	}
+	if file, err := os.Open(r.path); err == nil {
+		_ = file.Close()
+		return ""
+	}
+	if item.Mode()&os.ModeSymlink != 0 {
+		return "Access denied"
+	}
+	return "does not exist"
+}
+
+func (r *systemdRunner) Run(name string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+	answer := func(code int, text string) ([]byte, error) {
+		if code == 0 {
+			return []byte(text), nil
+		}
+		return []byte(text), simulatedExitError{code: code}
+	}
+	stop := func() ([]byte, error) {
+		if r.stuck {
+			return answer(1, "Failed to stop "+ServiceName+": Connection timed out\n")
+		}
+		if !r.running {
+			return answer(5, "Failed to stop "+ServiceName+": Unit "+ServiceName+" not loaded.\n")
+		}
+		r.running = false
+		return answer(0, "")
+	}
+	unreadable := r.unreadable()
+	switch strings.Join(args[1:], " ") {
+	case "disable --now " + ServiceName:
+		if unreadable == "does not exist" {
+			if r.version < 256 {
+				return answer(1, "Failed to disable unit: Unit file "+ServiceName+" does not exist.\n")
+			}
+			if !r.enabled() {
+				return answer(1, "Failed to disable unit: Unit "+ServiceName+" does not exist\n")
+			}
+		} else if unreadable != "" {
+			return answer(1, "Failed to disable unit: "+unreadable+"\n")
+		}
+		if target, _ := os.Readlink(r.path); target == os.DevNull {
+			_, _ = stop() // a masked unit: the enablement link stays
+			return answer(0, "Unit "+r.path+" is masked, ignoring.\n")
+		}
+		if err := os.Remove(r.link()); errors.Is(err, fs.ErrPermission) {
+			return answer(1, "Failed to disable unit: Access denied\n")
+		}
+		if _, err := os.ReadDir(r.path + ".d"); errors.Is(err, fs.ErrPermission) && unreadable == "" {
+			if info, _ := os.Lstat(r.path + ".d"); info.IsDir() { // a link to such a folder does no harm
+				return answer(1, "Failed to disable unit: Access denied\n")
+			}
+		}
+		if unreadable == "" && !r.running {
+			return answer(0, "")
+		}
+		return stop()
+	case "stop " + ServiceName:
+		return stop()
+	case "enable --now " + ServiceName, "enable " + ServiceName:
+		if unreadable != "" {
+			return answer(1, "Failed to enable unit: "+unreadable+"\n")
+		}
+		r.enable()
+		r.running = r.running || args[2] == "--now"
+	case "is-active " + ServiceName:
+		if r.running {
+			return answer(0, "active\n")
+		}
+		return answer(3, "inactive\n")
+	case "is-enabled " + ServiceName:
+		switch {
+		case unreadable == "does not exist":
+			return answer(4, "not-found\n")
+		case unreadable != "":
+			return answer(1, "Failed to get unit file state for "+ServiceName+": "+unreadable+"\n")
+		case r.enabled():
+			return answer(0, "enabled\n")
+		}
+		return answer(1, "disabled\n")
+	}
+	return answer(0, "")
+}
+
+// checkOff fails the test unless the daemon has ended and nothing starts it at login.
+func (r *systemdRunner) checkOff(t *testing.T) {
+	t.Helper()
+	if r.running || r.enabled() {
+		t.Errorf("daemon running: %t, enablement link left: %t; want neither; calls = %q", r.running, r.enabled(), r.calls)
+	}
+}
+
+// #1030: a forced uninstall must not report success, or remove the definition, while the service is on.
+func TestSystemdForcedUninstallFailsWhileServiceIsOn(t *testing.T) {
+	for kind, create := range map[string]func(path string) error{
+		"empty folder":            func(path string) error { return os.Mkdir(path, 0o755) },
+		"link to the null device": func(path string) error { return os.Symlink(os.DevNull, path) }, // disable exits 0
+	} {
+		for name, test := range map[string]struct {
+			breakIt func(t *testing.T, r *systemdRunner)
+			want    string
+			running bool
+		}{
+			"daemon cannot be stopped": {func(_ *testing.T, r *systemdRunner) { r.stuck = true },
+				`(systemctl is-active says "active"); run ` + "`systemctl --user stop termp.service` and try again", true},
+			"link cannot be removed": {func(t *testing.T, r *systemdRunner) {
+				folder := filepath.Dir(r.link())
+				t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+				if err := os.Chmod(folder, 0o555); err != nil {
+					t.Fatal(err)
+				}
+				if syscall.Geteuid() == 0 {
+					t.Skip("root may change any folder")
+				}
+			}, "the daemon is stopped, but would start again at login: remove ", false},
+		} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				path := writeDefinition(t, "linux", "")
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := create(path); err != nil {
+					t.Fatal(err)
+				}
+				runner := newSystemdRunner(t, 259, path, true, true)
+				test.breakIt(t, runner)
+				_, err := Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}.Uninstall(true)
+				if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "<nil>") {
+					t.Errorf("Uninstall(force) error = %v, want one with %q", err, test.want)
+				}
+				if _, err := os.Lstat(path); err != nil {
+					t.Errorf("definition removed while the service is on: %v", err)
+				}
+				if runner.running != test.running || !runner.enabled() {
+					t.Errorf("daemon running: %t, enabled: %t", runner.running, runner.enabled())
+				}
+			})
+		}
+	}
+}
