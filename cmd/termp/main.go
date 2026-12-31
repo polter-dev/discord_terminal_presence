@@ -733,7 +733,8 @@ func completionScript(shell string) (string, error) {
 # Enable in the current session: eval "$(termp completion bash)"
 # Or install permanently: termp completion bash > ~/.local/share/bash-completion/completions/termp
 _termp_complete() {
-  local cur="${COMP_WORDS[COMP_CWORD]}"
+  local cur="${COMP_LINE:0:COMP_POINT}"
+  cur="${cur##*[[:space:]]}" # COMP_WORDS has the whole word, also after the cursor
   local command=""
   local i
 
@@ -751,7 +752,7 @@ _termp_complete() {
 
   case "$command" in
     config)
-      if [[ " ${COMP_WORDS[*]} " == *" init "* ]]; then
+      if [[ " ${COMP_WORDS[*]:0:COMP_CWORD} " == *" init "* ]]; then
         COMPREPLY=( $(compgen -W "--force --verbose -v --help -h" -- "$cur") )
       else
         COMPREPLY=( $(compgen -W "init --help -h" -- "$cur") )
@@ -817,7 +818,7 @@ complete -F _termp_complete termp
 # Or install permanently: termp completion zsh > ${fpath[1]}/_termp
 _termp() {
   local command word
-  for word in $words[2,-1]; do
+  for word in $words[2,CURRENT-1]; do
     case $word in
       ` + strings.ReplaceAll(commands, " ", "|") + `) command=$word; break ;;
     esac
@@ -826,7 +827,7 @@ _termp() {
   if [[ -n $command ]]; then
     case $command in
       config)
-        if [[ " ${words[*]} " == *" init "* ]]; then
+        if [[ " ${words[1,CURRENT-1]} " == *" init "* ]]; then
           compadd -- --force --verbose -v --help -h
         else
           compadd -- init --help -h

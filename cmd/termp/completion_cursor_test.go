@@ -1,0 +1,250 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/completioninstall"
+)
+
+// cursorLine is a command line with the cursor between before and after.
+type cursorLine struct{ before, after string }
+
+// tabResult is what TAB offers and the line it leaves.
+type tabResult struct {
+	options []string
+	line    string
+}
+
+// The prompt counts the lines, so the driver knows when the shell is ready for the next one.
+// Enter records the last TAB. In zsh it does not run the line; in bash termp is a function.
+const (
+	bashRecord = `
+HISTCONTROL= HISTTIMEFORMAT= N=0 PS1='@$N@ '
+offers() { _termp_complete "$@"; OFFERED=("${COMPREPLY[@]}"); }
+complete -F offers termp
+termp() { { echo "${OFFERED[*]}"; history 1; } >> ~/tabs; OFFERED=(); N=$((N+1)); }
+`
+	zshRecord = `
+bindkey -e; setopt promptsubst; N=0 PS1='@$N@ '
+compadd() { local -a hits; builtin compadd -O hits "$@"; OFFERED+=($hits); builtin compadd "$@" }
+report() { print -r -- "$OFFERED" >> ~/tabs; print -r -- "$BUFFER" >> ~/tabs; OFFERED=(); BUFFER=; (( ++N )); zle accept-line }
+zle -N report; bindkey '^M' report
+`
+	fishRecord = `
+set -g N 0
+function fish_greeting; end
+function fish_prompt; echo -n "@$N@ "; end
+function report; echo >> ~/tabs; commandline >> ~/tabs; set N (math $N + 1); commandline -r ''; commandline -f execute; end
+bind \r report
+`
+	driveTerminal = `
+zmodload zsh/zpty && zpty tab "$1" || exit 1
+N=0
+while IFS= read -r keys; do
+  zpty -r tab out "*@$((N++))@" || exit 1
+  zpty -w -n tab "$keys"
+done < ~/keys
+zpty -r tab out "*@$N@"
+`
+)
+
+var historyNumber = regexp.MustCompile(`^ *\d+  `)
+
+// pressTabs starts one interactive shell on a terminal, loads the script the way name says,
+// and presses TAB once on each line. For fish it does not record the options.
+func pressTabs(t *testing.T, name string, lines []cursorLine) map[cursorLine]tabResult {
+	t.Helper()
+	shell, _, _ := strings.Cut(name, " ")
+	path, zsh := findShell(t, shell), findShell(t, "zsh") // zsh also gives the others a terminal
+	bin, home := buildTermp(t), t.TempDir()
+	script, err := completionScript("zsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := completioninstall.Install("zsh", script, func() (string, error) { return home, nil }); err != nil {
+		t.Fatal(err)
+	}
+	startup := map[string]string{
+		"bash live":  "eval \"$(termp completion bash)\"\n" + bashRecord,
+		"fish live":  "termp completion fish | source\n" + fishRecord,
+		"zsh fpath":  zshFromFpath + zshRecord,
+		"zsh source": zshFromSource + zshRecord,
+	}[name]
+	arguments := map[string]string{
+		"bash": " --noprofile --rcfile ~/.zshrc -i",
+		"fish": " --init-command 'source ~/.zshrc' -i",
+		"zsh":  " -d -i",
+	}[shell]
+	version, _ := exec.Command(path, "--version").Output()
+	t.Logf("%s", strings.SplitN(string(version), "\n", 2)[0])
+	var keys strings.Builder
+	for _, l := range lines {
+		// Ctrl-B moves the cursor back over the text after it.
+		keys.WriteString(l.before + l.after + strings.Repeat("\x02", len(l.after)) + "\t\r\n")
+	}
+	for file, content := range map[string]string{".zshrc": startup, "keys": keys.String()} {
+		if err := os.WriteFile(filepath.Join(home, file), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	command := exec.CommandContext(ctx, zsh, "-f", "-c", driveTerminal, "zsh", path+arguments)
+	command.WaitDelay = time.Second
+	command.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"HOME=" + home, "ZDOTDIR=" + home, "TERM=dumb"}
+	out, runErr := command.CombinedOutput()
+	recorded, err := os.ReadFile(filepath.Join(home, "tabs"))
+	records := strings.Split(strings.TrimSuffix(string(recorded), "\n"), "\n")
+	if runErr != nil || err != nil || len(records) != 2*len(lines) {
+		t.Fatalf("%s recorded %d of %d lines: %v, %v\n%q", name, len(records)/2, len(lines), runErr, err, out)
+	}
+	results := make(map[cursorLine]tabResult)
+	for i, l := range lines {
+		options := strings.Fields(records[2*i])
+		slices.Sort(options)
+		line := records[2*i+1]
+		if shell == "bash" {
+			line = historyNumber.ReplaceAllString(line, "")
+		}
+		results[l] = tabResult{slices.Compact(options), line}
+	}
+	return results
+}
+
+// checkEveryCursor presses TAB at every position of every table line. The text after the
+// cursor must not change what is offered, and must follow the completed word unchanged.
+func checkEveryCursor(t *testing.T, name string) {
+	word := regexp.MustCompile(`\S+`)
+	// expected maps each position to the same line without the text after the cursor.
+	expected := make(map[cursorLine]cursorLine)
+	var lines []cursorLine
+	add := func(l, alone cursorLine) {
+		if _, ok := expected[l]; !ok {
+			expected[l] = alone
+			lines = append(lines, l)
+		}
+	}
+	for _, tt := range completionTable {
+		line := strings.Join(strings.Fields("termp "+tt.before+" "+tt.after), " ")
+		for _, span := range word.FindAllStringIndex(line, -1)[1:] {
+			start, end := span[0], span[1]
+			gap := cursorLine{line[:start], " " + line[start:]}
+			add(gap, cursorLine{gap.before, ""})
+			for i := start; i <= end; i++ {
+				alone := cursorLine{line[:i], ""}
+				if name != "bash live" {
+					alone.before = line[:end] // zsh completes a word from its end, wherever the cursor is in it
+				}
+				add(cursorLine{line[:i], line[i:]}, alone)
+			}
+		}
+	}
+	positions := len(lines)
+	for _, l := range slices.Clone(lines) {
+		add(expected[l], expected[l])
+	}
+
+	results := pressTabs(t, name, lines)
+	differ := 0
+	for _, l := range lines {
+		got, alone := results[l], results[expected[l]]
+		after := (l.before + l.after)[len(expected[l].before):]
+		want := alone.line + after
+		if name == "bash live" && alone.line != l.before && after != "" {
+			want = strings.TrimSuffix(alone.line, " ") + after // bash adds the space only at the end of the line
+		}
+		if !slices.Equal(got.options, alone.options) || got.line != want {
+			differ++
+			t.Errorf("%s[TAB]%s: offers %q and leaves %q, want %q and %q", l.before, l.after,
+				got.options, got.line, alone.options, want)
+		}
+	}
+	t.Logf("%s: %d of %d cursor positions differ", name, differ, positions)
+}
+
+// Words at or after the cursor must not decide what is offered (#834), and bash must not
+// insert the word after the cursor a second time (#821).
+var cursorTable = []struct{ before, after, bash, zsh string }{
+	{"termp --f", " install", "termp --f install", "termp --f install"},
+	{"termp start", "", "termp start ", "termp start "},
+	{"termp ", "install", "termp install", "termp install "},
+	{"termp ", " install", "termp  install", "termp  install"},
+	{"termp config --f", " init", "termp config --f init", "termp config --f init"},
+	{"termp config init", "", "termp config init ", "termp config init "},
+	{"termp config ini", "", "termp config init ", "termp config init "},
+	{"termp config ", " init", "termp config  init", "termp config  init"},
+	{"termp config ", "init", "termp config init", "termp config init "},
+	{"termp config init --f", "=true", "termp config init --force=true", "termp config init --f=true"},
+	{"termp config init --force=", "", "termp config init --force=", "termp config init --force="},
+	{"termp config init --force=", "true", "termp config init --force=true", "termp config init --force=true"},
+	{"termp config:in", "", "termp config:in", "termp config:in"},
+	{"termp completion ", "bash", "termp completion bash", "termp completion bash "},
+	{"termp completion ", " bash", "termp completion  bash", "termp completion  bash"},
+	{"termp autostart ", "status", "termp autostart status", "termp autostart status "},
+	{"termp autostart sta", "tus", "termp autostart statustus", "termp autostart status "},
+}
+
+func checkCursorTable(t *testing.T, name string) {
+	var lines []cursorLine
+	for _, tt := range cursorTable {
+		lines = append(lines, cursorLine{tt.before, tt.after})
+	}
+	results := pressTabs(t, name, lines)
+	for _, tt := range cursorTable {
+		want := tt.zsh
+		if name == "bash live" {
+			want = tt.bash
+		}
+		got := results[cursorLine{tt.before, tt.after}]
+		t.Logf("%s[TAB]%s: offers %q, leaves %q", tt.before, tt.after, got.options, got.line)
+		if got.line != want {
+			t.Errorf("%s[TAB]%s: leaves %q, want %q", tt.before, tt.after, got.line, want)
+		}
+	}
+}
+
+// checkFishCursor shows that fish itself hides the words after the cursor from the script.
+func checkFishCursor(t *testing.T) {
+	want := map[cursorLine]string{
+		{"termp --f", " install"}:                "termp --f install",
+		{"termp config --f", " init"}:            "termp config --f init",
+		{"termp config ini", " --force"}:         "termp config init --force",
+		{"termp config init --fo", " --verbose"}: "termp config init --force --verbose",
+	}
+	for l, got := range pressTabs(t, "fish live", slices.Collect(maps.Keys(want))) {
+		t.Logf("%s[TAB]%s: leaves %q", l.before, l.after, got.line)
+		if strings.Join(strings.Fields(got.line), " ") != want[l] {
+			t.Errorf("%s[TAB]%s: leaves %q, want %q", l.before, l.after, got.line, want[l])
+		}
+	}
+}
+
+// Every word the table expects after a command must get past the command's own parser.
+func TestCompletionTableMatchesTheParser(t *testing.T) {
+	previous := verbose
+	t.Cleanup(func() { verbose = previous })
+	for _, tt := range completionTable {
+		before := strings.Fields(tt.before)
+		if len(before) == 0 {
+			continue
+		}
+		for _, word := range strings.Fields(tt.want) {
+			// -h stops every command during flag parsing, so nothing runs.
+			args := append(slices.Clone(before[1:]), word, "-h")
+			if err := dispatchCommand(before[0], args); err != nil {
+				t.Errorf("termp %s: %v", fmt.Sprint(before[0], args), err)
+			}
+		}
+	}
+}
