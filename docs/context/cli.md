@@ -1185,14 +1185,26 @@ The interactive shells of the completion tests are not covered: they end when th
 of daemon runs, the replaced one included. It is Unix only, like the tests it covers. The
 `cmd/termpw` test's stand-in daemon on Windows is bounded by its own two-minute sleep instead.
 
-**A child process a test waits for has a deadline (#972).** `TestDaemonLogFileIsSanitized` once hung on
-Windows CI for the whole package timeout, cause unknown, with nothing to show where. Start a copy of
-the test binary, or a built termp, with `runChild` (`child_process_test.go`): the copy gets a test
-timeout of its own, 2 minutes, and a child still running after 3 is killed. The error then holds the last
-64 KB of its stdout, its stderr and every `termp.log` under the folder it is given, quoted line by line.
-The log matters most: `start` points stderr there, so that is where the goroutine dump lands. A dump
-names the wait inside termp; a killed child without one was stuck in process start or exit. Killing a
-process on Windows leaves its children, so `runChild` is only for children that start none.
+**A child process a test waits for has a deadline (#972, #982).** `TestDaemonLogFileIsSanitized` once
+hung on Windows CI for the whole package timeout, cause unknown, with nothing to show where. Start a copy
+of the test binary, or a built termp, with `runChild` (`child_process_test.go`).
+- What is bounded: a copy of the test binary gets a test timeout of its own, 2 minutes. Any child still
+  running after 3 minutes is killed, and its pipes are closed 10 s later (`WaitDelay`). The kill may not
+  end it, and Go's `Process.Wait` has no deadline (on Windows `WaitForSingleObject(INFINITE)`), so after
+  3 minutes 20 s `runChild` stops waiting and returns. The same limit covers a process start that never
+  returns.
+- What is not: the process itself. When `runChild` gives up, the child and the goroutine waiting for it
+  may stay behind; the error says so and names the PID (unknown if the start never returned). The limits
+  are per child: the six children of `TestExitErrorsAreSanitized` have no test timeout, and all of them
+  hanging would still use up the package timeout.
+- The error holds the last 64 KB each of the child's stdout, its stderr and every `termp.log` and
+  `termp.log.1` under the folder it is given, quoted line by line, and says if there is no log. The log
+  matters most: `start` points stderr there, so that is where the goroutine dump lands. A dump names the
+  wait inside termp. A killed child without one was stuck where the test timeout does not run: process
+  start or exit, or `TestMain` before or after the tests. A built termp never leaves one.
+- A test that expects its child to fail checks it with `failedByItself`: a killed child may have printed
+  the expected text too.
+- Killing a process on Windows leaves its children, so `runChild` is only for children that start none.
 
 The #590 call-site audit found three direct test references: the start test in
 `command_more_test.go` injects `XDG_RUNTIME_DIR`, the PID-path test in `main_test.go`

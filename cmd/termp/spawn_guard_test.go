@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +33,7 @@ func TestDaemonLaunchIsRefusedUnderTest(t *testing.T) {
 func TestTestBinaryRefusesToRunAsDetachedChild(t *testing.T) {
 	args := append([]string{"-test.run=^$"}, detachedChildArgs(false)...)
 	stdout, stderr, err := runChild(childTimeout, "", nil, os.Args[0], args...)
-	if !errors.As(err, new(*exec.ExitError)) || !strings.Contains(stdout+stderr, "refused under go test") {
-		t.Fatalf("test binary as detached child: %v; want a refusal", err)
+	if err := failedByItself(err, stdout+stderr, "refused under go test"); err != nil {
+		t.Fatalf("test binary as detached child: %v", err)
 	}
 }
