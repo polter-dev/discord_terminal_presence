@@ -198,6 +198,28 @@ func TestDescribeVersionsAreDevelopmentBuilds(t *testing.T) {
 	}
 }
 
+func TestIsDevelopmentVersion(t *testing.T) {
+	for version, want := range map[string]bool{
+		"dev":                     true,
+		"v0.1.3-3-gabc1234":       true,
+		"v0.1.4-dirty":            true,
+		"0.1.4-SNAPSHOT-30f8a53":  true,
+		"0.0.0-SNAPSHOT-none":     true,
+		"":                        true,
+		"abc1234":                 true, // git describe with no tag
+		"junk":                    true,
+		"v1.2":                    true,
+		"0.1.4":                   false,
+		"v0.1.4":                  false,
+		"v0.2.0-rc.1":             false,
+		"v0.1.4-snapshot-30f8a53": false,
+	} {
+		if got := IsDevelopmentVersion(version); got != want {
+			t.Errorf("IsDevelopmentVersion(%q) = %t, want %t", version, got, want)
+		}
+	}
+}
+
 func TestSameVersion(t *testing.T) {
 	tests := []struct {
 		name  string

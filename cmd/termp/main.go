@@ -2618,6 +2618,8 @@ type runningDaemonEvidence struct {
 //   - This binary is no longer behind the attempted target, so the install did
 //     land on disk. While the running version is still behind it, the update
 //     has not been observed to take, and the failure/retirement rules own it.
+//     A development build is never behind, so there the state file has to show
+//     that the release was seen on disk (issue #934).
 //   - The running daemon demonstrably predates the install
 //     (daemonPredatesAutomaticUpdate). Without this the notice is inferred
 //     entirely from on-disk facts and says nothing about the process it is
@@ -2642,6 +2644,9 @@ func automaticUpdatePendingRestart(path, current string, daemon runningDaemonEvi
 	if !ok || (attempt.Error != "" && !attempt.Unapplied) || updatepkg.IsNewer(current, attempt.Target) {
 		return ""
 	}
+	if updatepkg.IsDevelopmentVersion(current) && !attemptSeenOnDisk(path, attempt) {
+		return ""
+	}
 	if !daemonPredatesAutomaticUpdate(daemon.startedAt, attempt.AttemptedAt, now) {
 		return ""
 	}
@@ -2654,6 +2659,18 @@ func automaticUpdatePendingRestart(path, current string, daemon runningDaemonEvi
 		attempt.AttemptedAt.Local().Format(time.RFC3339),
 		next,
 	)
+}
+
+// attemptSeenOnDisk reports whether the state file shows that the attempted
+// release, or a newer one, was on disk after the installer ran: the daemon
+// confirmed it, or a later update did.
+func attemptSeenOnDisk(path string, attempt updatepkg.AutomaticUpdateAttempt) bool {
+	if attempt.Error == "" || attempt.Confirmed {
+		return true
+	}
+	last, ok := updatepkg.ReadLastUpdate(path)
+	return ok && !last.UpdatedAt.Before(attempt.AttemptedAt) &&
+		(updatepkg.SameVersion(last.Version, attempt.Target) || updatepkg.IsNewer(attempt.Target, last.Version))
 }
 
 // daemonPredatesAutomaticUpdate reports whether the daemon running now is

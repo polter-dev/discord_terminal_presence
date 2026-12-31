@@ -508,6 +508,12 @@ Two surfaces carry the fix, one per path:
   daemon demonstrably started **before** the attempt (see **Start-generation evidence**
   below). A recorded **failure** still takes precedence on that row, being the more
   actionable of the two.
+  A development build (`dev`, `git describe` or snapshot stamped, see [`update.md`](update.md))
+  is never "behind", so its own version proves nothing. There `attemptSeenOnDisk` replaces the
+  third condition: the record is a success or `Confirmed`, or a `LastUpdate` at least as new as
+  the attempt names the target or newer (#934). Otherwise it prints no row, not the release
+  build's "failed" one: the record cannot say whether a package manager has replaced the binary
+  since. A plain failure or skip gives no row from a development build either.
   The row names `termp stop` and `termp start` unless the record carries `RestartPending`
   (#763). `runPeriodicAutomaticUpdate` sets that when it arms a non-nil `updateRestart`, so
   the row promises an automatic restart only when the daemon has one waiting:
@@ -518,6 +524,7 @@ Two surfaces carry the fix, one per path:
   | restart tried and refused (`Unapplied`), or restarts off in this process after a refusal | run `termp stop` then `termp start` |
   | Windows (nil `updateRestart`) | run `termp stop` then `termp start` |
   | installed, not confirmed yet (seconds; `Unapplied`, #828) | run `termp stop` then `termp start` |
+  | not confirmed, status printed by a development build (#934) | no row |
   | `auto_update` off, config unreadable, no daemon, or a daemon started after the install | no row |
 
 **Start-generation evidence for the pending-restart notice (#606).** As shipped for #584
