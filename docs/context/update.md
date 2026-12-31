@@ -75,6 +75,16 @@ tag and counts as that release; a bare hash (no tag to describe) never parsed as
 *Limit:* a release whose tag ends like that (`v1.0.0-3-gbeef`, `v1.0.0-dirty`) would never
 update. No published tag does, and neither does the documented `vX.Y.Z-rc.N`; never publish one.
 
+A GoReleaser snapshot (`make snapshot`) is a development build in the same way (#933).
+`.goreleaser.yaml` sets no snapshot template, so GoReleaser v2.17.0 stamps
+`{{ .Version }}-SNAPSHOT-{{ .ShortCommit }}`: the nearest tag without its `v` and without
+incrementing it, at the tag or past it (`0.1.4-SNAPSHOT-30f8a53`), or `0.0.0` when there is no
+tag. The commit is git's abbreviated hash, or `none` outside a git repository. `isDevVersion`
+matches `-SNAPSHOT-` followed by 4 or more lowercase hex digits or `none` at the end, upper case
+only, as GoReleaser writes it. Setting a snapshot template there means changing this rule.
+*Limit:* a release tag ending like that (`v1.0.0-SNAPSHOT-20261231`) would never update either.
+None is published or documented; never publish one.
+
 Install detection resolves executable symlinks, then recognizes Homebrew, Scoop, Linux
 system packages, Go, or generic ownership. Scoop detection accepts the exact user or
 global `shims/termp.exe` layout and `apps/termp/<one segment>/termp.exe`, including
