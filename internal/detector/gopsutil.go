@@ -1,6 +1,8 @@
 package detector
 
 import (
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -114,7 +116,7 @@ func processIdentity(proc *psprocess.Process) Process {
 		process.Name = boundIdentityField(resolved)
 	}
 	if resolved, err := proc.Exe(); err == nil {
-		process.Exe = resolved
+		process.Exe = startedExe(runtime.GOOS, resolved)
 	}
 	if args, err := proc.CmdlineSlice(); err == nil {
 		if len(args) > 0 {
@@ -129,6 +131,20 @@ func processIdentity(proc *psprocess.Process) Process {
 		}
 	}
 	return process
+}
+
+// startedExe returns the path a process was started from. Linux adds " (deleted)"
+// when the file has since been replaced or removed (#1017); a file that really has
+// such a name still exists, and keeps it.
+func startedExe(goos, exe string) string {
+	path, marked := strings.CutSuffix(exe, " (deleted)")
+	if goos != "linux" || !marked {
+		return exe
+	}
+	if _, err := os.Lstat(exe); err == nil {
+		return exe
+	}
+	return path
 }
 
 // enrichVerifyingInstance enriches process from a freshly opened handle for

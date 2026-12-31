@@ -96,6 +96,14 @@ freshly read enrichment fields (keeping the original identity) rather than mergi
 read from a different process instance. A zero `createTime` skips the check rather than
 failing (used when identity capture itself couldn't read it).
 
+Linux appends ` (deleted)` to `/proc/<pid>/exe` once a running program's file is replaced or removed,
+as a package upgrade does, and gopsutil returns that text. Path rules and excludes end in `$`, so
+Amp or a path-matched custom tool left Discord and the crush shell appeared as Crush (#1017).
+`startedExe` (`gopsutil.go`) removes one marker as `Exe` enters termp, on Linux only, and only if no
+file has the marked name: a real `tool (deleted)` keeps its name. Only a marked path pays for that
+`Lstat`, about 0.5 microseconds. Limit: if both `tool` was deleted and a file `tool (deleted)` exists,
+the marker stays. `gopsutil_exe_linux_test.go` runs the real lister over a fake `/proc` (`HOST_PROC`).
+
 Presence and featured eligibility differ on Windows. Losing foreground starts
 the terminal idle clock; the window's last foreground time is retained across
 scans, and `idle_clear_timeout` controls the resulting grace period. While the
