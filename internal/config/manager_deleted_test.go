@@ -287,9 +287,9 @@ func TestWatchKeepsConfigWhenFolderDisappears(t *testing.T) {
 	}
 }
 
-// #859: what the periodic check takes for a deleted config, step by step on every OS. Watch asks
-// it on macOS only.
+// #859: what the periodic check takes for a deleted config, step by step. Watch asks it on macOS only.
 func TestFileDeleted(t *testing.T) {
+	skipOpenFolder(t)
 	for _, tc := range []struct {
 		name string
 		act  func(manager *Manager, file string) error // file is the config or what it links to
@@ -317,6 +317,7 @@ func TestFileDeleted(t *testing.T) {
 					t.Fatal(err)
 				}
 				var last lastFound
+				t.Cleanup(func() { last.set(nil, nil) })
 				if manager.fileDeleted(&last) {
 					t.Fatal("a config that is there counts as deleted")
 				}
@@ -343,15 +344,90 @@ func TestFileDeleted(t *testing.T) {
 	}
 }
 
+// skipOpenFolder skips tests that move or delete a folder which the check holds open.
+func skipOpenFolder(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("only macOS asks this, and Windows does not let go of a folder that is open")
+	}
+}
+
+// #859: another volume mounted at the same place has a folder with the same device and inode
+// numbers. What tells them apart is that the folder held open is gone.
+func TestSameFolderNeedsMoreThanNumbers(t *testing.T) {
+	skipOpenFolder(t)
+	dir := t.TempDir()
+	open := func(path string) *os.File {
+		t.Helper()
+		held, err := openFolder(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { held.Close() })
+		return held
+	}
+	if !sameFolder(dir, open(dir)) {
+		t.Error("a folder is not the same as itself")
+	}
+	if sameFolder(dir, open(t.TempDir())) {
+		t.Error("two folders are the same")
+	}
+	gone := open(dir)
+	gone.Close() // fails like a folder whose volume is gone, while the numbers at dir stay equal
+	if sameFolder(dir, gone) {
+		t.Error("equal numbers count although the folder held is gone")
+	}
+	if sameFolder(dir, nil) {
+		t.Error("a folder that could not be opened counts as the same")
+	}
+	file := filepath.Join(dir, "file")
+	writeDeletedTest(t, file, "")
+	if held, err := openFolder(file); err == nil {
+		held.Close()
+		t.Error("something that is not a folder was opened")
+	}
+}
+
+// #770, #859: a config that was not found because its link was gone stays, although its file was
+// deleted before the link came back.
+func TestFileDeletedForgetsHomeWithoutLink(t *testing.T) {
+	skipOpenFolder(t)
+	path, file := deletedFixture(t, true, false, deletedHides)
+	manager := NewManagerPath(path)
+	defer manager.Close()
+	if err := manager.Reload(); err != nil { // finds the config's place, as in Watch
+		t.Fatal(err)
+	}
+	var last lastFound
+	t.Cleanup(func() { last.set(nil, nil) })
+	for _, step := range []struct {
+		name string
+		act  func() error
+	}{
+		{"the start", func() error { return nil }},
+		{"the link was removed", func() error { return os.Remove(path) }},
+		{"the file was deleted and the link came back", func() error { return errors.Join(os.Remove(file), os.Symlink(file, path)) }},
+	} {
+		if err := step.act(); err != nil {
+			t.Fatal(err)
+		}
+		if manager.fileDeleted(&last) {
+			t.Errorf("the config counts as deleted after %s", step.name)
+		}
+	}
+}
+
 // #770, #859: a config loaded from another file stays when the link is put back to the first
 // file, which is gone by now, even if a reload in between did not settle.
 func TestFileDeletedForgetsHomeAfterRepoint(t *testing.T) {
+	skipOpenFolder(t)
 	path, file := deletedFixture(t, true, false, deletedShows)
 	other := filepath.Join(filepath.Dir(file), "other.toml")
 	writeDeletedTest(t, other, deletedHides)
 	manager := NewManagerPath(path)
 	defer manager.Close()
 	var last lastFound
+	t.Cleanup(func() { last.set(nil, nil) })
 	relink := func(target string) {
 		t.Helper()
 		if err := os.Remove(path); err != nil {

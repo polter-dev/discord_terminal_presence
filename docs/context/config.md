@@ -893,19 +893,38 @@ of this must hold, or the last config stays:
 - The path still leads to `Manager.home`, the place the config had when Watch started (or at the
   first load after that). So removing a link keeps the config after any sequence of relinks.
 - The config in force was loaded from `home`, not from where a repointed link led.
-- The folder of `home` is the same folder (`os.SameFile`) as when the config was last seen there. A
-  folder that was deleted, moved, replaced or unmounted is not. Checking only that a folder exists
-  is not enough: a volume mounted on a folder leaves that folder behind, empty. The two differ in
-  device number, on HFS+ and APFS.
+- The folder of `home` is the same folder as when the config was last seen there. A folder that was
+  deleted, moved, replaced or unmounted is not.
+
+How the last rule is checked (`sameFolder`): the check holds that folder open, takes the device and
+inode number of what is at the path now, and compares them with those of the folder it holds. Two
+simpler ways do not work:
+
+- *A folder exists there.* A volume mounted on a folder leaves that folder behind, empty.
+- *Same device and inode number, or creation time.* That tells the folder left behind apart, but not
+  another volume mounted at the same place: it gets the freed device number, and the root folder of
+  a volume has a fixed inode number. The creation time of the root is always 0 on FAT and ExFAT, and
+  it is equal for two copies of one disk image, like everything else on them.
+
+Asking the open folder for its numbers fails once its volume is gone, even if a copy of the same
+image is mounted there. While it is open, no other folder gets its numbers (on FAT a deleted
+folder's number is given out again at once, but only within the same volume). If anything fails, the
+answer is "not the same", so the last config stays. The folder is opened with `O_EVTONLY`, as the
+file-watching library does, so it does not keep a volume from being ejected; it is opened again at
+every check that finds the config, and closed when the path leads elsewhere and when Watch ends.
 
 Deletions that still go unnoticed where there are no events: deleting the whole config folder,
-deleting the target after the link was removed or repointed, and deleting a config that a link
-replaced after Watch started. On Linux and Windows a missing config is left to events: the
-condition in Watch is what keeps the check out, and only a run on those systems can notice if it is
-lost. `TestFileDeleted` and
-`TestFileDeletedForgetsHomeAfterRepoint` run the rule step by step on all OSes, and `TestWatchNoticesDeletedConfig`
-and `TestWatchKeepsConfigWhenFolderDisappears` run through Watch on all of them (cases with a link
-to `/dev/null` not on Windows); `TestWatchIgnoresShortDisappearance` runs on Unix, and
+deleting the target after the link was removed or repointed, deleting a config that a link replaced
+after Watch started, deleting a regular file that replaced the link, and deleting a config within a
+second of its volume being mounted again, before a check has seen it there.
+
+On Linux and Windows a missing config is left to events: the condition in Watch is what keeps the
+check out, and only a run on those systems can notice if it is lost. The `TestFileDeleted*` tests
+run the rule step by step and `TestSameFolderNeedsMoreThanNumbers` the folder comparison, all on
+Unix only, because Windows does not let go of a folder that is open.
+`TestWatchNoticesDeletedConfig` and `TestWatchKeepsConfigWhenFolderDisappears` run through Watch
+on all OSes (cases with a link to `/dev/null` not on Windows);
+`TestWatchIgnoresShortDisappearance` runs on Unix, and
 `TestWatchKeepsConfigWhenLinkIsRemovedNextToDevice` and
 `TestWatchNoticesDeletedConfigInRecreatedFolder` on macOS.
 

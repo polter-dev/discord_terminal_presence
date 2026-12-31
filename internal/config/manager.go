@@ -407,6 +407,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 
 	go func() {
 		defer watcher.Close()
+		defer last.set(nil, nil)
 		// No event reports a link moved outside the watched directories, and kqueue reports
 		// no replaced link at all, so also check the file itself (#770).
 		ticker := time.NewTicker(configCheckInterval)
@@ -483,7 +484,34 @@ func (m *Manager) fileChanged() bool {
 // lastFound is the loaded config, and its folder, as the last check found them at Manager.home.
 // Both are nil once the path led elsewhere: a repointed config keeps its settings when it
 // disappears (#770).
-type lastFound struct{ dir, file os.FileInfo }
+type lastFound struct {
+	dir  *os.File // held open, see sameFolder
+	file os.FileInfo
+}
+
+func (l *lastFound) set(dir *os.File, file os.FileInfo) {
+	_ = l.dir.Close()
+	l.dir, l.file = dir, file
+}
+
+// openFolder opens dir only to recognise it later. 0x8000 is O_EVTONLY, which package syscall has
+// on macOS alone: a folder opened that way does not keep its volume from being ejected. The "/."
+// makes sure that nothing but a folder is opened.
+func openFolder(dir string) (*os.File, error) {
+	return os.OpenFile(dir+"/.", 0x8000, 0)
+}
+
+// sameFolder reports whether path is still the folder held. Device and inode numbers alone do not
+// tell: the next volume mounted at the same place gets both again. But they are not given away
+// while held is open, and held fails once its volume is gone, so it is asked last.
+func sameFolder(path string, held *os.File) bool {
+	now, err := statConfig(path)
+	if err != nil {
+		return false
+	}
+	was, err := held.Stat()
+	return err == nil && os.SameFile(was, now)
+}
 
 // fileDeleted reports whether the loaded config was deleted: the path still leads to home, the
 // folder there is still the same one, and the file is gone. A removed or repointed link, or a
@@ -498,24 +526,24 @@ func (m *Manager) fileDeleted(last *lastFound) bool {
 	seen, home := m.seen, m.home
 	m.mu.RUnlock()
 	if err != nil {
-		dir, dirErr := statConfig(filepath.Dir(home))
-		place, err := configPlace(m.path)
-		if err != nil || dirErr != nil || place != home || !os.SameFile(dir, last.dir) {
-			*last = lastFound{}
+		if place, err := configPlace(m.path); err != nil || place != home || !sameFolder(filepath.Dir(home), last.dir) {
+			last.set(nil, nil)
 			return false
 		}
 		return seen.exists && (seen.info == nil || os.SameFile(seen.info, last.file))
 	}
 	// The folder first: if the file is still there after that, this is the folder it is in.
-	dir, dirErr := statConfig(filepath.Dir(home))
+	dir, dirErr := openFolder(filepath.Dir(home))
 	place, err := filepath.EvalSymlinks(m.path)
 	switch {
 	case err != nil: // gone just now, so leave it to the next check
 	case dirErr != nil || place != home:
-		*last = lastFound{}
+		last.set(nil, nil)
 	case os.SameFile(file, seen.info):
-		*last = lastFound{dir, file}
+		last.set(dir, file)
+		return false
 	}
+	_ = dir.Close()
 	return false
 }
 
