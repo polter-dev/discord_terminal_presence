@@ -191,9 +191,11 @@ folder down, never its target; a link to a real folder is a folder. In the defin
 a link through a regular file is named, because an install replaces a dangling one. For a missing
 definition `Message` holds no such text. A permission error is refused earlier (#923, above); every
 other `os.Stat` error is still returned. The
-macOS `status()` does not count an `ENOTDIR` path as a missing plist, so `Enable` marks the
-orphan itself, `Disable` and `Uninstall` ask `launchctl print` once more than for a missing one, and
-`termp status` shows the loaded job without the `Orphaned` advice.
+macOS `status()` marks a loaded job below a blocked path as `Orphaned`, like one whose plist is
+missing, so `termp status`, `termp stop` and setup treat both the same (#1055). Its message then names
+what is in the way instead of advising an install. For an `ENOTDIR` path the plain `Status()` still
+asks launchd, so the actions run `launchctl print` once more than for a missing plist, and an answer
+that is neither "loaded" nor "not found" (ssh without a login, `sudo`) reads as "unknown", not as "false".
 On macOS launchd keeps running a loaded job whose plist was deleted by hand, and `KeepAlive`
 restarts its daemon, so a missing plist does not mean that autostart is off (#1012). `Uninstall`
 (forced or not) and `Disable` then ask `launchctl print` (`removeOrphan`). A job that is not loaded

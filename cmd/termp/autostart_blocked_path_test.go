@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -201,6 +202,96 @@ func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.
 						if out, err := captureStdout(t, advised.run); err != nil {
 							t.Errorf("advised `%s`, which fails: %q", advised.command, matrixOutcome(out, err))
 						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// A loaded job whose plist path is blocked is the orphan of #1012 as well: status and stop say
+// so, and setup removes it (#1055). Only an install is not advised, because it cannot work there.
+func TestLoadedJobBelowABlockedPathIsAnOrphan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd definitions name Unix paths")
+	}
+	const (
+		fields       = "Supported yes / Installed no / Loaded %s / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist"
+		orphan       = " / Message the launchd plist is gone, but launchd still has its job loaded and restarts the daemon; run `termp autostart uninstall` to remove the job"
+		removed      = "removed autostart: unloaded the launchd job, whose plist was already gone (binary was not removed)"
+		setupRemoved = "Autostart: removed / config: saved with start_at_login = false"
+		setupOff     = "Autostart: already disabled / config: saved with start_at_login = false"
+		all          = "Stopped daemon (pid 4242). / %s / Removed config: CONFIG / All termp-created data was removed. The binary is still installed."
+		nothing      = "autostart not installed (nothing to remove)"
+	)
+	// What each command says with the job loaded, and with it not loaded. Setup that ends with
+	// start at login on is not here: it fails in the installation (#897).
+	want := map[string][2]string{
+		"status": {strings.Replace(fields, "%s", "yes", 1) + orphan, strings.Replace(fields, "%s", "no", 1)},
+		"stop": {`stopped (pid 1234) / The daemon will start again: its launchd plist is gone, but launchd still has the job loaded; run "termp autostart uninstall" to remove the job. / (accepts a relaunch by autostart: true)`,
+			"stopped (pid 1234) / (accepts a relaunch by autostart: false)"},
+		"autostart uninstall":              {removed, nothing},
+		"autostart uninstall --force":      {removed, nothing},
+		"setup, start at login off -> off": {setupRemoved, setupOff},
+		"setup, start at login on -> off":  {setupRemoved, setupOff},
+		"uninstall --all":                  {strings.Replace(all, "%s", removed, 1), strings.Replace(all, "%s", nothing, 1)},
+		"uninstall --all --force":          {strings.Replace(all, "%s", removed, 1), strings.Replace(all, "%s", nothing, 1)},
+	}
+	for _, shape := range blockedShapes("darwin") {
+		for _, command := range matrixCommands() {
+			texts, listed := want[command.name]
+			if !listed {
+				continue
+			}
+			for i, loaded := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s at %s/%s/job loaded %t", shape.kind, shape.at, command.name, loaded), func(t *testing.T) {
+					var env *matrixEnv
+					var path string
+					cell := matrixRun(t, "darwin", matrixState{build: func(t *testing.T, e *matrixEnv) {
+						env = e
+						env.home = filepath.Join(env.home, "a\x1b[31m\n\u202eb") // must not be printed raw
+						t.Setenv("HOME", env.home)
+						matrixDarwin(nil, loaded, "")(t, env)
+						path = shape.build(t, env.home)
+					}}, command)
+					wantText := strings.Replace(texts[i], "CONFIG", terminaltext.SanitizeSingleLine(filepath.Join(env.home, "config", "termp")), 1)
+					if command.name == "status" && loaded {
+						if shape.says == "" {
+							wantText += ", or `termp autostart install` to set autostart up again"
+						} else {
+							wantText += "; " + terminaltext.SanitizeSingleLine(path) + shape.says
+						}
+					}
+					if cell.text != wantText {
+						t.Errorf("printed %q\nwant    %q", cell.text, wantText)
+					}
+					wantChanges := "nothing"
+					if loaded && command.name != "status" && command.name != "stop" {
+						wantChanges = "bootout"
+					}
+					if cell.changes != wantChanges {
+						t.Errorf("changing calls: %s, want %s", cell.changes, wantChanges)
+					}
+					if strings.ContainsAny(cell.text, "\x1b\u202e\n") {
+						t.Errorf("raw control characters: %q", cell.text)
+					}
+					for _, advised := range adviceIn(cell.text) {
+						if out, err := captureStdout(t, advised.run); err != nil {
+							t.Errorf("advised `%s`, which fails: %q", advised.command, matrixOutcome(out, err))
+						}
+					}
+					if shape.says == "" || !loaded {
+						return
+					}
+					if _, err := env.runner.answer("launchctl print job"); err == nil {
+						t.Error("the job is still loaded after what was advised or done")
+					}
+					// The other half of the advice: with the path clear again, an install works.
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					if out, err := captureStdout(t, func() error { return install([]string{"--force"}) }); err != nil {
+						t.Errorf("termp autostart install fails: %q", matrixOutcome(out, err))
 					}
 				})
 			}

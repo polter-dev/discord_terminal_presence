@@ -150,7 +150,10 @@ With the launchd plist deleted by hand and its job still loaded (`State.Orphaned
 prints `Installed no`, `Loaded yes` and what to run; `stop` counts it as able to relaunch and its
 hint names the cause and `termp autostart uninstall`; `uninstall` and `disable` say that they
 unloaded the job, or fail while launchd still has it. Without a plist `Loaded` is "unknown" when
-launchd does not answer, never "no".
+launchd does not answer, never "no". A plist path that is blocked by a file or by a link that leads
+nowhere is the same state while the job is loaded (#1055): `stop` and setup say and do the same, and
+`status` names what is in the way in place of `termp autostart install`, which cannot work there
+(`TestLoadedJobBelowABlockedPathIsAnOrphan`). Setup that ends with start at login on still fails there (#897).
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.

@@ -85,7 +85,7 @@ type State struct {
 	// Unreadable comes with Unchecked when the user may not look into the definition's folder
 	// (macOS and Linux). No command can change a definition there, with --force either (#923).
 	Unreadable bool
-	// Orphaned: launchd has the job loaded although its plist is gone (macOS, #1012).
+	// Orphaned: launchd has the job loaded although its plist is gone (macOS, #1012) or its path is blocked (#1055).
 	// From Uninstall and Disable: it had, and they unloaded it.
 	Orphaned bool
 	// FolderLeft: a forced Uninstall turned the service off, but left the folder at Path in place.
