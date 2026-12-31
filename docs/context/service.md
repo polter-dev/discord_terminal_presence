@@ -33,12 +33,17 @@ turns the service off, removes an empty folder, and leaves one with contents in 
 (`folderLeftBehind`, exit 0), because they are not termp's. On macOS a forced removal of any of
 these gives `launchctl` a temporary plist with termp's label instead of the path
 (`unloadUnreadable`), because `launchctl bootout gui/<uid> <path>` never returned for a pipe on a
-real runner. `launchctl bootout gui/<uid>/<label>` needs no plist, but it returns before the daemon
-has ended, and the stop that follows then failed in 12 of 80 runs there, against 0 of 80 with a
-plist. Every other unload still passes the path. "Check 5" in
+real runner. `launchctl bootout gui/<uid>/<label>` needs no plist, but the stop that follows it
+failed in 12 of 80 runs there, against 0 of 80 with a plist. The cause is not confirmed: that it
+returns before the daemon has ended is inferred, and in a later CI run the daemon had already
+exited after 39 of 39 unloads by label. Every other unload still passes the path. "Check 5" in
 `.github/workflows/macos-launchd.yml` runs all of this against the real `launchctl` with a loaded
-job, each command under a time limit. What the real `systemctl disable --now` does with a pipe or
-a masked unit in the unit's place is not tested. Before, a forced install failed, wrote into the
+job, each command under a time limit. On Linux no CI job runs a real systemd, so there "names only
+what works" rests on the scripted runner for every kind. Unverified, from reading the systemd v255
+source only: `systemctl --user disable` seems to make the user's systemd manager open the unit file
+in a way that waits. With a pipe at the unit path the advised `termp autostart uninstall --force`
+would then probably hang, and the manager with it. termp made the same call before #939. Settling
+it needs a real Linux machine. Before, a forced install failed, wrote into the
 device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces
 it), and a link loop fails with the operating system's error; neither gets this advice. Windows keeps its definition in Task
 Scheduler, so it has no such states: a denied query keeps the `--force` advice.
@@ -125,8 +130,10 @@ a failed in-place write may have truncated. `restoreDefinition` (shared with Lin
 when the file already matches the snapshot, because a read-only or `uchg` file refuses the
 install write before truncating and would refuse the restore the same way, which used to leave
 the agent unloaded. Whether writing the plist before unloading would be safe on macOS is an
-open question: nothing here settles whether `launchctl bootout` resolves the job from the
-loaded Label or by re-reading the plist at that path, so the order was not changed. The unit
+open question, so the order was not changed. What is known since #939: `launchctl bootout
+gui/<uid> <path>` opens the path it is given (it never returned for a pipe), and a temporary plist
+elsewhere with the same label unloads the job ("Check 5"), so the job is found by the label in the
+plist, not by the path it was loaded from. The unit
 tests reach it only through the `Runner` and filesystem seams. Real `launchd` coverage comes from
 `.github/workflows/macos-launchd.yml` (#646): the `macos-latest` runner has a `gui/<uid>`
 login domain. The job runs `termp autostart install` over a `chmod 444` plist and then a
@@ -449,8 +456,9 @@ drop-in that changes the command or sets another `Exec*=`, and one that is unrea
 another kind of non-regular file (links are followed), makes ownership unknown; termp may be
 unable to read what the user's systemd can. The
 refusal names each such file and says to remove it or run `termp autostart uninstall --force`,
-because `install --force` leaves drop-ins in place (`linuxRefusal`); every other Linux
-refusal has the wording macOS and Windows use. That advice is added by `linuxRefusal` and is
+because `install --force` leaves drop-ins in place (`linuxRefusal`). Every other Linux refusal
+has the wording macOS uses (`unixRefusal`), which is Windows' wording only for a definition that
+is a readable regular file. That advice is added by `linuxRefusal` and is
 not part of `State.Message`, which is also shown when systemd cannot be reached and no
 `--force` command can work.
 A `termp.service.d` that is a file, or lies below one, holds no drop-ins (`ENOTDIR` is read
@@ -465,8 +473,13 @@ the files and says to remove them or run `termp autostart install --force`, and 
 state has `ForeignTask` so setup skips with the same text. With `--force` the unit is written
 and the state's message names the drop-ins. `Status()` still reports no autostart there,
 because a drop-in without a unit starts nothing. No action changes a drop-in; a forced
-uninstall that leaves any behind names them in `State.Message`, which the CLI prints. An
-unforced one stays silent, as it was for an owned unit before #830.
+uninstall that leaves any behind names them in `State.Message`, which the CLI prints. When the
+folder is there but cannot be listed (its mode, a link to such a folder, a link loop) the message
+says that instead, with the system's error, which names the folder (#942); the exit status stays 0,
+because the unit is gone. A missing folder, a dangling link, and a file, pipe or socket in its place
+hold no drop-ins and give no message. `os.ReadDir` opens with `O_DIRECTORY`, so a pipe there is
+refused at once instead of waited on. An unforced uninstall that succeeds stays silent, as it was
+for an owned unit before #830; with a folder that cannot be listed it is refused.
 Drop-ins elsewhere
 (`/etc/systemd/user`, `/run`, `/usr/lib`, `~/.local/share/systemd/user`, `service.d/`,
 `$XDG_RUNTIME_DIR/systemd/user/termp.service.d` from `systemctl edit --runtime`, and

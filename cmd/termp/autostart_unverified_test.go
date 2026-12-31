@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 	"github.com/polter-dev/discord_terminal_presence/internal/service"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 	"github.com/polter-dev/discord_terminal_presence/internal/tui"
 )
 
@@ -244,5 +246,52 @@ func TestForcedUninstallNamesDropInLeftBehind(t *testing.T) {
 	if !strings.Contains(out, "removed autostart: "+unitPath) || !strings.Contains(out, "Warning: ") ||
 		!strings.Contains(out, filepath.Join(unitPath+".d", "override.conf")) {
 		t.Errorf("uninstall output = %q, want a warning naming the drop-in", out)
+	}
+}
+
+// #942: the same warning for a drop-in folder that cannot be listed, once and without raw
+// characters from its path. An unforced removal refuses and names the folder instead.
+func TestForcedUninstallWarnsAboutUnreadableDropInFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs Unix permissions")
+	}
+	const hostile = "a\x1b[31mb\nFORGED\u202ec"
+	for _, command := range matrixCommands() {
+		if !strings.Contains(command.name, "uninstall") {
+			continue
+		}
+		t.Run(command.name, func(t *testing.T) {
+			var dir string
+			env := newMatrixEnv(t, "linux", matrixState{build: func(t *testing.T, env *matrixEnv) {
+				env.home = filepath.Join(env.home, hostile)
+				t.Setenv("HOME", env.home)
+				matrixLinux(matrixUnit("", ""), matrixHarmlessDropIn, true)(t, env)
+				dir = filepath.Join(env.home, ".config", "systemd", "user", service.ServiceName+".d")
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+				if err := os.Chmod(dir, 0); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.ReadDir(dir); err == nil {
+					t.Skip("test account can list mode-000 folders")
+				}
+			}})
+			var cell matrixCell
+			command.run(t, env, &cell)
+			if !command.forced {
+				if !strings.Contains(cell.text, "error: ") || !strings.Contains(cell.text, strings.ReplaceAll(dir, "\n", " + ")+"; remove them or run `termp autostart uninstall --force`") {
+					t.Errorf("output = %q, want a refusal that names the folder", cell.text)
+				}
+				return
+			}
+			want := "Warning: the drop-in folder could not be read, so any drop-in files in it were left in place and will apply again if autostart is reinstalled: open " +
+				terminaltext.SanitizeSingleLine(dir) + ": permission denied"
+			if strings.Count(cell.text, want) != 1 || strings.Count(cell.text, "Warning: ") != 1 || strings.Contains(cell.text, "error: ") {
+				t.Errorf("output = %q, want one warning and no error: %q", cell.text, want)
+			}
+			// matrixOutcome joins the printed lines with " / ".
+			if strings.ContainsAny(cell.text, "\x1b\n\u202e") || strings.Contains(cell.text, " / FORGED") {
+				t.Errorf("output = %q, want no raw character from the path", cell.text)
+			}
+		})
 	}
 }
