@@ -5,8 +5,13 @@ permissions:
   contents: read
 jobs:
   pipe:
+    name: ${{ matrix.code }}
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [main, fix]
     defaults:
       run:
         shell: bash
@@ -15,15 +20,17 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      - name: Use the control server from main
+        if: matrix.code == 'main'
+        run: |
+          git fetch --depth 1 origin main
+          git checkout FETCH_HEAD -- cmd/termp/control_windows.go
+          rm cmd/termp/control_close_windows_test.go
       - run: go vet ./cmd/termp
-      - name: Listener on its own
-        if: always()
-        timeout-minutes: 8
-        run: go test ./cmd/termp -run '^TestZZ1062Listener$' -v -count=1 -timeout 7m
       - name: Control server
         if: always()
-        timeout-minutes: 4
-        run: go test ./cmd/termp -run '^TestZZ1062Server$' -v -count=1 -timeout 3m
+        timeout-minutes: 5
+        run: go test ./cmd/termp -run '^(TestZZ1062Server|TestCloseControlListenerGivesUp|TestWindowsControlPipeRoundTripValidatesServerProcess)$' -v -count=1 -timeout 4m
       - name: Regression test, ten processes
         if: always()
         timeout-minutes: 8
@@ -31,5 +38,9 @@ jobs:
           go test -c -o t.exe ./cmd/termp
           cd cmd/termp
           for n in 1 2 3 4 5 6 7 8 9 10; do
-            ../../t.exe -test.run '^TestWindowsControlServerStopReturns$' -test.v -test.timeout 60s 2>&1 | tail -5
+            ../../t.exe -test.run '^TestWindowsControlServerStopReturns$' -test.v -test.timeout 60s 2>&1 | tail -5 || true
           done
+      - name: Daemon log child tests, 30 times
+        if: always() && matrix.code == 'fix'
+        timeout-minutes: 16
+        run: go test ./cmd/termp -run '^TestDaemonLog' -v -count=30 -timeout 15m

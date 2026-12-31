@@ -76,6 +76,9 @@ func TestZZ1062Server(t *testing.T) {
 		var longest time.Duration
 		for ; i < 5000 && hangs < 25; i++ {
 			pid := -100000 - i
+			if dial {
+				pid -= 100000
+			}
 			stop, err := startControlServer(context.Background(), pid, func(context.Context, controlRequest) controlResponse { return controlResponse{} })
 			if err != nil {
 				t.Fatal(err)
