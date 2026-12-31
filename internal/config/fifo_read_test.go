@@ -8,6 +8,7 @@ package config
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -331,5 +332,79 @@ func TestWatchStartsOnNonRegularTarget(t *testing.T) {
 			}
 			awaitEnabled(t, manager, true, "editing the good file")
 		})
+	}
+}
+
+// #898: a link to something that is not a file is reported once, although other programs keep
+// changing the target's times (any of them writing to /dev/null does). The last config stays.
+func TestWatchReportsRefusedTargetOnce(t *testing.T) {
+	for _, kind := range []string{"null device", "pipe", "folder"} {
+		for _, running := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, linked while running %v", kind, running), func(t *testing.T) {
+				t.Parallel()
+				dir, other := t.TempDir(), t.TempDir()
+				path, target, private := filepath.Join(dir, "config.toml"), filepath.Join(other, "target"), filepath.Join(other, "private.toml")
+				writeConfig(t, private, "enabled = false\n")
+				touch := func(at time.Time) error { return os.Chtimes(target, at, at) }
+				switch kind {
+				case "null device":
+					target = os.DevNull // never touched here: the rest of the machine does that
+					touch = func(time.Time) error { return nil }
+				case "pipe":
+					if err := syscall.Mkfifo(target, 0o600); err != nil {
+						t.Skipf("named pipes unavailable here: %v", err)
+					}
+					// Both ends, so that nothing blocks. On Linux every write is an event.
+					end, err := os.OpenFile(target, os.O_RDWR|syscall.O_NONBLOCK, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer end.Close()
+					touch = func(at time.Time) error {
+						if _, err := end.Write([]byte("x")); err != nil {
+							return err
+						}
+						return os.Chtimes(target, at, at)
+					}
+				case "folder":
+					if err := os.Mkdir(target, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				relink := func(to string) {
+					t.Helper()
+					symlinkOrSkip(t, to, filepath.Join(other, "next"))
+					if err := os.Rename(filepath.Join(other, "next"), path); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				want := 0 // construction reports through LastError
+				if running {
+					want = 1
+					writeConfig(t, path, "enabled = true\npin = \"mine\"\n")
+				} else {
+					relink(target)
+				}
+				manager := NewManagerPath(path)
+				watchForTest(t, manager)
+				if running {
+					relink(target)
+				}
+				if n := reportsWhile(t, manager, 3500*time.Millisecond, touch); n != want {
+					t.Errorf("%d reports for one unchanged target, want %d", n, want)
+				}
+				if cfg, err := manager.Current(); err == nil || cfg.Enabled != running || (cfg.Pin == "mine") != running {
+					t.Errorf("enabled=%v pin=%q err=%v, want an error and the last config", cfg.Enabled, cfg.Pin, err)
+				}
+
+				relink(dir) // another target of the wrong kind is a new problem
+				if n := reportsWhile(t, manager, 2500*time.Millisecond, touch); n != 1 {
+					t.Errorf("%d reports for the next target, want 1", n)
+				}
+				relink(private)
+				awaitEnabled(t, manager, false, "repointing to a good file")
+			})
+		}
 	}
 }
