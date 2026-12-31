@@ -222,10 +222,12 @@ func (m *Manager) WatchErrors() <-chan error {
 //
 // After Close, Reload is also a no-op and returns nil.
 func (m *Manager) Reload() error {
-	return m.reload()
+	return m.reload(false)
 }
 
-func (m *Manager) reload() error {
+// reload does the work of Reload. With onlyChanges it reports and applies nothing if path still
+// leads to what the last reload read.
+func (m *Manager) reload(onlyChanges bool) error {
 	m.reloadMu.Lock()
 	defer m.reloadMu.Unlock()
 
@@ -235,6 +237,9 @@ func (m *Manager) reload() error {
 	m.mu.RUnlock()
 	if closed {
 		return nil
+	}
+	if onlyChanges && !accepted.exists {
+		time.Sleep(reloadSettleInterval) // a file that stays missing settles without a wait
 	}
 	snap, ok := settledConfigSnapshot(m.path, accepted, m.snapshot)
 	if !ok {
@@ -253,9 +258,13 @@ func (m *Manager) reload() error {
 	if m.closed {
 		return nil
 	}
+	unchanged := sameInfo(snap.info, m.seen.info) && snapshotsEqual(snap, m.seen)
 	m.seen = snap
 	if m.home == "" && snap.exists {
 		m.home, _ = filepath.EvalSymlinks(m.path)
+	}
+	if onlyChanges && unchanged {
+		return nil
 	}
 	if held := m.pendingLoosening.snapshot; held.exists && !snap.exists {
 		// The file vanished while its change was held: keep the last config, not defaults that may
@@ -302,7 +311,7 @@ func (m *Manager) acceptReloadLocked(cfg Config, snap fileSnapshot, enabledDefin
 				m.retries.Add(1)
 				m.pendingLoosening.retry = time.AfterFunc(delay, func() {
 					defer m.retries.Done()
-					_ = m.reload()
+					_ = m.reload(false)
 				})
 			}
 			return
@@ -422,11 +431,9 @@ func (m *Manager) Watch(ctx context.Context) error {
 					continue
 				}
 				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
-					// A new time on a device or folder is an event on some systems, so ask the check about those (#898).
-					if now, err := os.Stat(m.path); err == nil && !now.Mode().IsRegular() && !m.fileChanged() {
-						continue
-					}
-					_ = m.Reload()
+					// The event may be about what the path led to before (#983), or a new time on a device or
+					// folder (#898). The settle wait keeps a fast writer there from keeping this loop busy.
+					_ = m.reload(true)
 				}
 			case <-ticker.C:
 				if m.fileChanged() {
@@ -478,15 +485,23 @@ func (m *Manager) fileChanged() bool {
 	m.mu.RLock()
 	seen := m.seen
 	m.mu.RUnlock()
-	if !os.SameFile(now, seen.info) || now.Mode().Type() != seen.info.Mode().Type() {
-		return true
-	}
-	// Only a file's time and size say anything: any program writing to /dev/null changes its time (#898).
-	if now.Mode().IsRegular() && (!now.ModTime().Equal(seen.info.ModTime()) || now.Size() != seen.info.Size()) {
+	if !sameInfo(now, seen.info) {
 		return true
 	}
 	// Permission or a lock can be lifted without changing the file, so try a failed read again.
 	return seen.err != nil && !snapshotsEqual(m.snapshot(m.path), seen)
+}
+
+// sameInfo reports whether both are about one file that was not edited in between, or both are nil.
+func sameInfo(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if !os.SameFile(a, b) || a.Mode().Type() != b.Mode().Type() {
+		return false
+	}
+	// Only a file's time and size say anything: any program writing to /dev/null changes its time (#898).
+	return !a.Mode().IsRegular() || a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
 }
 
 // lastFound is the loaded config, and its folder, as the last check found them at Manager.home.

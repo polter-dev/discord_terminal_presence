@@ -408,3 +408,63 @@ func TestWatchReportsRefusedTargetOnce(t *testing.T) {
 		}
 	}
 }
+
+// #983: see checkBrake. The pipe takes the place of the link's file, so that macOS watches it.
+// Linux gives no events for writing to a pipe, so it passes there either way.
+func TestWatchBrakesPipeEvents(t *testing.T) {
+	t.Parallel()
+	path, target := filepath.Join(t.TempDir(), "config.toml"), filepath.Join(t.TempDir(), "target")
+	writeConfig(t, target, "enabled = true\n")
+	symlinkOrSkip(t, target, path)
+	manager, reads := countingManager(path)
+	watchForTest(t, manager)
+
+	var end *os.File // both ends, so that nothing blocks
+	replaceBy(t, target, func(next string) {
+		if err := syscall.Mkfifo(next, 0o600); err != nil {
+			t.Skipf("named pipes unavailable here: %v", err)
+		}
+		var err error
+		if end, err = os.OpenFile(next, os.O_RDWR|syscall.O_NONBLOCK, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+	defer end.Close()
+	one := make([]byte, 1)
+	checkBrake(t, manager, reads, path, func() error {
+		if _, err := end.Write(one); err != nil {
+			return err
+		}
+		_, err := end.Read(one) // so that the pipe never fills up
+		return err
+	})
+}
+
+// A check finds another kind of thing with the same device and inode number, which a system may
+// give out again: here a file had the folder's.
+func TestFileChangedSeesAnotherKindWithSameInode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	writeConfig(t, path, "enabled = true\n")
+	manager := NewManagerPath(path)
+	defer manager.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	folder, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sys points into the FileInfo, which is what os.SameFile compares.
+	seen, now := manager.seen.info.Sys().(*syscall.Stat_t), folder.Sys().(*syscall.Stat_t)
+	seen.Dev, seen.Ino = now.Dev, now.Ino
+	if !os.SameFile(manager.seen.info, folder) {
+		t.Fatal("precondition not established: not the same file")
+	}
+	if !manager.fileChanged() {
+		t.Error("a folder in place of the config is not a change")
+	}
+}
