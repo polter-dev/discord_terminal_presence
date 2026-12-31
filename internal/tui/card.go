@@ -89,7 +89,30 @@ func RenderCard(s CardState, st CardStyles) string {
 		}
 	}
 
-	return st.Card.Render(body.String())
+	text := body.String()
+	if width := st.Card.GetWidth(); width > 0 {
+		text = wrapCardText(text, width-st.Card.GetHorizontalPadding())
+		st.Card = st.Card.UnsetWidth()
+	}
+	return st.Card.Render(text)
+}
+
+// wrapCardText wraps before the frame is drawn, because one row that is too wide widens the
+// whole card. Lip Gloss drops the spaces at a line break, but writes them past the width when
+// a hyphen or a lone zero-width character follows them (#932). Only such spaces are removed.
+func wrapCardText(text string, width int) string {
+	rows := strings.Split(lipgloss.NewStyle().Width(width).Render(text), "\n")
+	for i, row := range rows {
+		for lipgloss.Width(row) > width {
+			space := strings.LastIndexByte(row, ' ')
+			if space < 0 || lipgloss.Width(row[space:]) > 1 {
+				break // a wide character in one column
+			}
+			row = row[:space] + row[space+1:]
+		}
+		rows[i] = row
+	}
+	return strings.Join(rows, "\n")
 }
 
 func writeActivity(b *strings.Builder, activity *presence.Activity, now time.Time, st CardStyles) {
