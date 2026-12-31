@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,7 +116,16 @@ func TestSymlinkedHomeRendersTilde(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setHome(t, home)
 			tilde := config.ResolvedTool{Enabled: true, ShowDirectory: true, DirectoryAllowlist: []string{"~"}}
-			for _, tt := range cwds {
+			// The same directories spelled through $HOME's own link.
+			raw := filepath.Clean(home)
+			sibling := filepath.Base(raw) + "2"
+			spelled := append(slices.Clone(cwds), []struct{ cwd, basename, twoSegments string }{
+				{raw, "~", "~"},
+				{raw + "/myproject", "myproject", "~/myproject"},
+				{raw + "2", sibling, filepath.Base(filepath.Dir(raw)) + "/" + sibling},
+				{raw + "2/myproject", "myproject", sibling + "/myproject"},
+			}...)
+			for _, tt := range spelled {
 				for basenameOnly, want := range map[bool]string{true: tt.basename, false: tt.twoSegments} {
 					if got := publishedDirectory(t, nil, tt.cwd, basenameOnly); got != want {
 						t.Errorf("no allowlist, cwd %q, basename_only=%v: published %q, want %q", tt.cwd, basenameOnly, got, want)

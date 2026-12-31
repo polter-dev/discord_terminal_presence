@@ -1596,18 +1596,23 @@ func displayPaths(resolved config.ResolvedTool, cwd string) (string, string) {
 	if !resolved.DirectoryAllowed(cwd) {
 		return "", ""
 	}
-	home, err := os.UserHomeDir()
+	rawHome, err := os.UserHomeDir()
 	if runtime.GOOS == "windows" {
 		// Windows reports cwd as the process spelled it, links included, so
 		// home is compared as given too.
-		return cwd, home
+		return cwd, rawHome
 	}
+	home := ""
 	if err == nil {
-		home, err = config.ResolveLinks(home)
+		home, err = config.ResolveLinks(rawHome)
 	}
 	if err != nil {
 		// Home unknown: any component could be the account name.
 		return "", ""
+	}
+	// The raw spelling is the floor in case a cwd is ever reported through home's own link.
+	if shown := presence.DirectoryDisplay(cwd, rawHome, false); shown == "~" || strings.HasPrefix(shown, "~/") {
+		return cwd, rawHome
 	}
 	return cwd, home
 }
