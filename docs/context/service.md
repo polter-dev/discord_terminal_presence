@@ -495,22 +495,37 @@ program beside the real key, a link to termp when the link's name or termp's own
 white space, and a value of only white space before the `Program` that counts. Of two equal keys
 the last one counts, for the reader as for launchd. The plists of every release still read as own,
 also for a termp whose file name ends in white space.
-The reader also stops where Apple's parser stops (#1053): it reads one `plist` element, or a bare
-`dict`, and nothing after its end tag, so what follows neither proves nor disproves ownership. Before,
-keys after `</plist>` that named termp made another program's plist read as own. Apple's parser
-rejects the whole file for another element between the job's `</dict>` and `</plist>`, for a key
-without a value, and for a comment, a processing instruction or an element inside a key or inside a
-value that is not an array or a dict. The reader returns an error for these, so ownership cannot be
-verified and `--force` is needed. A comment between elements is fine. A raw carriage return in a value
-stays, although Go's decoder turns it into a line feed (`launchAgentText`). Three rules were right
-before and now have tests: an empty `Program` does not fall through to `ProgramArguments`, the last of
-two `ProgramArguments` counts, and `program` is not `Program`. All of this was judged by `plutil`. Real
-launchd on a runner agreed on keys or a second `plist` after `</plist>` (it refuses the file, so nothing
-runs), keys after `</dict>`, comments, and the three rules (it refuses an empty `Program`); a bare
-`dict`, a key without a value, a processing instruction and a carriage return were not run there.
-The reader does not check everything Apple's parser does. It skips stray text between elements, an
-unknown element and a second value after a key, for which Apple's parser rejects the file, and it
-reads a `Program` that is not a `string` as text.
+Where a file is not simply one job, the reader now refuses more than Apple's parser does (#1053). It
+reads one `plist` element, or a bare `dict`. After the end tag only white space and XML comments may
+follow; anything else is an error. `plutil` ignores whatever follows, but real launchd refused both files
+it was given with keys or a second `plist` there, so nothing runs from one. Before, keys after `</plist>`
+that named termp made another program's plist read as own. Ignoring the rest, as `plutil` does, would
+be worse than refusing it: files that Apple's parser rejects for something the reader does not check
+would become own. The price is that termp's own plist needs `--force` when someone added text after the end.
+Also errors: another element between the job's `</dict>` and `</plist>`, a key without a value, and a
+comment, a processing instruction or an element inside a key or inside a value that is not an array or
+a dict. Apple's parser rejects the whole file for these. Two shapes that it accepts are refused as
+well, on the safe side: a `plist` inside a `plist` or inside the dict (it rejects only an empty one),
+and a `key` inside `ProgramArguments`, which it takes as one more argument (the reader used to take
+`[/opt/other/tool, <key>Program</key>, termp]` for termp's own). An error means that ownership
+cannot be verified and `--force` is needed. A comment between elements is fine.
+Apple's parser keeps a raw carriage return in a value; Go's decoder turns it into a line feed.
+`launchAgentText` marks such a value with a NUL, which no path holds, so it never proves ownership, also
+not for a termp whose name really has a carriage return (foreign before #1053 too). Three rules were
+right before and now have tests: an empty `Program` does not fall through to `ProgramArguments`, the last
+of two `ProgramArguments` counts, and `program` is not `Program`.
+All of this was judged by `plutil`. Real launchd on a runner agreed on keys after `</dict>`, comments
+inside keys and values and between elements, and the three rules (it refuses an empty `Program`). Not
+run there: a bare `dict`, a comment after `</plist>`, a key without a value, a nested `plist`, a `key` in an
+array, a processing instruction, a carriage return.
+Remaining gaps, the same before #1053: the reader does not validate the file, so a plist that names termp
+as its program reads as own although Apple's parser rejects it or sees something else, when it has:
+text before the XML (an old-style plist whose last line is `// <plist>...</plist>` names another
+program); stray text between elements; CDATA between elements; a DOCTYPE with an internal subset;
+a second value for a key, or a value without a key; an unknown or prefixed element; an integer, date or
+other scalar with a wrong value; a nested key without a value; or a `Program` of type `data`. No termp
+version writes any of these. To reach one, a user must edit by hand a plist that names termp as the
+program; a plain `uninstall` then removes it without `--force`.
 In a unit file systemd ignores the same white space as termp, around a line, a key and a
 value (read in the v255 source, not run). A hand-written plist whose program path ends in `/` or `/.` reads as own only when the rest
 of it is the running termp's own path: through a different link to the same file it read as own

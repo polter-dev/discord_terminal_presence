@@ -478,11 +478,12 @@ func containsAnyFold(text string, needles ...string) bool {
 // the first ProgramArguments entry without one (launchd.plist(5)). Nested values
 // are skipped, because an environment variable may also be called Program. White space
 // in keys and values stays, as in Apple's parser: it is part of the name (#1044). Like that
-// parser it reads one plist, or one bare dict, and nothing after it (#1053).
+// parser it reads one plist, or one bare dict. That parser ignores what follows; here anything but
+// white space and comments is an error, because launchd refuses such a file (#1053).
 func launchAgentExecutable(plist []byte) (string, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(plist))
 	var root, key, program, argument string
-	inJob, afterJob, valueDue := false, false, false
+	inJob, afterJob, ended, valueDue := false, false, false, false
 	for {
 		token, err := decoder.Token()
 		if err == io.EOF {
@@ -491,15 +492,20 @@ func launchAgentExecutable(plist []byte) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("parse launchd plist: %w", err)
 		}
+		if ended {
+			text, _ := token.(xml.CharData)
+			if _, isComment := token.(xml.Comment); !isComment && (text == nil || len(bytes.Trim(text, " \t\r\n")) != 0) {
+				return "", fmt.Errorf("launchd plist is followed by something else")
+			}
+			continue
+		}
 		start, isStart := token.(xml.StartElement)
 		end, isEnd := token.(xml.EndElement)
 		if valueDue && (isEnd || start.Name.Local == "key") {
 			return "", fmt.Errorf("launchd plist has a key without a value")
 		}
 		if isEnd {
-			if end.Name.Local == root {
-				break
-			}
+			ended = end.Name.Local == root
 			if end.Name.Local == "dict" {
 				afterJob = true
 			}
@@ -561,16 +567,13 @@ func launchAgentText(plist []byte, decoder *xml.Decoder, start xml.StartElement)
 		}
 		switch element := token.(type) {
 		case xml.CharData:
-			// The decoder turns a raw carriage return into a line feed; Apple's parser keeps it.
-			raw := plist[from:decoder.InputOffset()]
-			if cdata, ok := bytes.CutPrefix(raw, []byte("<![CDATA[")); ok {
-				element = bytes.TrimSuffix(cdata, []byte("]]>"))
-			} else if bytes.ContainsRune(raw, '\r') {
-				again, _ := xml.NewDecoder(bytes.NewReader(bytes.ReplaceAll(raw, []byte("\r"), []byte("&#13;")))).Token()
-				element, _ = again.(xml.CharData)
-			}
 			if depth == 1 {
 				text = append(text, element...)
+				// The decoder turns a raw carriage return into a line feed; Apple's parser keeps it.
+				// A NUL is in no path, so such a value is never taken for termp's own.
+				if bytes.ContainsRune(plist[from:decoder.InputOffset()], '\r') {
+					text = append(text, 0)
+				}
 			}
 		case xml.EndElement:
 			if depth--; depth == 0 {
@@ -605,28 +608,32 @@ func launchAgentFirstProgramArgument(plist []byte, decoder *xml.Decoder) (string
 		if start.Name.Local != "array" {
 			return "", fmt.Errorf("launchd ProgramArguments is not an array")
 		}
-		for {
+		for executable := ""; ; {
 			token, err := decoder.Token()
 			if err != nil {
 				return "", fmt.Errorf("parse launchd ProgramArguments array: %w", err)
 			}
 			switch element := token.(type) {
 			case xml.StartElement:
-				if element.Name.Local != "string" {
+				value, err := launchAgentText(plist, decoder, element)
+				switch {
+				case err != nil:
+					return "", fmt.Errorf("parse launchd ProgramArguments array: %w", err)
+				case element.Name.Local == "key":
+					return "", fmt.Errorf("launchd ProgramArguments holds a key")
+				case executable != "": // only the first value counts
+				case element.Name.Local != "string":
 					return "", fmt.Errorf("launchd ProgramArguments first value is not a string")
-				}
-				executable, err := launchAgentText(plist, decoder, element)
-				if err != nil {
-					return "", fmt.Errorf("parse launchd executable: %w", err)
-				}
-				if executable == "" {
+				case value == "":
 					return "", fmt.Errorf("launchd ProgramArguments executable is empty")
+				default:
+					executable = value
 				}
-				return executable, nil
 			case xml.EndElement:
-				if element.Name.Local == "array" {
+				if executable == "" {
 					return "", fmt.Errorf("launchd ProgramArguments is empty")
 				}
+				return executable, nil
 			}
 		}
 	}
