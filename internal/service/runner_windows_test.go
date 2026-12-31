@@ -17,7 +17,7 @@ func TestUTF8CommandTimesOutWithItsProgram(t *testing.T) {
 	cmd.WaitDelay = 30 * time.Second
 	start := time.Now()
 	out, err := cmd.CombinedOutput()
-	if elapsed := time.Since(start); err == nil || len(out) == 0 || elapsed > 20*time.Second {
+	if elapsed := time.Since(start); err == nil || len(out) == 0 || elapsed > 10*time.Second {
 		t.Fatalf("ended after %s with error %v and output %q, want ping started, then stopped at 3s", elapsed, err, out)
 	}
 }
