@@ -21,8 +21,7 @@ type Manager struct {
 	current          Config
 	accepted         fileSnapshot
 	seen             fileSnapshot // what the last reload read, loaded or not; no info if it never settled
-	home             string       // the file whose deletion the check reports; set by Watch on macOS only (#859)
-	allWatched       bool         // whether Watch could ask for events in every folder
+	home             string       // the place Watch, or the first load after it, found the config at; empty until then
 	lastErr          error
 	pendingLoosening pendingEnabledLoosening
 	horizon          time.Duration
@@ -241,7 +240,7 @@ func (m *Manager) reload() error {
 	if !ok {
 		// This may have been the loosening retry, which fires once, so let the check in Watch try again.
 		m.mu.Lock()
-		m.seen = fileSnapshot{exists: true} // no info, so any file differs, and a missing one counts as deleted
+		m.seen = fileSnapshot{exists: true} // no info, so any file differs, and a missing one counts as gone
 		m.mu.Unlock()
 		return nil
 	}
@@ -255,13 +254,8 @@ func (m *Manager) reload() error {
 		return nil
 	}
 	m.seen = snap
-	if m.home != "" && snap.exists {
-		// Like the file-watching library, move on to a new file only once the old one is gone.
-		if info, err := os.Lstat(m.home); err != nil || info.Mode()&os.ModeSymlink != 0 {
-			if now, err := filepath.EvalSymlinks(m.path); err == nil {
-				m.home = now
-			}
-		}
+	if m.home == "" && snap.exists {
+		m.home, _ = filepath.EvalSymlinks(m.path)
 	}
 	if held := m.pendingLoosening.snapshot; held.exists && !snap.exists {
 		// The file vanished while its change was held: keep the last config, not defaults that may
@@ -376,8 +370,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 		return err
 	}
 	dir := filepath.Dir(m.path)
-	allWatched, err := addDir(watcher, dir)
-	if err != nil {
+	if err := addDir(watcher, dir); err != nil {
 		_ = watcher.Close()
 		return err
 	}
@@ -389,27 +382,28 @@ func (m *Manager) Watch(ctx context.Context) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		resolved, err = danglingTarget(m.path) // Save creates this file (#689); a plain missing config errors here and stays unresolved
 	}
+	if err == nil {
+		m.mu.Lock()
+		m.home = resolved
+		m.mu.Unlock()
+	}
 	if err == nil && resolved != target {
 		target = resolved
 		if targetDir := filepath.Dir(target); targetDir != dir {
-			watched, err := addDir(watcher, targetDir)
-			if err != nil {
+			if err := addDir(watcher, targetDir); err != nil {
 				m.reportWatchFailure(err) // keep watching the link's directory as before
 			}
-			allWatched = allWatched && watched
 		}
-	}
-
-	if runtime.GOOS == "darwin" {
-		// Events miss a deletion in a folder addDir skipped, or once a pipe blocks the library.
-		m.mu.Lock()
-		m.home, m.allWatched = target, allWatched
-		m.mu.Unlock()
 	}
 
 	// When the link's directory is itself reached through a symlink, both watches are one
 	// directory and the target's events arrive under the link's directory (#732).
 	alias := filepath.Join(dir, filepath.Base(target))
+
+	var last lastFound
+	if runtime.GOOS == "darwin" {
+		m.fileDeleted(&last) // remember where the config is now
+	}
 
 	go func() {
 		defer watcher.Close()
@@ -433,6 +427,10 @@ func (m *Manager) Watch(ctx context.Context) error {
 				if m.fileChanged() {
 					_ = m.Reload()
 				}
+				// Events miss a deletion in a folder addDir skipped, or once a pipe blocks the library (#859).
+				if runtime.GOOS == "darwin" && m.fileDeleted(&last) {
+					_ = m.Reload()
+				}
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
@@ -448,9 +446,9 @@ func (m *Manager) Watch(ctx context.Context) error {
 
 // addDir watches dir for events. On macOS the library opens every entry of dir, following
 // links, and waits forever on a pipe (#806), so a folder with a link to anything but a file or
-// folder, or with a device in it, is left to the check in Watch, and watched is false.
+// folder, or with a device in it, is left to the check in Watch.
 // shortcut: a link to a pipe made after this look still blocks the library, until it opens files without waiting.
-func addDir(watcher *fsnotify.Watcher, dir string) (watched bool, err error) {
+func addDir(watcher *fsnotify.Watcher, dir string) error {
 	if runtime.GOOS == "darwin" {
 		entries, _ := os.ReadDir(dir) // Add reports an unreadable folder
 		for _, entry := range entries {
@@ -459,23 +457,22 @@ func addDir(watcher *fsnotify.Watcher, dir string) (watched bool, err error) {
 			}
 			info, err := os.Stat(filepath.Join(dir, entry.Name()))
 			if err == nil && !info.Mode().IsRegular() && !info.IsDir() {
-				return false, nil
+				return nil
 			}
 		}
 	}
-	err = watcher.Add(dir)
-	return err == nil, err
+	return watcher.Add(dir)
 }
 
 // fileChanged reports whether path now leads to something the last reload did not read.
 func (m *Manager) fileChanged() bool {
 	now, err := statConfig(m.path)
-	m.mu.RLock()
-	seen, home, allWatched := m.seen, m.home, m.allWatched
-	m.mu.RUnlock()
 	if err != nil {
-		return errors.Is(err, fs.ErrNotExist) && seen.exists && home != "" && deletedFrom(home, allWatched)
+		return false // a missing file is left to the events
 	}
+	m.mu.RLock()
+	seen := m.seen
+	m.mu.RUnlock()
 	if !os.SameFile(now, seen.info) || !now.ModTime().Equal(seen.info.ModTime()) || now.Size() != seen.info.Size() {
 		return true
 	}
@@ -483,15 +480,54 @@ func (m *Manager) fileChanged() bool {
 	return seen.err != nil && !snapshotsEqual(m.snapshot(m.path), seen)
 }
 
-// deletedFrom reports whether a config that is no longer found was deleted, rather than its link
-// removed or repointed, which leaves the file at home and keeps the last config (#770).
-func deletedFrom(home string, allWatched bool) bool {
-	if _, err := os.Stat(home); !errors.Is(err, fs.ErrNotExist) {
+// lastFound is the loaded config, and its folder, as the last check found them at Manager.home.
+// Both are nil once the path led elsewhere: a repointed config keeps its settings when it
+// disappears (#770).
+type lastFound struct{ dir, file os.FileInfo }
+
+// fileDeleted reports whether the loaded config was deleted: the path still leads to home, the
+// folder there is still the same one, and the file is gone. A removed or repointed link, or a
+// folder that was deleted, moved, replaced or unmounted, keeps the last config. It has to see
+// every check, because it also updates last.
+func (m *Manager) fileDeleted(last *lastFound) bool {
+	file, err := os.Stat(m.path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	// A folder that vanished without an event may be an ejected drive, which also keeps the last config.
-	_, err := os.Stat(filepath.Dir(home))
-	return err == nil || !allWatched
+	m.mu.RLock()
+	seen, home := m.seen, m.home
+	m.mu.RUnlock()
+	if err != nil {
+		dir, dirErr := os.Stat(filepath.Dir(home))
+		place, err := configPlace(m.path)
+		if err != nil || dirErr != nil || place != home || !os.SameFile(dir, last.dir) {
+			*last = lastFound{}
+			return false
+		}
+		return seen.exists && (seen.info == nil || os.SameFile(seen.info, last.file))
+	}
+	// The folder first: if the file is still there after that, this is the folder it is in.
+	dir, dirErr := os.Stat(filepath.Dir(home))
+	place, err := filepath.EvalSymlinks(m.path)
+	switch {
+	case err != nil: // gone just now, so leave it to the next check
+	case dirErr != nil || place != home:
+		*last = lastFound{}
+	case os.SameFile(file, seen.info):
+		*last = lastFound{dir, file}
+	}
+	return false
+}
+
+// configPlace returns where path leads to although no file is there.
+func configPlace(path string) (string, error) {
+	place, err := danglingTarget(path)
+	if errors.Is(err, fs.ErrNotExist) { // not a link
+		var dir string
+		dir, err = filepath.EvalSymlinks(filepath.Dir(path))
+		place = filepath.Join(dir, filepath.Base(path))
+	}
+	return place, err
 }
 
 func statConfig(path string) (os.FileInfo, error) {

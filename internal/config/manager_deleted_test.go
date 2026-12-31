@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -172,19 +173,22 @@ func TestWatchIgnoresShortDisappearance(t *testing.T) {
 	}
 }
 
-// #770, #859: where the old file still exists, a removed link and a removed new
-// target keep the last config, as they do when events report deletions.
+// #770, #859: whatever happened before, a removed link and a removed new target
+// keep the last config.
 func TestWatchKeepsConfigWhenLinkIsRemovedNextToDevice(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("elsewhere an event reports the removed link, and the defaults apply")
 	}
 	for _, tc := range []struct {
-		name             string
-		created, repoint bool
+		name                      string
+		created, repoint, oldGone bool // set up before the last step
+		removeLink                bool // the last step; otherwise the target is removed
 	}{
-		{"link removed", false, false},
-		{"new target removed", false, true},
-		{"new target removed, link created after start", true, true},
+		{"link removed", false, false, false, true},
+		{"new target removed", false, true, false, false},
+		{"new target removed, link created after start", true, true, false, false},
+		{"link removed after its old target", false, true, true, true},
+		{"new target removed after the old one", false, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -200,7 +204,7 @@ func TestWatchKeepsConfigWhenLinkIsRemovedNextToDevice(t *testing.T) {
 				symlinkOrSkip(t, file, path)
 				awaitManager(t, manager, "the created link", func() bool { return manager.current.Pin == "mine" })
 			}
-			gone := path
+			gone := file
 			if tc.repoint {
 				gone = filepath.Join(filepath.Dir(file), "other.toml")
 				writeDeletedTest(t, gone, deletedHides)
@@ -210,12 +214,21 @@ func TestWatchKeepsConfigWhenLinkIsRemovedNextToDevice(t *testing.T) {
 				symlinkOrSkip(t, gone, path)
 				awaitEnabled(t, manager, false, "the repoint")
 			}
+			if tc.oldGone {
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.removeLink {
+				gone = path
+			}
 			reloadsUntilQuiet(t, manager)
 			before, _ := manager.Current()
 			if err := os.Remove(gone); err != nil {
 				t.Fatal(err)
 			}
-			if n := reloadsUntilQuiet(t, manager); n != 0 {
+			// Twice, because a check, a settle, a hold and another settle can outlast one wait.
+			if n := reloadsUntilQuiet(t, manager) + reloadsUntilQuiet(t, manager); n != 0 {
 				t.Errorf("%d reloads", n)
 			}
 			if cfg, err := manager.Current(); err != nil || cfg.Enabled != before.Enabled || cfg.Pin != "mine" {
@@ -225,51 +238,173 @@ func TestWatchKeepsConfigWhenLinkIsRemovedNextToDevice(t *testing.T) {
 	}
 }
 
-// #859: when the periodic check takes a missing config for a deleted one.
-func TestPeriodicCheckOfMissingConfig(t *testing.T) {
+// #859: a config whose folder disappears, or is replaced by another one, was not deleted. That is
+// how an ejected drive looks: a volume mounted on a folder leaves that folder behind, empty.
+func TestWatchKeepsConfigWhenFolderDisappears(t *testing.T) {
 	for _, tc := range []struct {
-		name                   string
-		home                   string // below the test's folder, which holds only "kept"
-		allWatched, neverFound bool
-		want                   bool
+		name                     string
+		linked, device, replaced bool
 	}{
-		{"deleted", "gone.toml", true, false, true},
-		{"already loaded as missing", "gone.toml", true, true, false},
-		{"file still at its place", "kept", false, false, false},
-		{"folder gone, may be an ejected drive", "folder/gone.toml", true, false, false},
-		{"folder gone, events never expected", "folder/gone.toml", false, false, true},
+		{"config folder replaced", false, false, true},
+		{"config folder replaced, device", false, true, true},
+		{"target's folder replaced", true, false, true},
+		{"target's folder replaced, device", true, true, true},
+		{"config folder gone, device", false, true, false},
+		{"target's folder gone, device", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, "config.toml")
-			writeDeletedTest(t, filepath.Join(dir, "kept"), "")
-			if !tc.neverFound {
-				writeDeletedTest(t, path, deletedShows)
-			}
-			manager := NewManagerPath(path)
-			defer manager.Close()
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Parallel()
+			path, file := deletedFixture(t, tc.linked, tc.device, deletedHides)
+			manager := newManagerPathWithHorizon(path, snapshotConfigFile, time.Now, time.Sleep, 50*time.Millisecond)
+			watchForTest(t, manager)
+			folder, away := filepath.Dir(file), filepath.Join(filepath.Dir(filepath.Dir(file)), "away")
+			if err := os.Rename(folder, away); err != nil {
 				t.Fatal(err)
 			}
-			if manager.fileChanged() {
-				t.Error("a missing config counts as changed although Watch set no home")
+			if tc.replaced {
+				if err := os.Mkdir(folder, 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
-			manager.home, manager.allWatched = filepath.Join(dir, filepath.FromSlash(tc.home)), tc.allWatched
-			if got := manager.fileChanged(); got != tc.want {
-				t.Errorf("fileChanged() = %v, want %v", got, tc.want)
+			// Twice, because a check, a settle, a hold and another settle can outlast one wait.
+			if n := reloadsUntilQuiet(t, manager) + reloadsUntilQuiet(t, manager); n != 0 {
+				t.Errorf("%d reloads", n)
 			}
+			if cfg, err := manager.Current(); err != nil || cfg.Enabled || cfg.Pin != "mine" {
+				t.Errorf("enabled=%v pin=%q err=%v, want the last config", cfg.Enabled, cfg.Pin, err)
+			}
+			if tc.replaced {
+				if err := os.Remove(folder); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Rename(away, folder); err != nil {
+				t.Fatal(err)
+			}
+			writeDeletedTest(t, file, "enabled = false\npin = \"back\"\n")
+			awaitManager(t, manager, "an edit after the folder is back", func() bool { return manager.current.Pin == "back" })
 		})
 	}
 }
 
-// #859: elsewhere events report a deletion, so there the check leaves a missing config alone.
-func TestWatchSetsHomeOnMacOnly(t *testing.T) {
-	path, _ := deletedFixture(t, false, false, deletedShows)
-	manager := NewManagerPath(path)
-	watchForTest(t, manager)
-	manager.mu.RLock()
-	defer manager.mu.RUnlock()
-	if got, want := manager.home != "", runtime.GOOS == "darwin"; got != want {
-		t.Errorf("home = %q, want one on macOS only", manager.home)
+// #859: what the periodic check takes for a deleted config, step by step on every OS. Watch asks
+// it on macOS only.
+func TestFileDeleted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		act  func(manager *Manager, file string) error // file is the config or what it links to
+		want bool
+	}{
+		{"deleted", func(_ *Manager, file string) error { return os.Remove(file) }, true},
+		{"folder deleted", func(_ *Manager, file string) error { return os.RemoveAll(filepath.Dir(file)) }, false},
+		{"folder replaced", func(_ *Manager, file string) error {
+			dir := filepath.Dir(file)
+			return errors.Join(os.Rename(dir, dir+".old"), os.Mkdir(dir, 0o755))
+		}, false},
+		{"folder unreadable", func(_ *Manager, file string) error { return os.Chmod(filepath.Dir(file), 0) }, false},
+		{"another file loaded, then deleted", func(manager *Manager, file string) error {
+			return errors.Join(
+				os.WriteFile(file+".new", []byte(deletedHides+"# new\n"), 0o600),
+				os.Rename(file+".new", file), manager.Reload(), os.Remove(file))
+		}, false}, // the check has not seen where that one was loaded from
+	} {
+		for _, linked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, linked %v", tc.name, linked), func(t *testing.T) {
+				path, file := deletedFixture(t, linked, false, deletedHides)
+				manager := NewManagerPath(path)
+				defer manager.Close()
+				if err := manager.Reload(); err != nil { // finds the config's place, as in Watch
+					t.Fatal(err)
+				}
+				var last lastFound
+				if manager.fileDeleted(&last) {
+					t.Fatal("a config that is there counts as deleted")
+				}
+				t.Cleanup(func() { os.Chmod(filepath.Dir(file), 0o755) })
+				if err := tc.act(manager, file); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if got := manager.fileDeleted(&last); got != tc.want {
+						t.Errorf("fileDeleted() = %v, want %v", got, tc.want)
+					}
+				}
+				if !tc.want {
+					return
+				}
+				if err := manager.Reload(); err != nil {
+					t.Fatal(err)
+				}
+				if manager.fileDeleted(&last) {
+					t.Error("a config already loaded as missing counts as deleted again")
+				}
+			})
+		}
 	}
+}
+
+// #770, #859: a config loaded from another file stays when the link is put back to the first
+// file, which is gone by now, even if a reload in between did not settle.
+func TestFileDeletedForgetsHomeAfterRepoint(t *testing.T) {
+	path, file := deletedFixture(t, true, false, deletedShows)
+	other := filepath.Join(filepath.Dir(file), "other.toml")
+	writeDeletedTest(t, other, deletedHides)
+	manager := NewManagerPath(path)
+	defer manager.Close()
+	var last lastFound
+	relink := func(target string) {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, target, path)
+	}
+	check := func(after string) {
+		t.Helper()
+		if manager.fileDeleted(&last) {
+			t.Errorf("the config counts as deleted after %s", after)
+		}
+	}
+	if err := manager.Reload(); err != nil { // finds the config's place, as in Watch
+		t.Fatal(err)
+	}
+	check("the start")
+	relink(other)
+	if err := manager.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	check("the repoint")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	manager.seen = fileSnapshot{exists: true} // as after a reload that did not settle
+	manager.mu.Unlock()
+	relink(file)
+	check("the link was put back")
+}
+
+// #859: a config folder that is deleted and made again while termp runs has no events any more.
+func TestWatchNoticesDeletedConfigInRecreatedFolder(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("elsewhere the check leaves a missing config to events")
+	}
+	t.Parallel()
+	path, _ := deletedFixture(t, false, false, deletedShows)
+	manager := newManagerPathWithHorizon(path, snapshotConfigFile, time.Now, time.Sleep, 50*time.Millisecond)
+	watchForTest(t, manager)
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	awaitManager(t, manager, "defaults for the deleted folder", func() bool { return manager.current.Pin == "" })
+	if err := os.Mkdir(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeDeletedTest(t, path, deletedShows)
+	awaitManager(t, manager, "the config in the new folder", func() bool { return manager.current.Pin == "mine" })
+	reloadsUntilQuiet(t, manager)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	awaitManager(t, manager, "defaults for the deleted config", func() bool { return manager.current.Pin == "" })
 }
