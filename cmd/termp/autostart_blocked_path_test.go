@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/polter-dev/discord_terminal_presence/internal/service"
 	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 )
 
@@ -39,21 +40,84 @@ func adviceIn(text string) (found []advice) {
 	return found
 }
 
-// A file in the place of the definition's folder, or of one above it, leaves no definition,
-// so enable and disable act as for a missing one (#913). An install cannot work there, so
-// the text names the file instead of advising one.
-func TestEnableAndDisableBelowARegularFileActAsForAMissingDefinition(t *testing.T) {
+// blockedShape is what the user has at a place on the definition's path: nothing at all for "".
+// says is what an answer says about it, "" where an install works.
+type blockedShape struct{ kind, at, says string }
+
+// blockedShapes lists every kind at every place it is tested at. A link to a folder is a folder,
+// and an install replaces a dangling link in the definition's own place.
+func blockedShapes(goos string) []blockedShape {
+	const (
+		notAFolder   = " is not a folder; move or remove it to set autostart up"
+		leadsNowhere = " is a link that leads nowhere; remove it, or restore what it points to, to set autostart up"
+	)
+	folders, definition := []string{".config", ".config/systemd", ".config/systemd/user", "XDG_CONFIG_HOME"}, ".config/systemd/user/"+service.ServiceName
+	if goos == "darwin" {
+		folders, definition = []string{"Library", "Library/LaunchAgents"}, "Library/LaunchAgents/"+service.Label+".plist"
+	}
+	shapes := []blockedShape{{}, {"dangling link", definition, ""}, {"link through a file", definition, leadsNowhere},
+		{"dangling link in a linked folder", folders[1], leadsNowhere}}
+	for _, folder := range folders {
+		shapes = append(shapes, blockedShape{"file", folder, notAFolder}, blockedShape{"link to a folder", folder, ""},
+			blockedShape{"dangling link", folder, leadsNowhere}, blockedShape{"link through a file", folder, leadsNowhere})
+	}
+	return shapes
+}
+
+// build creates the shape below home and returns its path. A broken link points to target/sub.
+func (s blockedShape) build(t *testing.T, home string) string {
+	t.Helper()
+	path := filepath.Join(home, s.at)
+	if s.at == "XDG_CONFIG_HOME" { // named by the variable
+		t.Setenv(s.at, path)
+	}
+	link := func(target, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(home, target), path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch s.kind {
+	case "file":
+		matrixFile(t, path, []byte("mine"))
+	case "link to a folder":
+		link("real", path)
+		if err := os.Mkdir(filepath.Join(home, "real"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	case "dangling link in a linked folder":
+		if err := os.MkdirAll(filepath.Join(home, "real"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link("real", filepath.Dir(path))
+		link("target/sub", path)
+	case "link through a file":
+		matrixFile(t, filepath.Join(home, "target"), []byte("mine"))
+		link("target/sub", path)
+	case "dangling link":
+		link("target/sub", path)
+	}
+	return path
+}
+
+// Something else in the place of the definition's folder, or of one above it, leaves no
+// definition, so enable and disable act as for a missing one. An install cannot work there, so
+// the text names the file (#913) or the link (#1061) instead of advising one.
+func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("launchd and systemd definitions name Unix paths")
 	}
 	const (
 		stopped       = "stopped daemon (pid 4242) / "
-		blocked       = "FILE is not a folder; move or remove it to set autostart up"
+		blocked       = "BLOCKED"
 		noLoginDomain = "Could not find domain for user gui: 501\n"
 	)
 	type want struct {
 		missing string // the output for a missing definition
-		blocked string // the output for a blocked path; FILE is what blocks it
+		blocked string // the output for a blocked path; BLOCKED says what blocks it
 		changes string
 		stops   int
 	}
@@ -92,28 +156,18 @@ func TestEnableAndDisableBelowARegularFileActAsForAMissingDefinition(t *testing.
 		{"darwin", "launchctl print fails", matrixDarwin(nil, true, "Operation not permitted\n"),
 			want{silent, silent, "bootout", 0}, notInstalled},
 	} {
-		// "" is the missing definition; "XDG_CONFIG_HOME" names a file by the variable.
-		blocks := map[string][]string{
-			"linux":  {"", ".config", ".config/systemd", ".config/systemd/user", "XDG_CONFIG_HOME"},
-			"darwin": {"", "Library", "Library/LaunchAgents"},
-		}[test.goos]
 		for command, want := range map[string]want{"disable": test.disable, "enable": test.enable} {
-			for _, block := range blocks {
-				t.Run(test.goos+"/"+test.state+"/"+command+"/file at "+block, func(t *testing.T) {
+			for _, shape := range blockedShapes(test.goos) {
+				t.Run(test.goos+"/"+test.state+"/"+command+"/"+shape.kind+" at "+shape.at, func(t *testing.T) {
 					env := newMatrixEnv(t, test.goos, matrixState{build: test.build})
 					env.home = filepath.Join(env.home, "a\x1b[31m\u202eb") // must not be printed raw
 					t.Setenv("HOME", env.home)
-					file := filepath.Join(env.home, block)
-					if block != "" {
-						matrixFile(t, file, []byte("mine"))
-					}
-					if block == "XDG_CONFIG_HOME" {
-						t.Setenv(block, file)
-					}
+					path := shape.build(t, env.home)
+					link, _ := os.Readlink(path)
 					text, changes, stops, _ := enableOrDisable(t, command, env)
 					wantText := want.missing
-					if block != "" {
-						wantText = strings.ReplaceAll(want.blocked, "FILE", terminaltext.SanitizeSingleLine(file))
+					if shape.says != "" {
+						wantText = strings.ReplaceAll(want.blocked, blocked, terminaltext.SanitizeSingleLine(path)+shape.says)
 					}
 					if text != wantText {
 						t.Errorf("printed %q\nwant    %q", text, wantText)
@@ -121,16 +175,68 @@ func TestEnableAndDisableBelowARegularFileActAsForAMissingDefinition(t *testing.
 					if changes != want.changes || stops != want.stops {
 						t.Errorf("changing calls: %s, daemon stops: %d; want %s, %d", changes, stops, want.changes, want.stops)
 					}
-					if data, err := os.ReadFile(file); block != "" && (err != nil || string(data) != "mine") {
+					if data, err := os.ReadFile(path); shape.kind == "file" && (err != nil || string(data) != "mine") {
 						t.Errorf("the user's file changed: %q, %v", data, err)
 					}
+					if now, _ := os.Readlink(path); now != link {
+						t.Errorf("the user's link changed: %q, was %q", now, link)
+					}
 					for _, advised := range adviceIn(text) {
-						if block == "" {
+						if shape.says == "" {
 							break
 						}
 						if out, err := captureStdout(t, advised.run); err != nil {
-							t.Errorf("advised `%s`, which fails: %s", advised.command, matrixOutcome(out, err))
+							t.Errorf("advised `%s`, which fails: %q", advised.command, matrixOutcome(out, err))
 						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// Doing what the text says about a link that leads nowhere is enough: an install then works
+// (#1061). Where the text advises an install at once, that works as well.
+func TestInstallWorksOnceABlockingLinkIsRemovedOrRestored(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd and systemd definitions name Unix paths")
+	}
+	builds := map[string]func(*testing.T, *matrixEnv){"linux": matrixLinux(nil, "", true), "darwin": matrixDarwin(nil, false, "")}
+	for goos, build := range builds {
+		for _, shape := range blockedShapes(goos) {
+			remedies := []string{"remove", "restore"}
+			if shape.kind == "file" {
+				continue
+			} else if shape.says == "" {
+				remedies = []string{"nothing"}
+			}
+			for _, remedy := range remedies {
+				t.Run(goos+"/"+shape.kind+" at "+shape.at+"/"+remedy, func(t *testing.T) {
+					env := newMatrixEnv(t, goos, matrixState{build: build})
+					path, target := shape.build(t, env.home), filepath.Join(env.home, "target")
+					definition := env.manager.DefinitionState().Path
+					var err error
+					switch remedy {
+					case "remove":
+						err = os.Remove(path)
+					case "restore":
+						if err = os.RemoveAll(target); err != nil {
+							break
+						}
+						if path == definition {
+							matrixFile(t, filepath.Join(target, "sub"), nil)
+						} else {
+							err = os.MkdirAll(filepath.Join(target, "sub"), 0o755)
+						}
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if out, err := captureStdout(t, func() error { return install([]string{"--force"}) }); err != nil {
+						t.Errorf("termp autostart install fails: %q", matrixOutcome(out, err))
+					}
+					if info, err := os.Stat(definition); err != nil || info.Size() == 0 {
+						t.Errorf("no definition after the install: %v", err)
 					}
 				})
 			}

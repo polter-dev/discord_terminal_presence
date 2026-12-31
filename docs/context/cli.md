@@ -405,9 +405,12 @@ in the file removal, in `stopDaemonAndPublisher` (the PID file is below `XDG_RUN
 cache folder; a daemon found through `discord.json` is still stopped, and `termp stop` says "daemon
 is not running") and in the service `Uninstall` (the systemd unit is below `XDG_CONFIG_HOME`).
 `autostart disable` and `autostart enable` also act as for a missing definition there (exit status,
-calls, `disable` still stops the daemon), but an install would fail, so they print "autostart not
+calls that change something, `disable` still stops the daemon; macOS `disable` makes one more
+read-only `launchctl print`), but an install would fail, so they print "autostart not
 installed: <path> is not a folder; move or remove it to set autostart up" instead of the advice to
-run it; `disable` adds "(nothing to disable)" (#913, `autostart_blocked_path_test.go`). For a loaded
+run it; `disable` adds "(nothing to disable)" (#913, `autostart_blocked_path_test.go`). For a link on
+the path that leads nowhere they say "<link> is a link that leads nowhere; remove it, or restore what
+it points to, to set autostart up" (#1061; `service.md` says which link). For a loaded
 launchd job the same sentence replaces the install half of the advice, and `enable` still names
 `termp autostart uninstall`, which works there.
 Permission errors, link loops and every other failure still end in exit 1.

@@ -183,9 +183,15 @@ one (#886), and so do `Disable` and `Enable` (#913): a loaded launchd job is unl
 below, and `termp autostart disable` goes on to stop the daemon. Only their text differs: an install
 cannot work there, so `State.Message` names what is in the way (`blockedBy`: "<path> is not a folder;
 move or remove it to set autostart up") and the CLI prints that in place of its install advice, also
-beside a loaded job. For a missing definition `Message` holds no such text. A permission error is
-refused earlier (#923, above); every other `os.Stat` error is still returned. The
-macOS `status()` does not count such a path as a missing plist, so `Enable` marks the
+beside a loaded job. A link on the path that does not lead anywhere, because its target is missing or
+runs through a regular file, reads as a missing definition too, but an install fails on it: there the
+text is "<link> is a link that leads nowhere; remove it, or restore what it points to, to set
+autostart up" (#1061). It names the link on the definition's path, the first broken one from the home
+folder down, never its target; a link to a real folder is a folder. In the definition's own place only
+a link through a regular file is named, because an install replaces a dangling one. For a missing
+definition `Message` holds no such text. A permission error is refused earlier (#923, above); every
+other `os.Stat` error is still returned. The
+macOS `status()` does not count an `ENOTDIR` path as a missing plist, so `Enable` marks the
 orphan itself, `Disable` and `Uninstall` ask `launchctl print` once more than for a missing one, and
 `termp status` shows the loaded job without the `Orphaned` advice.
 On macOS launchd keeps running a loaded job whose plist was deleted by hand, and `KeepAlive`
