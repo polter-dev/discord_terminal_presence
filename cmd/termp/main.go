@@ -1795,7 +1795,7 @@ func stop(args []string) error {
 	return nil
 }
 
-func stopRunningDaemon() (int, bool, error) {
+func stopRunningDaemon(autostartWillRelaunch bool) (int, bool, error) {
 	pidPath := pidFilePath()
 	var publisher daemonPIDRecord
 	if state, ok := readDaemonDiscordState(daemonDiscordStatePath()); ok &&
@@ -1811,7 +1811,7 @@ func stopRunningDaemon() (int, bool, error) {
 		processLooksLikeTermpAtPath,
 		commandSignalTermpProcessAtPath,
 		time.Sleep,
-		false,
+		autostartWillRelaunch,
 	)
 	if errors.Is(err, errDaemonNotRunning) || errors.Is(err, errUnreadablePIDFileRemoved) {
 		return 0, false, nil

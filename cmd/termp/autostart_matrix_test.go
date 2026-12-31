@@ -471,7 +471,7 @@ func matrixUninstallAll(force bool) func(*testing.T, *matrixEnv, *matrixCell) {
 		out, err := captureStdout(t, func() error {
 			return uninstallAllWithDeps(force, true, uninstallAllDeps{
 				autostartRefusal: autostartRemovalRefusal,
-				stopDaemon: func() (int, bool, error) {
+				stopDaemon: func(bool) (int, bool, error) {
 					wasRunning := running
 					running = false
 					return 4242, wasRunning, nil

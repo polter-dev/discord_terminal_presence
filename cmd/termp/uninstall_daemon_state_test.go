@@ -16,7 +16,7 @@ import (
 
 func stubbedUninstallDeps(out *bytes.Buffer, targets func() ([]uninstallRemovalTarget, error)) uninstallAllDeps {
 	return uninstallAllDeps{
-		stopDaemon:       func() (int, bool, error) { return 0, false, nil },
+		stopDaemon:       func(bool) (int, bool, error) { return 0, false, nil },
 		removeAutostart:  func(bool, bool) error { return nil },
 		removeCompletion: func(completioninstall.HomeDirFunc) ([]string, error) { return nil, nil },
 		homeDir:          os.UserHomeDir,

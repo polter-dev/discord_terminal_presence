@@ -67,7 +67,7 @@ func TestUninstallAllUsesIsolatedPathsAndStopsBeforeDeleting(t *testing.T) {
 	var output bytes.Buffer
 	stopCalls := 0
 	deps := uninstallAllDeps{
-		stopDaemon: func() (int, bool, error) {
+		stopDaemon: func(bool) (int, bool, error) {
 			calls = append(calls, "stop")
 			stopCalls++
 			if stopCalls <= 2 {
@@ -152,7 +152,7 @@ func TestUninstallAllPlanListsEveryRemovedCompletion(t *testing.T) {
 
 	var output bytes.Buffer
 	deps := uninstallAllDeps{
-		stopDaemon:       func() (int, bool, error) { return 0, false, nil },
+		stopDaemon:       func(bool) (int, bool, error) { return 0, false, nil },
 		removeAutostart:  func(bool, bool) error { return nil },
 		removeCompletion: completioninstall.UninstallAll,
 		homeDir:          resolveHome,
@@ -191,7 +191,7 @@ func TestUninstallAllStopFailureLeavesEverythingUntouched(t *testing.T) {
 
 	mutated := false
 	deps := uninstallAllDeps{
-		stopDaemon:       func() (int, bool, error) { return 0, false, errors.New("identity validation failed") },
+		stopDaemon:       func(bool) (int, bool, error) { return 0, false, errors.New("identity validation failed") },
 		removeAutostart:  func(bool, bool) error { mutated = true; return nil },
 		removeCompletion: func(completioninstall.HomeDirFunc) ([]string, error) { mutated = true; return nil, nil },
 		homeDir:          func() (string, error) { return filepath.Join(root, "home"), nil },
@@ -220,7 +220,7 @@ func TestUninstallAllCancellationDoesNotStopOrDelete(t *testing.T) {
 	called := false
 	var output bytes.Buffer
 	deps := uninstallAllDeps{
-		stopDaemon:       func() (int, bool, error) { called = true; return 0, false, nil },
+		stopDaemon:       func(bool) (int, bool, error) { called = true; return 0, false, nil },
 		removeAutostart:  func(bool, bool) error { called = true; return nil },
 		removeCompletion: func(completioninstall.HomeDirFunc) ([]string, error) { called = true; return nil, nil },
 		homeDir:          func() (string, error) { return t.TempDir(), nil },
