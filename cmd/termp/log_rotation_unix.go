@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -45,9 +46,30 @@ func openLogLockFile(path string) (*os.File, error) {
 // tightenLogDirectoryPermissions chmods dir to 0700. os.MkdirAll no-ops on an
 // already-existing directory and never tightens its mode, so a log directory
 // created earlier under a looser umask stays loose until this runs
-// (issue #561).
+// (issue #561). A linked log directory keeps working, but its target keeps its
+// own mode (issue #868): the chmod goes to a handle opened with O_NOFOLLOW, so
+// swapping dir for a link at any point cannot redirect it.
 func tightenLogDirectoryPermissions(dir string) error {
-	return os.Chmod(dir, 0o700)
+	file, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err == nil {
+		defer file.Close()
+		return file.Chmod(0o700)
+	}
+	if info, statErr := os.Lstat(dir); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Stat(dir)
+		if err != nil {
+			return err
+		}
+		return requireCurrentUserOwner(target, fmt.Sprintf("daemon log directory %q", dir))
+	}
+	if errors.Is(err, os.ErrPermission) {
+		// Its owner cannot read it, so there is no readable handle to chmod.
+		if err := chmodUnreadableDirectory(dir, 0o700); err != nil {
+			return &os.PathError{Op: "chmod", Path: dir, Err: err}
+		}
+		return nil
+	}
+	return err
 }
 
 func secureLogFileHandle(file *os.File, perm os.FileMode) error {
