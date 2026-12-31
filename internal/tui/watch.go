@@ -137,17 +137,23 @@ func (m WatchModel) View() string {
 		Now:       m.now,
 		Recent:    m.recent,
 	}
+	if m.width > 0 && m.width < 8 {
+		m.styles.Card = lipgloss.NewStyle() // the frame would leave no room for a wide character
+	}
 	banner := m.banner()
-	quit := m.styles.Muted.Render("press q to quit")
+	quit := m.styles.Muted.Render(fitHint(m.width, "press q to quit", "q quit", "q"))
 
-	parts := []string{m.styles.Title.Render("termp watch - live Discord preview")}
+	parts := []string{m.styles.Title.Render(fitHint(m.width, "termp watch - live Discord preview", "termp watch", "termp"))}
 	if banner != "" {
 		parts = append(parts, banner)
 	}
 	parts = append(parts, m.fitCard(card, m.styles), quit)
 	view := strings.Join(parts, "\n\n")
 	if m.height > 0 && lipgloss.Height(view) > m.height {
-		return m.tightView(card, banner, quit)
+		view = m.tightView(card, banner, quit)
+	}
+	if m.width > 0 && lipgloss.Width(view) > m.width {
+		view = truncateBlock(view, m.width) // what no wording or wrapping makes narrow enough
 	}
 	return view
 }
@@ -177,7 +183,7 @@ func (m WatchModel) fitCard(state CardState, styles CardStyles) string {
 // tightView is the view when the whole one is taller than the terminal, where Bubble Tea
 // would drop its top lines: the banner first. It gives up the least useful rows first: the
 // title and blank rows, the oldest recent detections, the end of the banner, then the end
-// of the card.
+// of the card. The last row is the quit hint's, or the banner's if there is only one (#878).
 func (m WatchModel) tightView(state CardState, banner, quit string) string {
 	var lines []string
 	if banner != "" {
@@ -194,16 +200,24 @@ func (m WatchModel) tightView(state CardState, banner, quit string) string {
 		styles.Card = styles.Card.PaddingTop(0).PaddingBottom(0)
 		card = m.fitCard(state, styles)
 	}
-	if keep := max(room-lipgloss.Height(card), 1); len(lines) > keep {
-		const marker = " … run termp status"
+	spare := room - lipgloss.Height(card)
+	if keep := max(spare, 1); len(lines) > keep {
+		marker := " … run termp status"
+		if m.width < lipgloss.Width(marker) || spare < 1 && m.width < 30 {
+			marker = "…" // the pointer would leave no room for the warning
+		}
 		last := strings.TrimRight(ansi.Truncate(ansi.Strip(lines[keep-1]), max(m.width-lipgloss.Width(marker), 0), ""), " ")
 		lines = append(lines[:keep-1], m.warningStyle.Render(last+marker))
 	}
 	cardLines := strings.Split(card, "\n")
-	if keep := max(room-len(lines), 1); len(cardLines) > keep {
-		cardLines = append(m.cutCard(cardLines, keep-1, state, styles), m.styles.Muted.Render("… terminal too short for the whole card"))
+	if keep := room - len(lines); keep < 1 {
+		cardLines = nil
+	} else if len(cardLines) > keep {
+		cardLines = append(m.cutCard(cardLines, keep-1, state, styles), m.styles.Muted.Render(fitHint(m.width,
+			"… terminal too short for the whole card", "… terminal too short", "… too short", "…")))
 	}
-	return strings.Join(append(append(lines, cardLines...), quit), "\n")
+	rows := append(append(lines, cardLines...), quit)
+	return strings.Join(rows[:min(len(rows), m.height)], "\n")
 }
 
 // cutCard keeps the first rows of the card, but gives up details before the state line
@@ -215,7 +229,7 @@ func (m WatchModel) cutCard(lines []string, keep int, state CardState, styles Ca
 	}
 	part := presence.Activity{Name: activity.Name, LargeImage: activity.LargeImage}
 	state.Activity, state.Recent = &part, nil
-	end := func() int { return lipgloss.Height(m.fitCard(state, styles)) - 1 } // the border
+	end := func() int { return lipgloss.Height(m.fitCard(state, styles)) - styles.Card.GetBorderBottomSize() }
 	detailsRow := end()
 	part.Details = activity.Details
 	stateRow := end()

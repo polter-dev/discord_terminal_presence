@@ -177,8 +177,25 @@ Tea would drop the top lines, banner first. That end is not cut strictly from th
 `cutCard` gives up the rows of `details` before those of `state` below them, because `state` can
 hold the folder (#903). It finds those rows by rendering parts of the card, so it must be given the
 same connection state: the two status lines wrap at different widths. `termp status` does not repeat a
-`config watcher error`; a taller terminal shows it whole. Setup
-confirmation/navigation semantics and Ctrl+C's immediate exit must remain stable.
+`config watcher error`; a taller terminal shows it whole.
+
+The watch view is never wider or taller than the terminal, from 1x1 up; 0 means the size is not
+known and sets no limit (#878). Rows run out in this order: title and blank rows, oldest recent
+detections, card padding, all but one row of the banner, the card (its marker is the last row to
+go), the quit hint. So with a warning, 2 rows hold the banner and the quit hint, and 1 row holds
+only the banner; without one, 1 row holds the quit hint. `q` works at every size. termp's own lines
+are chosen by width with `fitHint`: the title is shorter below 34 and 11 columns, the card marker
+below 39, 20 and 11, the quit hint below 15 (`q quit`) and 6 (`q`). A cut banner ends in a plain
+`…` instead of the pointer below 19 columns, and below 30 when the card is cut too, so that the
+row still names the warning. At exactly 19 columns with one spare row it is still the pointer alone.
+Below 8 columns the card has no frame, because one would leave no room for a wide character.
+
+`truncateBlock` cuts what is still too wide. That is the title below 5 columns, a wide character at
+1 column, and one wrap error: Lip Gloss keeps the spaces before a hyphen that starts a new line
+(`prod - staging`), so that row, and with it the whole card, can be too wide by those spaces. No
+text is lost, but the card's right border is off the edge, as it was before #878.
+
+Setup confirmation/navigation semantics and Ctrl+C's immediate exit must remain stable.
 
 **Depends on / used by:** Depends on Bubble Tea, Lip Gloss, `internal/config`,
 `internal/registry`, and `internal/presence`; used by `cmd/termp`.

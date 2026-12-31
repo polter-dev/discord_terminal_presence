@@ -201,7 +201,7 @@ func TestWatchModelTickAndQuit(t *testing.T) {
 }
 
 // Bubble Tea cuts a view at the right edge and drops its top lines, so whatever does not
-// fit the terminal is lost without a sign (#777).
+// fit the terminal is lost without a sign (#777), at every size down to 1x1 (#878).
 func TestWatchViewFitsTerminal(t *testing.T) {
 	now := time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
 	flat := strings.NewReplacer(" ", "", "\n", "", "│", "").Replace
@@ -227,7 +227,9 @@ func TestWatchViewFitsTerminal(t *testing.T) {
 		`config reload failed; keeping last-good behavior: scan_interval: invalid duration "5": time: missing unit in duration "5"`,
 		`config load failed; presence is off until the config is valid; run "termp status" for details: toml: line 2 (last key "pin"): expected value but found "vim" instead`,
 	}
-	const bannerCut, cardCut = "… run termp status", "… terminal too short"
+	const bannerCut = "… run termp status"
+	cardCuts := []string{"… terminal too short for the whole card", "… terminal too short", "… too short", "…"}
+	quits := []string{"press q to quit", "q quit", "q"}
 
 	for name, activity := range activities {
 		for _, warning := range warnings {
@@ -237,15 +239,22 @@ func TestWatchViewFitsTerminal(t *testing.T) {
 					model.pushRecent(tool)
 				}
 				model.activity = activity
+				model.connected = name == "short"
+				status := map[bool]string{true: "● discord: connected", false: "○ discord: not running"}[model.connected]
 				model.SetWarning(warning)
-				card := strings.Split(RenderCard(CardState{Activity: activity, Now: now}, model.styles), "\n")
+				card := strings.Split(RenderCard(CardState{Activity: activity, Connected: model.connected, Now: now}, model.styles), "\n")
 				cardText := flat(strings.Join(card[1:len(card)-1], "\n"))
 
 				// One model for the whole sweep, so every step is also a resize. Wide and tall
-				// terminals, where everything fits, are sampled to keep the test fast.
-				for width := 40; width <= 200; width += 1 + width/80*9 {
+				// terminals are sampled to keep the test fast under -race.
+				first := 1
+				if warning == warnings[2] {
+					first = 30 // the other warning covers the narrower ones
+				}
+				for width := first; width <= 200; width += 1 + width/40*4 + width/80*5 {
 					fit := false
-					for height := 8; height <= 50; height += 1 + height/30*4 {
+					cardCut, quit := fitHint(width, cardCuts...), fitHint(width, quits...)
+					for height := 1; height <= 1000; height += 1 + height/10*height/6 {
 						updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: height})
 						model = updated.(WatchModel)
 						view := model.View()
@@ -259,28 +268,79 @@ func TestWatchViewFitsTerminal(t *testing.T) {
 						if got := lipgloss.Height(view); got > height {
 							bad("taller than the terminal")
 						}
-						if !strings.HasSuffix(view, "press q to quit") || !strings.Contains(view, "○ discord: not running") {
-							bad("Discord status or quit hint lost")
+						if !strings.HasSuffix(strings.TrimRight(view, " "), quit) && (height > 1 || warning == "") {
+							bad("quit hint lost")
+						}
+						if width >= 40 && height >= 8 && !strings.Contains(view, status) {
+							bad("Discord status lost")
 						}
 						text := flat(view)
 						cut := strings.Contains(view, cardCut)
-						if !cut && (!strings.Contains(text, cardText) || !strings.Contains(view, "╯")) {
+						// A row that holds only the banner and the quit hint has no room for the marker,
+						// and one column has no room for a wide character.
+						border := map[bool]string{true: "╯", false: "╰"}[width >= 40] // wrapping can push the right one off (docs/context/tui.md)
+						if width < 8 {
+							border = ""
+						}
+						if !cut && height > 2 && width > 1 && (!strings.Contains(text, cardText) || !strings.Contains(view, border)) {
 							bad("card text or border lost without a marker")
 						}
 						whole := strings.Contains(text, flat(warning))
-						if !whole && (!strings.Contains(view, bannerCut) || !strings.Contains(view, warning[:20])) {
-							bad("warning cut without a pointer")
+						if !whole {
+							mark, start := bannerCut, warning[:min(20, max(width-19, 0))]
+							if !strings.Contains(view, bannerCut) {
+								mark, start = "…", warning[:min(6, width-1)] // the first word
+							}
+							if width >= 30 && mark != bannerCut || !strings.HasPrefix(view, start) || !strings.Contains(view, mark) {
+								bad("warning cut without a pointer")
+							}
 						}
 						if fit && (cut || !whole) {
 							bad("cut although a shorter terminal showed it all")
 						}
-						fit = whole && !cut
+						fit = whole && !cut && height > 2
+						if strings.HasPrefix(view, "termp watch") {
+							break // the whole view: more height changes nothing
+						}
 					}
 					if !fit {
-						t.Fatalf("still cut at %dx50", width)
+						t.Fatalf("still cut at %d columns and any height", width)
 					}
 				}
 			})
+		}
+	}
+}
+
+// The sizes #878 names, and the last wording of each line.
+func TestWatchTinyTerminal(t *testing.T) {
+	const warning = "config reload failed: invalid duration"
+	for _, test := range []struct {
+		width, height int
+		warning, want string
+	}{
+		{80, 1, warning, warning},
+		{80, 2, warning, warning + "\npress q to quit"},
+		{80, 3, warning, warning + "\n… terminal too short for the whole card\npress q to quit"},
+		{80, 1, "", "press q to quit"},
+		{38, 2, "", "… terminal too short\npress q to quit"},
+		{30, 1, warning, "config relo … run termp status"},
+		{18, 3, warning, "config reload…\n… too short\npress q to quit"},
+		{14, 3, warning, "config reload…\n… too short\nq quit"},
+		{5, 3, warning, "conf…\n…\nq"},
+		{1, 1, warning, "…"},
+	} {
+		model := NewWatchModelWithClock(func() time.Time { return time.Unix(0, 0) })
+		model.SetWarning(test.warning)
+		updated, _ := model.Update(tea.WindowSizeMsg{Width: test.width, Height: test.height})
+		if got := updated.(WatchModel).View(); got != test.want {
+			t.Errorf("%dx%d:\n%s\nwant:\n%s", test.width, test.height, got, test.want)
+		}
+	}
+	for width, want := range map[int]string{34: "termp watch - live Discord preview", 33: "termp watch", 10: "termp", 4: "term"} {
+		updated, _ := NewWatchModelWithClock(time.Now).Update(tea.WindowSizeMsg{Width: width, Height: 100})
+		if got, _, _ := strings.Cut(updated.(WatchModel).View(), "\n"); strings.TrimRight(got, " ") != want {
+			t.Errorf("%d columns: title %q, want %q", width, got, want)
 		}
 	}
 }
