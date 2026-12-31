@@ -33,10 +33,21 @@ func snapshotDefinition(path string) (definitionSnapshot, error) {
 
 // unixRefusal explains a refused action and names only what works for what is at the path (#939).
 func unixRefusal(status State) error {
+	if status.Unreadable {
+		return errors.New(status.Message)
+	}
 	if advice := definitionAdvice(status.Path); advice != "" {
 		return errors.New(status.Message + "; " + advice)
 	}
 	return foreignTaskError(status.Message)
+}
+
+// unreadableDefinition is state when the user may not look into the folder of its definition:
+// whether there is one is unknown, not "no" (#923). The message says what helps.
+func unreadableDefinition(state State, kind string, err error) State {
+	state.ForeignTask, state.Unchecked, state.Unreadable = true, true, true
+	state.Message = fmt.Sprintf("%s could not be checked: %v; give your user access to the folder %s and the folders above it", kind, err, filepath.Dir(state.Path))
+	return state
 }
 
 // definitionAdvice says how to clear a definition that no install can replace, because it

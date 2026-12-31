@@ -267,18 +267,22 @@ func uninstallAutostart(force, stopAfter bool) error {
 	return nil
 }
 
-// autostartRemovalRefusal returns the refusal an unforced removal would end in,
-// or nil. The service layer refuses before it changes anything.
-func autostartRemovalRefusal() error {
+// autostartRemovalRefusal returns the refusal a removal would end in, or nil. The service
+// layer refuses before it changes anything. It refuses a forced one only when the definition's
+// folder cannot be read (#923).
+func autostartRemovalRefusal(force bool) error {
 	manager := newAutostartManager()
 	state := manager.DefinitionState()
+	if force && !state.Unreadable {
+		return nil
+	}
 	if state.Unchecked {
 		state = manager.Status() // Windows: only Task Scheduler knows whose task it is
 	}
 	if !state.ForeignTask {
 		return nil
 	}
-	_, err := manager.Uninstall(false)
+	_, err := manager.Uninstall(force)
 	return err
 }
 

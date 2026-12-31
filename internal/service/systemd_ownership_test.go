@@ -506,19 +506,21 @@ func TestSystemdDropInFolderThatIsNotAFolderHoldsNoDropIns(t *testing.T) {
 // #830: with no unit and no drop-in, whatever is wrong with a folder on the way to the
 // unit must give what it gave before drop-ins were looked at: the check has blamed
 // drop-in files that do not exist for "not a directory" and for "permission denied".
+// Since #923 the latter is a refusal that says what helps, at every level.
 func TestSystemdInstallBlamesNoDropInsForABrokenFolder(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs Unix permissions and symbolic links")
 	}
 	const user = "HOME/.config/systemd/user"
+	const unreadable = "systemd unit could not be checked: stat " + user + "/termp.service: permission denied; give your user access to the folder " + user + " and the folders above it"
 	const limit = "the known limit" // a drop-in folder that exists and cannot be listed may hold drop-ins systemd reads
 	for _, level := range []struct {
 		path                                  string
 		notADirectory, noPermission, linkLoop string // what the install said before drop-ins were looked at
 	}{
-		{".config", "mkdir HOME/.config: not a directory", "mkdir HOME/.config/systemd: permission denied", "mkdir HOME/.config: file exists"},
-		{".config/systemd", "mkdir HOME/.config/systemd: not a directory", "mkdir " + user + ": permission denied", "mkdir HOME/.config/systemd: file exists"},
-		{".config/systemd/user", "mkdir " + user + ": not a directory", "snapshot systemd unit definition: stat " + user + "/termp.service: permission denied", "mkdir " + user + ": file exists"},
+		{".config", "mkdir HOME/.config: not a directory", unreadable, "mkdir HOME/.config: file exists"},
+		{".config/systemd", "mkdir HOME/.config/systemd: not a directory", unreadable, "mkdir HOME/.config/systemd: file exists"},
+		{".config/systemd/user", "mkdir " + user + ": not a directory", unreadable, "mkdir " + user + ": file exists"},
 		{".config/systemd/user/termp.service.d", "<nil>", limit, limit},
 	} {
 		for name, broken := range map[string]struct {
@@ -557,7 +559,7 @@ func TestSystemdInstallBlamesNoDropInsForABrokenFolder(t *testing.T) {
 					}
 					return
 				}
-				if unforced != broken.want || forced != broken.want || state.ForeignTask {
+				if unforced != broken.want || forced != broken.want || state.ForeignTask != (broken.want == unreadable) {
 					t.Errorf("Install() = %+v, %s; with --force: %s; want both: %s", state, unforced, forced, broken.want)
 				}
 			})
