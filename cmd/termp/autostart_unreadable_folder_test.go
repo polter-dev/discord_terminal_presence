@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/shirou/gopsutil/v4/process"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/service"
 )
 
 // unreadableFolder is build with the definition's folder closed to the user, as after a command
@@ -111,6 +113,93 @@ func TestUnreadableDefinitionFolderIsUnknown(t *testing.T) {
 			text := strings.Replace(status, live.fields, "Loaded unknown / Enabled "+strings.Fields(live.fields)[4], 1) + "; status probe timed out"
 			check(t, hung, matrixCommands()[0], text, strings.Fields(strings.ReplaceAll(live.queries, ",", ""))[0])
 		})
+	}
+}
+
+// #923: opening the folder the message names, and those above it, must be enough, also where a
+// link on the way to the definition leads into the closed folder. A link loop is no closed folder.
+func TestUnreadableDefinitionAdviceWorksThroughLinks(t *testing.T) {
+	move := func(t *testing.T, from, to string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, from); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shapes := map[string]func(t *testing.T, definition, home string) (closed string){
+		"plain": func(_ *testing.T, definition, _ string) string { return filepath.Dir(definition) },
+		"linked definition": func(t *testing.T, definition, home string) string {
+			move(t, definition, filepath.Join(home, "dotfiles", "definition"))
+			return filepath.Join(home, "dotfiles")
+		},
+		"linked twice": func(t *testing.T, definition, home string) string {
+			move(t, definition, filepath.Join(home, "open", "definition"))
+			move(t, filepath.Join(home, "open", "definition"), filepath.Join(home, "dotfiles", "definition"))
+			return filepath.Join(home, "dotfiles")
+		},
+		"linked folder": func(t *testing.T, definition, home string) string {
+			move(t, filepath.Dir(definition), filepath.Join(home, "dotfiles", "folder"))
+			return filepath.Join(home, "dotfiles")
+		},
+		"link loop": nil,
+	}
+	for goos, fixture := range map[string]struct {
+		build func(*testing.T, *matrixEnv)
+		name  string
+	}{
+		"linux":  {matrixLinux(matrixUnit("", ""), "", true), service.ServiceName},
+		"darwin": {matrixDarwin(matrixPlist(""), true, ""), service.Label + ".plist"},
+	} {
+		for shape, arrange := range shapes {
+			t.Run(goos+"/"+shape, func(t *testing.T) {
+				if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+					t.Skip("needs a folder this user cannot read")
+				}
+				env := newMatrixEnv(t, goos, matrixState{build: fixture.build})
+				definition := filepath.Join(unreadableFolderPath(env.home, goos), fixture.name)
+				if arrange == nil {
+					if err := os.Remove(definition); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(fixture.name, definition); err != nil {
+						t.Fatal(err)
+					}
+					if text := matrixStatus(t, env); !strings.Contains(text, "Installed no") || strings.Contains(text, "Message") {
+						t.Errorf("status = %s, want a link loop to read as before #923", text)
+					}
+					return
+				}
+				closed := arrange(t, definition, env.home)
+				if err := os.Chmod(closed, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+
+				text := matrixStatus(t, env)
+				_, advice, _ := strings.Cut(text, "give your user access to the folder ")
+				folder, _, found := strings.Cut(advice, " and the folders above it")
+				if !strings.Contains(text, "Installed unknown") || !found {
+					t.Fatalf("status = %s, want an unknown state and a folder to open", text)
+				}
+				home, err := filepath.EvalSymlinks(env.home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for dir := folder; pathWithinTree(env.home, dir) || pathWithinTree(home, dir); dir = filepath.Dir(dir) {
+					if err := os.Chmod(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if text := matrixStatus(t, env); !strings.Contains(text, "Installed yes") {
+					t.Errorf("after opening %s and the folders above it, status = %s", folder, text)
+				}
+			})
+		}
 	}
 }
 

@@ -46,8 +46,28 @@ func unixRefusal(status State) error {
 // whether there is one is unknown, not "no" (#923). The message says what helps.
 func unreadableDefinition(state State, kind string, err error) State {
 	state.ForeignTask, state.Unchecked, state.Unreadable = true, true, true
-	state.Message = fmt.Sprintf("%s could not be checked: %v; give your user access to the folder %s and the folders above it", kind, err, filepath.Dir(state.Path))
+	state.Message = fmt.Sprintf("%s could not be checked: %v; give your user access to the folder %s and the folders above it", kind, err, folderToOpen(state.Path))
 	return state
+}
+
+// folderToOpen is the folder of the definition at path, unless a link on the way to it leads
+// into a closed folder elsewhere: then it is that one, because opening the first changes nothing.
+func folderToOpen(path string) string {
+	folder := filepath.Dir(path)
+	var failed *os.PathError // names the first path that could not be looked at, links resolved
+	if _, err := filepath.EvalSymlinks(path); !errors.As(err, &failed) {
+		return folder
+	}
+	closed := filepath.Dir(failed.Path)
+	for dir := folder; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if reached, err := os.Stat(dir); err == nil {
+			if info, err := os.Stat(closed); err == nil && os.SameFile(reached, info) {
+				return folder
+			}
+			break
+		}
+	}
+	return closed
 }
 
 // definitionAdvice says how to clear a definition that no install can replace, because it

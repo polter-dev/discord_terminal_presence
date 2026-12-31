@@ -134,7 +134,7 @@ does not answer within `statusTimeout`, `runStatusProbes` falls back to
 `DefinitionState()`: on macOS and Linux `Installed`, the path, the ownership verdict and its
 reason still come from the definition file, only `Loaded` and `Enabled` read "unknown", and
 the message ends with "status probe timed out"; on Windows `Installed` reads "unknown". It
-prints `Installed no` after a timeout only when the definition file is known to be absent.
+prints `Installed no` after a timeout when the definition is known to be absent, and also when it is a link that loops.
 A definition folder the user cannot read (`State.Unreadable`, #923: made root's own by a command
 run with `sudo`, for example) is not that: with or without a timeout `Installed` reads "unknown"
 beside the live `Loaded` and `Enabled`, and the message names the folder. `stop` then counts

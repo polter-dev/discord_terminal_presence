@@ -125,11 +125,14 @@ that cannot be read) with `Installed` still false and `ForeignTask` set. Before 
 a running, enabled unit, job or task as not loaded and not enabled on all three systems.
 When the user may not look into the definition's folder (`os.Stat` fails with a permission error,
 `unreadableDefinition`), whether there is a definition is unknown, not "no": `definition()` sets
-`ForeignTask`, `Unchecked` and `State.Unreadable`, with a message that names the folder and what
-helps (#923). Every action, a forced one included, then refuses with that message before any
-service-manager call (`unixRefusal`), because none could change a definition there. A folder that
-is missing or is not a folder is still "not installed", an unreadable file in a readable folder is
-still a definition that is not verified, and a link loop is still an ordinary error.
+`ForeignTask`, `Unchecked` and `State.Unreadable`, with a message that names the folder to open
+(#923): the definition's own, or, where a link on the way to it leads into a closed folder
+elsewhere, that one (`folderToOpen`). A closed folder further along such a link shows only once
+the first is open, and is then named in turn. Every action, a forced one included, then refuses
+with that message before any service-manager call (`unixRefusal`), because none could change a
+definition there. A folder that is missing or is not a folder is still "not installed", an
+unreadable file in a readable folder is still a definition that is not verified, and a link loop
+is still an ordinary error.
 `State.Unchecked` also comes with `ForeignTask` when the service manager could not be asked at all
 (the Windows task queries failing or running out of time), so not even the existence of a
 definition is known; there `Loaded` and `Enabled` are "unknown". On macOS and Linux a refused
