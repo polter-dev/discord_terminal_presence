@@ -45,11 +45,14 @@ func TestManagerReloadBackslashHomeOnWindows(t *testing.T) {
 	home := setTestHome(t)
 	path := filepath.Join(t.TempDir(), "config.toml")
 	write := func(entry string) {
-		writeConfig(t, path, "[privacy]\nshow_directory = true\ndirectory_allowlist = ['"+entry+"']\n")
+		writeConfig(t, path, "enabled = true\n[privacy]\nshow_directory = true\ndirectory_allowlist = ['"+entry+"']\n")
 	}
 	write(`~/dev`)
 	manager := newManagerPathWithHorizon(path, snapshotConfigFile, time.Now, time.Sleep, time.Hour)
 	defer manager.Close()
+	if got := mustCurrent(t, manager).Privacy.DirectoryAllowlist; !slices.Equal(got, []string{`~/dev`}) {
+		t.Fatalf("starting allowlist is %q", got)
+	}
 
 	for _, tt := range []struct{ entry, live string }{
 		{`~\dev`, `~\dev`},
