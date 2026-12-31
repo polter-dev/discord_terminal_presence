@@ -34,7 +34,8 @@ var dataPathKinds = []struct {
 		if runtime.GOOS != "windows" {
 			t.Skip("junctions exist only on Windows")
 		}
-		return exec.Command("cmd", "/c", "mklink", "/J", path, filepath.Join(mine, "gone")).Run()
+		_, _, err := runChild(childTimeout, "", nil, "cmd", "/c", "mklink", "/J", path, filepath.Join(mine, "gone"))
+		return err
 	}},
 	{"link to a file", true, func(_ *testing.T, path, mine string) error {
 		file := filepath.Join(mine, "file")

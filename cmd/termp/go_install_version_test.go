@@ -152,14 +152,13 @@ func TestGoInstalledCopyIsOfferedUpdates(t *testing.T) {
 	}
 	t.Setenv("NO_UPDATE_CHECK", "")
 	_ = os.Unsetenv("NO_UPDATE_CHECK")
-	cmd := exec.Command(termp, "version")
-	cmd.Env = append(os.Environ(), "XDG_CACHE_HOME="+cache, "GOPATH="+gopath, "HTTPS_PROXY=http://127.0.0.1:9")
-	out, err := cmd.CombinedOutput()
+	env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "GOPATH="+gopath, "HTTPS_PROXY=http://127.0.0.1:9")
+	stdout, stderr, err := runChild(childTimeout, "", env, termp, "version")
 	if err != nil {
-		t.Fatalf("termp version: %v\n%s", err, out)
+		t.Fatalf("termp version: %v", err)
 	}
 	for _, want := range []string{"v1.0.0\n", "Update available: v1.0.0 -> v1.1.0", "cmd/termp@v1.1.0"} {
-		if !strings.Contains(string(out), want) {
+		if out := stdout + stderr; !strings.Contains(out, want) {
 			t.Errorf("termp version does not contain %q:\n%s", want, out)
 		}
 	}

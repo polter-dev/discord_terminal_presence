@@ -4,7 +4,6 @@ package main
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,17 +114,4 @@ func processesUnder(t *testing.T, root string) map[int32]string {
 		}
 	}
 	return found
-}
-
-// daemonLogsUnder returns every log the daemons under root write.
-func daemonLogsUnder(root string) string {
-	var logs strings.Builder
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && (entry.Name() == "termp.log" || entry.Name() == "stderr.log") {
-			data, _ := os.ReadFile(path)
-			logs.Write(data)
-		}
-		return nil
-	})
-	return logs.String()
 }

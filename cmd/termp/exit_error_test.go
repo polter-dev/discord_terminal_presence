@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -76,17 +75,15 @@ func TestExitErrorsAreSanitized(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tt.config), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			command := exec.Command(termp, tt.args...)
-			var stdout, stderr bytes.Buffer
-			command.Stdout, command.Stderr = &stdout, &stderr
+			stdout, stderr, err := runChild(childTimeout, "", nil, termp, tt.args...)
 			var exit *exec.ExitError
-			if err := command.Run(); !errors.As(err, &exit) || exit.ExitCode() != tt.exit {
+			if !errors.As(err, &exit) || exit.ExitCode() != tt.exit {
 				t.Errorf("exit = %v, want status %d", err, tt.exit)
 			}
-			if stdout.Len() > 0 || !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("stdout = %q, stderr = %q, want only stderr, with %q", stdout.String(), stderr.String(), tt.want)
+			if stdout != "" || !strings.Contains(stderr, tt.want) {
+				t.Errorf("stdout = %q, stderr = %q, want only stderr, with %q", stdout, stderr, tt.want)
 			}
-			assertTerminalSafe(t, stderr.String())
+			assertTerminalSafe(t, stderr)
 		})
 	}
 }

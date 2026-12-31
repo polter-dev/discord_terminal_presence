@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,8 +33,8 @@ func TestDaemonLaunchIsRefusedUnderTest(t *testing.T) {
 // child selects no tests, so without the backstop it exits 0 and starts nothing.
 func TestTestBinaryRefusesToRunAsDetachedChild(t *testing.T) {
 	args := append([]string{"-test.run=^$"}, detachedChildArgs(false)...)
-	out, err := exec.Command(os.Args[0], args...).CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "refused under go test") {
-		t.Fatalf("test binary as detached child: err = %v, output %q; want a refusal", err, out)
+	stdout, stderr, err := runChild(childTimeout, "", nil, os.Args[0], args...)
+	if !errors.As(err, new(*exec.ExitError)) || !strings.Contains(stdout+stderr, "refused under go test") {
+		t.Fatalf("test binary as detached child: %v; want a refusal", err)
 	}
 }
