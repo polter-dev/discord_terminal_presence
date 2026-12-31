@@ -91,3 +91,31 @@ jobs:
           chmod 644 "$plist"
           termp autostart install
           launchctl print "gui/$(id -u)/dev.termp.daemon"
+
+      - name: "Check 5: what the refusal advises works for a plist that cannot be read (#939)"
+        run: |
+          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
+          failed=0
+          for kind in unreadable pipe null-link folder-link socket; do
+            echo "--- $kind ---"
+            termp autostart install >/dev/null
+            case $kind in
+              unreadable) chmod 0 "$plist" ;;
+              pipe) rm "$plist"; mkfifo "$plist" ;;
+              null-link) ln -sf /dev/null "$plist" ;;
+              folder-link) mkdir -p "$HOME/folder"; rm "$plist"; ln -s "$HOME/folder" "$plist" ;;
+              socket) rm "$plist"; (cd "${plist%/*}" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' "${plist##*/}") ;;
+            esac
+            ls -ld "$plist"
+            # perl ends a command that waits forever.
+            if perl -e 'alarm 30; exec @ARGV' termp autostart install --force; then
+              echo "::error::$kind: install --force succeeded"; failed=1
+            fi
+            perl -e 'alarm 60; exec @ARGV' termp autostart uninstall --force || { echo "::error::$kind: uninstall --force failed"; failed=1; }
+            if [ -e "$plist" ] || [ -L "$plist" ]; then echo "::error::$kind: the plist is still there"; failed=1; rm -f "$plist"; fi
+            if launchctl print "gui/$(id -u)/dev.termp.daemon" >/dev/null 2>&1; then
+              echo "::error::$kind: the job is still loaded"; failed=1
+              launchctl bootout "gui/$(id -u)/dev.termp.daemon"
+            fi
+          done
+          exit $failed

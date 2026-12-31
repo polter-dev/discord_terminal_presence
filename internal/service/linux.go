@@ -30,7 +30,7 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 		return State{Supported: true}, err
 	}
 	status := s.Status()
-	if status.ForeignTask && !force {
+	if status.ForeignTask && (!force || definitionAdvice(status.Path) != "") {
 		return status, linuxRefusal(status)
 	}
 	if status.ForeignTask {
@@ -80,14 +80,15 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	return s.Status(), nil
 }
 
-// ErrRefusedPath starts the error for an executable path no systemd unit can carry.
+// ErrRefusedPath starts the error for an executable path that systemdInstallUnit refuses.
 var ErrRefusedPath = errors.New("cannot install autostart from")
 
-// systemdInstallUnit builds the unit that runs exe. It refuses a path no unit can carry:
+// systemdInstallUnit builds the unit that runs exe, or refuses the path:
 // systemd checks the path after it has removed quotes and escapes (config_parse_exec, v249
 // to v257), so no way of writing a quote, a backslash or a control character helps (#941).
-// "$$" and "${X}" reach termp changed in its argv[0], by which it finds itself, and systemd
-// drops a line with a Unicode noncharacter. termp must also read the unit back as its own.
+// systemd drops a line with a Unicode noncharacter. "$$" and "${" are termp's own choice:
+// systemd runs the right file but may change argv[0], by which termp finds itself. termp
+// must also read the unit back as its own.
 func systemdInstallUnit(exe string) ([]byte, error) {
 	_, pathErr := systemdCommandExecutable(systemdEscapeExecArg(exe), true)
 	unit, unitErr := BuildSystemdUnit(exe)
@@ -153,7 +154,7 @@ func (s linuxService) rollbackInstall(path string, previous definitionSnapshot, 
 
 func (s linuxService) Uninstall(force bool) (State, error) {
 	status := s.Status()
-	if status.ForeignTask && !force {
+	if status.ForeignTask && (!force || isFilledFolder(status.Path)) {
 		return status, linuxRefusal(status)
 	}
 	path, err := systemdUnitPath()
@@ -317,7 +318,7 @@ func linuxRefusal(status State) error {
 	if strings.Contains(status.Message, dropInReason) {
 		return errors.New(status.Message + "; remove them or run `termp autostart uninstall --force`")
 	}
-	return foreignTaskError(status.Message)
+	return unixRefusal(status)
 }
 
 // systemdDropIns lists the .conf files beside the unit that systemd loads, in the
