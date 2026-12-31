@@ -1012,6 +1012,30 @@ func TestAcquireCacheLockRespectsFreshLock(t *testing.T) {
 	}
 }
 
+// Issue #925: on Windows, Go before 1.24.4 follows a dangling link on an
+// exclusive create and creates its target.
+func TestAcquireCacheLockDoesNotFollowDanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	path, victim := filepath.Join(dir, "update.json"), filepath.Join(dir, "victim")
+	if err := os.Symlink(victim, path+".lock"); err != nil {
+		// CI's Windows runner may create symlinks, so there a skip would hide lost coverage.
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("creating a symlink on Windows needs elevated privileges or developer mode: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	if _, ok := acquireCacheLock(path, time.Now()); ok {
+		t.Error("acquireCacheLock() took a lock path held by a dangling link")
+	}
+	if _, err := os.Lstat(victim); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("link target after acquireCacheLock(): Lstat error = %v, want not exist", err)
+	}
+	if target, err := os.Readlink(path + ".lock"); err != nil || target != victim {
+		t.Errorf("lock link after acquireCacheLock() = (%q, %v), want it untouched", target, err)
+	}
+}
+
 func TestRecordAutomaticUpdateAttemptPreservesSkippedOutcome(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "update.json")
 	attemptedAt := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)

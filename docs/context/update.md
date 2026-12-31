@@ -53,7 +53,11 @@ checks are cached for 24 hours and a short-lived lock prevents concurrent checks
 failures is what stops a repeating caller from becoming a retry loop against an
 unreachable source. Lock
 files older than 30 seconds are reclaimed so a crashed process cannot suppress checks for
-the cache lifetime. Release requests send only `termp/<version>` as User-Agent.
+the cache lifetime. The lock relies on `O_EXCL` never following a link. On Windows that holds
+only from Go 1.24.4 (CVE-2025-0913): before it, a dangling link at the lock path had its target
+created and the lock was granted. `go.mod` requires 1.24.13 for this, so do not lower it (#925).
+A dangling link there is refused and never reclaimed as stale, because its age cannot be read.
+Release requests send only `termp/<version>` as User-Agent.
 
 `IsReleaseModuleVersion` decides which build-info module versions `cmd/termp` treats as a
 release (#762): a tag `vX.Y.Z`, with or without a pre-release part. `(devel)`, an empty
