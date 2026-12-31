@@ -878,6 +878,16 @@ between that `Stat` and the read, and moved back before the next check, counted 
   that was read but is invalid is not read again until it changes.
 - A reload that never settled leaves `seen` without file info, so the next check tries again. The loosening
   retry fires only once; if its read did not settle, the held change used to be lost.
+- Since #898, time and size count only for a regular file. For a device, pipe, socket or folder, only
+  another file (device and inode number) or another kind is a change: any program that writes to
+  `/dev/null` changes its time, so a config linked there was reported again at almost every check, and
+  a folder was whenever a file in it was added. While a target of that kind was the last thing read
+  and is still there, events are skipped too, because they report such time changes as well: on macOS
+  when the link was made while Watch runs, on Windows when a file is added to a folder at the config
+  path. An explicit `Manager.Reload` still reports. Nothing new is opened, the look
+  is a `Stat`. `TestWatchReportsRefusedTargetOnce` (Unix-only) and `TestWatchReportsFolderOnce` (all
+  OSes) cover it. One change that causes several events can still be reported several times within
+  about a second when the result is a good, invalid or unreadable file or a link loop.
 
 The fsnotify watcher is never closed or reopened while the daemon runs, on purpose:
 fsnotify v1.10.1's kqueue `Close` can close a descriptor twice when it overlaps the handling
