@@ -1,6 +1,6 @@
 module github.com/polter-dev/discord_terminal_presence
 
-go 1.24.2
+go 1.24.13
 
 require (
 	github.com/BurntSushi/toml v1.6.0
