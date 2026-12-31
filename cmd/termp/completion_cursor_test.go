@@ -30,9 +30,12 @@ type tabResult struct {
 const (
 	bashRecord = `
 HISTCONTROL= HISTTIMEFORMAT= N=-1 PS1='@$N@ '
-offers() { _termp_complete "$@"; OFFERED=("${COMPREPLY[@]}"); }
+offers() { _termp_complete "$@"; OFFERED="${COMPREPLY[*]-}"; }
 complete -F offers termp
-record() { if ((++N)); then { echo "${OFFERED[*]}"; history 1; } >> ~/tabs; fi; OFFERED=(); }
+record() {
+  if ((++N)); then { echo "$OFFERED"; history 1; } >> ~/tabs; fi; OFFERED=
+  { echo @; set +o; shopt -p; trap -p; declare -p IFS; } >> ~/state
+}
 PROMPT_COMMAND=record
 `
 	zshRecord = `
@@ -62,8 +65,10 @@ zpty -r tab out "*@$N@"
 var historyNumber = regexp.MustCompile(`^ *\d+  #`)
 
 // pressTabs starts one interactive shell on a terminal, loads the script the way name says,
-// and presses TAB once on each line. For fish it does not record the options.
-func pressTabs(t *testing.T, name string, lines []cursorLine) map[cursorLine]tabResult {
+// and presses TAB once on each line. For fish it does not record the options. The shell runs
+// options before it loads the script. A TAB that closes the shell fails the test, and so does
+// one that changes bash's options, traps or IFS, or fires the trap in strictBash.
+func pressTabs(t *testing.T, name string, lines []cursorLine, options ...string) map[cursorLine]tabResult {
 	t.Helper()
 	shell, _, _ := strings.Cut(name, " ")
 	path, zsh := findShell(t, shell), findShell(t, "zsh") // zsh also gives the others a terminal
@@ -77,6 +82,7 @@ func pressTabs(t *testing.T, name string, lines []cursorLine) map[cursorLine]tab
 	}
 	startup := map[string]string{
 		"bash live":  "eval \"$(termp completion bash)\"\n" + bashRecord,
+		"bash file":  "termp completion bash > ~/termp.bash; source ~/termp.bash\n" + bashRecord,
 		"fish live":  "termp completion fish | source\n" + fishRecord,
 		"zsh fpath":  zshFromFpath + zshRecord,
 		"zsh source": zshFromSource + zshRecord,
@@ -97,7 +103,7 @@ func pressTabs(t *testing.T, name string, lines []cursorLine) map[cursorLine]tab
 		// Ctrl-B moves the cursor back over the text after it.
 		keys.WriteString(l.before + l.after + strings.Repeat("\x02", len(l.after)) + "\t" + enter + "\n")
 	}
-	for file, content := range map[string]string{".zshrc": startup, "keys": keys.String()} {
+	for file, content := range map[string]string{".zshrc": strings.Join(options, "\n") + "\n" + startup, "keys": keys.String()} {
 		if err := os.WriteFile(filepath.Join(home, file), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +119,23 @@ func pressTabs(t *testing.T, name string, lines []cursorLine) map[cursorLine]tab
 	recorded, err := os.ReadFile(filepath.Join(home, "tabs"))
 	records := strings.Split(strings.TrimSuffix(string(recorded), "\n"), "\n")
 	if runErr != nil || err != nil || len(records) != 2*len(lines) {
+		if n := len(records) / 2; n < len(lines) {
+			t.Errorf("no prompt after TAB in %q", lines[n].before+"[TAB]"+lines[n].after)
+		}
 		t.Fatalf("%s recorded %d of %d lines: %v, %v\n%q", name, len(records)/2, len(lines), runErr, err, out)
+	}
+	if fired, err := os.ReadFile(filepath.Join(home, "err")); err == nil {
+		t.Errorf("%s: the user's ERR trap fired:\n%s", name, fired)
+	}
+	if shell == "bash" {
+		state, err := os.ReadFile(filepath.Join(home, "state"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts := strings.Split(string(state), "@\n")[1:]
+		if len(prompts) != len(lines)+1 || len(slices.Compact(prompts)) != 1 {
+			t.Errorf("%s: shell options, traps or IFS changed over %d prompts", name, len(prompts))
+		}
 	}
 	results := make(map[cursorLine]tabResult)
 	for i, l := range lines {
@@ -128,13 +150,11 @@ func pressTabs(t *testing.T, name string, lines []cursorLine) map[cursorLine]tab
 	return results
 }
 
-// checkEveryCursor presses TAB at every position of every table line. The text after the
-// cursor must not change what is offered, and must follow the completed word unchanged.
-func checkEveryCursor(t *testing.T, name string) {
+// everyCursor returns every position of every table line, and maps each to the same line
+// without the text after the cursor.
+func everyCursor(name string) (lines []cursorLine, expected map[cursorLine]cursorLine) {
 	word := regexp.MustCompile(`\S+`)
-	// expected maps each position to the same line without the text after the cursor.
-	expected := make(map[cursorLine]cursorLine)
-	var lines []cursorLine
+	expected = make(map[cursorLine]cursorLine)
 	add := func(l, alone cursorLine) {
 		if _, ok := expected[l]; !ok {
 			expected[l] = alone
@@ -156,9 +176,20 @@ func checkEveryCursor(t *testing.T, name string) {
 			}
 		}
 	}
+	return lines, expected
+}
+
+// checkEveryCursor presses TAB at every position of every table line. The text after the
+// cursor must not change what is offered, and must follow the completed word unchanged.
+func checkEveryCursor(t *testing.T, name string) {
+	lines, expected := everyCursor(name)
 	positions := len(lines)
 	for _, l := range slices.Clone(lines) {
-		add(expected[l], expected[l])
+		alone := expected[l]
+		if _, ok := expected[alone]; !ok {
+			expected[alone] = alone
+			lines = append(lines, alone)
+		}
 	}
 
 	results := pressTabs(t, name, lines)
@@ -233,6 +264,42 @@ func checkCursorTable(t *testing.T, name string) {
 		if got.line != want {
 			t.Errorf("%s[TAB]%s: leaves %q, want %q", tt.before, tt.after, got.line, want)
 		}
+	}
+}
+
+// strictBash is every option that turns a failed command into more than a status.
+const strictBash = `
+set -Eeuo pipefail
+shopt -s inherit_errexit 2> /dev/null || :
+trap 'echo "$BASH_COMMAND" >> ~/err' ERR
+`
+
+// A failed command in the bash script closes a session that has set -e (#821). One session
+// takes every line: a line is recorded only at the prompt after its TAB, so none can hide another.
+func checkBashErrexit(t *testing.T) {
+	lines := []cursorLine{{"termp completion zz", ""}, {"termp zz", ""}, {"termp zz zz", ""}, {"termp ", ""}, {"termp start ", "  "}}
+	for _, command := range commandNames() {
+		lines = append(lines, cursorLine{"termp " + command + " zz", ""})
+	}
+	for _, tt := range completionTable {
+		lines = append(lines, cursorLine{strings.TrimSpace("termp "+tt.before) + " zz", tt.after})
+	}
+	for _, tt := range cursorTable {
+		lines = append(lines, cursorLine{tt.before, tt.after})
+	}
+	positions, _ := everyCursor("bash live")
+	lines = append(lines, positions...)
+
+	want := pressTabs(t, "bash live", lines)
+	for _, tt := range []struct{ name, options string }{{"bash live", "set -e"}, {"bash file", strictBash}} {
+		t.Run(tt.name, func(t *testing.T) {
+			for l, got := range pressTabs(t, tt.name, lines, tt.options) {
+				if !slices.Equal(got.options, want[l].options) || got.line != want[l].line {
+					t.Errorf("%s[TAB]%s: got %q, want %q as without the options", l.before, l.after, got, want[l])
+				}
+			}
+			t.Logf("the shell survived TAB on %d lines", len(lines))
+		})
 	}
 }
 

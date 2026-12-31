@@ -1202,6 +1202,7 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 		})
 	}
 	t.Run("fish live", checkFishCursor)
+	t.Run("bash errexit", checkBashErrexit)
 	for _, name := range []string{"bash live", "zsh fpath", "zsh source"} {
 		t.Run(name+" cursor table", func(t *testing.T) { checkCursorTable(t, name) })
 		t.Run(name+" every cursor", func(t *testing.T) { checkEveryCursor(t, name) })

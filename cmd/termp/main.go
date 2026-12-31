@@ -723,7 +723,7 @@ func completionScript(shell string) (string, error) {
 	connectCase := ""
 	if connectSupported {
 		connectCase = `    connect)
-      COMPREPLY=( $(compgen -W "--force --verbose -v --help -h" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--force --verbose -v --help -h" -- "$cur" || :) )
       ;;
 `
 	}
@@ -754,60 +754,61 @@ _termp_complete() {
     esac
   done
 
+  # compgen fails when nothing matches, and with set -e that would close the shell.
   if [[ -z "$command" ]]; then
-    COMPREPLY=( $(compgen -W "--verbose -v --version --help -h ` + commands + `" -- "$cur") )
+    COMPREPLY=( $(compgen -W "--verbose -v --version --help -h ` + commands + `" -- "$cur" || :) )
     return
   fi
 
   case "$command" in
     config)
       if [[ " ${COMP_WORDS[*]:0:COMP_CWORD} " == *" init "* ]]; then
-        COMPREPLY=( $(compgen -W "--force --verbose -v --help -h" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--force --verbose -v --help -h" -- "$cur" || :) )
       else
-        COMPREPLY=( $(compgen -W "init --help -h" -- "$cur") )
+        COMPREPLY=( $(compgen -W "init --help -h" -- "$cur" || :) )
       fi
       ;;
     completion)
       case " ${COMP_WORDS[*]:0:COMP_CWORD} " in
         *" bash "*|*" zsh "*|*" fish "*)
-          COMPREPLY=( $(compgen -W "--help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "--help -h" -- "$cur" || :) ) ;;
         *" uninstall "*)
-          COMPREPLY=( $(compgen -W "bash zsh fish --verbose -v --help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "bash zsh fish --verbose -v --help -h" -- "$cur" || :) ) ;;
         *)
-          COMPREPLY=( $(compgen -W "bash zsh fish uninstall --verbose -v --help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "bash zsh fish uninstall --verbose -v --help -h" -- "$cur" || :) ) ;;
       esac
       ;;
     autostart)
       case " ${COMP_WORDS[*]:0:COMP_CWORD} " in
         *" enable "*|*" disable "*)
-          COMPREPLY=( $(compgen -W "--help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "--help -h" -- "$cur" || :) ) ;;
         *" status "*)
-          COMPREPLY=( $(compgen -W "--verbose -v --help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "--verbose -v --help -h" -- "$cur" || :) ) ;;
         *" install "*)
-          COMPREPLY=( $(compgen -W "--force --help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "--force --help -h" -- "$cur" || :) ) ;;
         *" uninstall "*)
-          COMPREPLY=( $(compgen -W "--all --yes --force --help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "--all --yes --force --help -h" -- "$cur" || :) ) ;;
         *)
-          COMPREPLY=( $(compgen -W "enable disable status install uninstall --help -h" -- "$cur") ) ;;
+          COMPREPLY=( $(compgen -W "enable disable status install uninstall --help -h" -- "$cur" || :) ) ;;
       esac
       ;;
     install)
-      COMPREPLY=( $(compgen -W "--force --help -h" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--force --help -h" -- "$cur" || :) )
       ;;
     uninstall)
-      COMPREPLY=( $(compgen -W "--all --yes --force --help -h" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--all --yes --force --help -h" -- "$cur" || :) )
       ;;
     watch)
-      COMPREPLY=( $(compgen -W "--once --verbose -v --help -h" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--once --verbose -v --help -h" -- "$cur" || :) )
       ;;
     start)
-      COMPREPLY=( $(compgen -W "--foreground -f --detach -d --verbose -v --help -h" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--foreground -f --detach -d --verbose -v --help -h" -- "$cur" || :) )
       ;;
 ` + connectCase + `    stop|status|settings|version|update|setup)
-      COMPREPLY=( $(compgen -W "--verbose -v --help -h" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--verbose -v --help -h" -- "$cur" || :) )
       ;;
     *)
-      COMPREPLY=( $(compgen -W "--help -h" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--help -h" -- "$cur" || :) )
       ;;
   esac
 }
