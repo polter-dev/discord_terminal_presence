@@ -110,11 +110,11 @@ func TestUnixOwnDefinitionsStayOwned(t *testing.T) {
 `
 	}
 	for _, definition := range []struct {
-		name, goos, content string
+		name, goos, executable, content string
 	}{
-		{"darwin v0.1.0", "darwin", release("", "/Users/someone/Library/Logs/termp.log")},
-		{"darwin v0.1.1 to v0.1.4", "darwin", release("\n\t\t<string>--internal-daemon-log</string>", "/dev/null")},
-		{"linux v0.1.0 to v0.1.4", "linux", `[Unit]
+		{"darwin v0.1.0", "darwin", current, release("", "/Users/someone/Library/Logs/termp.log")},
+		{"darwin v0.1.1 to v0.1.4", "darwin", current, release("\n\t\t<string>--internal-daemon-log</string>", "/dev/null")},
+		{"linux v0.1.0 to v0.1.4", "linux", current, `[Unit]
 Description=termp Discord Rich Presence daemon
 
 [Service]
@@ -124,12 +124,14 @@ Restart=on-failure
 [Install]
 WantedBy=default.target
 `},
-		{"darwin Program with a bare argv[0]", "darwin", plistWith(`<key>Program</key><string>` + current + `</string><key>ProgramArguments</key><array><string>termp</string><string>start</string></array>`)},
-		{"darwin environment variable called Program", "darwin", plistWith(`<key>ProgramArguments</key><array><string>` + current + `</string></array><key>EnvironmentVariables</key><dict><key>Program</key><string>/opt/other/tool</string></dict>`)},
+		{"darwin Program with a bare argv[0]", "darwin", current, plistWith(`<key>Program</key><string>` + current + `</string><key>ProgramArguments</key><array><string>termp</string><string>start</string></array>`)},
+		{"darwin environment variable called Program", "darwin", current, plistWith(`<key>ProgramArguments</key><array><string>` + current + `</string></array><key>EnvironmentVariables</key><dict><key>Program</key><string>/opt/other/tool</string></dict>`)},
+		// The plist reader trims its target, so termp's own path has to be trimmed too (#962).
+		{"darwin file name ending in white space", "darwin", current + " ", plistWith(`<key>ProgramArguments</key><array><string>` + current + ` </string><string>start</string></array>`)},
 	} {
 		t.Run(definition.name, func(t *testing.T) {
 			path := writeDefinition(t, definition.goos, definition.content)
-			manager := Manager{GOOS: definition.goos, Runner: &recordingRunner{}, Executable: current}
+			manager := Manager{GOOS: definition.goos, Runner: &recordingRunner{}, Executable: definition.executable}
 			if state := manager.Status(); !state.Installed || state.ForeignTask {
 				t.Fatalf("Status() = %+v, want an owned definition", state)
 			}
