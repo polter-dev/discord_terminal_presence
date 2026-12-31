@@ -84,13 +84,13 @@ func snapshotTree(t *testing.T, root string) string {
 	return out.String()
 }
 
-// writeBackupTestRecords writes numbered records through writer and returns the
+// writeBackupTestRecords writes records first to end-1 through writer and returns the
 // largest size the live log reached and the first write error.
-func writeBackupTestRecords(t *testing.T, writer *rotatingLogWriter, path string) (int64, error) {
+func writeBackupTestRecords(t *testing.T, writer *rotatingLogWriter, path string, first, end int) (int64, error) {
 	t.Helper()
 	var largest int64
 	var firstErr error
-	for number := range backupTestRecords {
+	for number := first; number < end; number++ {
 		record := fmt.Appendf(nil, "%06d%s\n", number, bytes.Repeat([]byte("x"), backupTestRecord-7))
 		if _, err := writer.Write(record); err != nil && firstErr == nil {
 			firstErr = err
@@ -164,7 +164,7 @@ func checkBlockedBackups(t *testing.T, state backupState, blocked ...int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	largest, writeErr := writeBackupTestRecords(t, writer, path)
+	largest, writeErr := writeBackupTestRecords(t, writer, path, 0, backupTestRecords)
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -241,4 +241,83 @@ func TestLogRotationLeavesForeignBackupEntriesAlone(t *testing.T) {
 // With nothing in the way every generation is used.
 func TestLogRotationOrdinaryFolder(t *testing.T) {
 	checkBlockedBackups(t, backupState{})
+}
+
+// checkLogHeldInPlace writes four full generations, makes the live log
+// impossible to rename for some writes, then writes three more records. The
+// caps must hold and every generation must survive as if nothing was held.
+func checkLogHeldInPlace(t *testing.T, hold func(t *testing.T, path string) (release func())) {
+	for _, held := range []int{1, 400} {
+		t.Run(fmt.Sprintf("held for %d writes", held), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "termp.log")
+			writer, err := newRotatingLogWriter(path, detachedLogMaxBytes, detachedLogRetained)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			start := 4 * backupTestPerGeneration
+			end := start + held + 3
+			if _, err := writeBackupTestRecords(t, writer, path, 0, start); err != nil {
+				t.Fatal(err)
+			}
+			release := hold(t, path)
+			largest, writeErr := writeBackupTestRecords(t, writer, path, start, start+held)
+			release()
+			if _, err := writeBackupTestRecords(t, writer, path, start+held, end); err != nil {
+				t.Error(err)
+			}
+			kept, total := readBackupTestRecords(t, []string{path + ".3", path + ".2", path + ".1", path})
+			inARow := 0
+			for inARow < len(kept) && kept[len(kept)-1-inARow] == end-1-inARow {
+				inARow++
+			}
+			t.Logf("largest live log %d, total %d, newest records in a row %d of %d, first write error: %v", largest, total, inARow, end, writeErr)
+			if writeErr != nil {
+				t.Errorf("Write() error = %v", writeErr)
+			}
+			if largest > detachedLogMaxBytes {
+				t.Errorf("live log reached %d bytes, cap is %d", largest, detachedLogMaxBytes)
+			}
+			if want := detachedLogRetained*backupTestPerGeneration + (end-1)%backupTestPerGeneration + 1; inARow != want || len(kept) != want {
+				t.Errorf("kept %d records, the newest %d in a row, want %d", len(kept), inARow, want)
+			}
+		})
+	}
+}
+
+// The copy that stands in for a rename never writes into something at the slot,
+// and leaves nothing behind when it cannot finish.
+func TestLogRotationCopyIsExclusiveAndWhole(t *testing.T) {
+	dir := t.TempDir()
+	path, slot, victim := filepath.Join(dir, "termp.log"), filepath.Join(dir, "termp.log.1"), filepath.Join(dir, "missing")
+	if err := os.WriteFile(path, []byte("live\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unreadable, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unreadable.Close()
+	if err := copyLogToSlot(unreadable, slot); err == nil {
+		t.Error("copy from an unreadable handle succeeded")
+	}
+	if _, err := os.Lstat(slot); !os.IsNotExist(err) {
+		t.Errorf("incomplete copy was left behind: %v", err)
+	}
+
+	symlinkOrSkip(t, victim, slot)
+	live, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if err := copyLogToSlot(live, slot); err == nil {
+		t.Error("copy to a link succeeded")
+	}
+	if _, err := os.Lstat(victim); !os.IsNotExist(err) {
+		t.Errorf("copy went through the link: %v", err)
+	}
+	if target, err := os.Readlink(slot); err != nil || target != victim {
+		t.Errorf("link is now %q, %v", target, err)
+	}
 }

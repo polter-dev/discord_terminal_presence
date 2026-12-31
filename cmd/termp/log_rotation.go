@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -217,9 +218,10 @@ func (w *rotatingLogWriter) openCurrentLocked() error {
 
 // rotateLocked moves every generation one slot older and starts an empty live
 // log. A slot that holds anything but termp's own regular file, or a file that
-// cannot be moved, is left alone and the other generations go around it. When
-// the live log has nowhere to go it is emptied in place, so an entry at a backup
-// path never defeats the size cap (issue #881).
+// cannot be moved, is left alone and the other generations go around it. A live
+// log that cannot be renamed is copied to the free slot and emptied in place.
+// With no free slot, or when the copy fails, it is emptied all the same, which
+// loses its records but holds the size cap (issue #881).
 func (w *rotatingLogWriter) rotateLocked() error {
 	if w.file != nil {
 		_ = w.file.Close()
@@ -255,8 +257,31 @@ func (w *rotatingLogWriter) rotateLocked() error {
 		return fmt.Errorf("empty daemon log: %w", err)
 	}
 	defer file.Close()
+	if free != "" {
+		_ = copyLogToSlot(file, free)
+	}
 	if err := file.Truncate(0); err != nil {
 		return fmt.Errorf("empty daemon log: %w", err)
 	}
 	return w.openCurrentLocked()
+}
+
+// copyLogToSlot copies the whole live log to a slot that must still be empty:
+// O_EXCL refuses whatever has appeared there, links included. An incomplete
+// copy is removed.
+func copyLogToSlot(live *os.File, slot string) error {
+	info, err := live.Stat()
+	if err != nil {
+		return err
+	}
+	backup, err := os.OpenFile(slot, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	// Bounded by the size now, because raw stderr may append during the copy.
+	_, err = io.CopyN(backup, live, info.Size())
+	if err = errors.Join(err, backup.Close()); err != nil {
+		_ = os.Remove(slot)
+	}
+	return err
 }

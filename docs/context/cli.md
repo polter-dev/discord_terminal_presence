@@ -1191,8 +1191,8 @@ same dependency-free rotating writer with a 1 MiB threshold and three retained
 generations. The launch agent sends its inherited stdout/stderr to `/dev/null` and passes
 an internal marker that makes the daemon open the log itself, so launchd never retains a
 rotated inode. Linux autostart is not covered by file rotation because systemd sends its
-output to journald. Rotation happens before a complete logger write, uses rename rather
-than copy/truncate, and coordinates writers through a cross-process lock; a writer whose
+output to journald. Rotation happens before a complete logger write, uses rename (copy
+and truncate only for a live log that cannot be renamed, #881), and coordinates writers through a cross-process lock; a writer whose
 open file was rotated reopens the current path before its next line. Daemon stderr is
 rebound whenever the current generation changes so Go panic stacks remain captured in
 the active log rather than following an orphaned inode. Direct writes to the duplicated
@@ -1312,9 +1312,13 @@ fixes in the same window:
   runs the live log's handle checks and so also sets an older backup to 0600. Any other
   entry, and a backup that cannot be moved, is left alone and the other generations go
   around it, so each blocked slot costs one retained generation. A backup path never stops
-  the daemon, unlike the lock (#735), because the log works without it. If the live log has
-  nowhere to go (all slots blocked, or it cannot be renamed) it is emptied in place and
-  keeps the newest records; if that fails too the record is refused with an error. Managed
+  the daemon, unlike the lock (#735), because the log works without it. A live log that
+  cannot be renamed is copied to the free slot (`copyLogToSlot`: created exclusively, 0600,
+  under the rotation lock, removed if incomplete) and then emptied in place, so nothing
+  more is lost than in an ordinary rotation. With all slots blocked, or when the copy fails
+  (full disk, read-only folder), it is emptied without a copy: everything in the live log,
+  up to 1 MiB of the most recent records, is lost and only the record being written and
+  later ones are kept. If emptying fails too that record is refused with an error. Managed
   writes therefore keep the live log within 1 MiB and all generations within 4 MiB; raw
   stderr can still pass that until the next managed write (#604). On Windows a program
   that holds a file open without delete sharing blocks it the same way.
