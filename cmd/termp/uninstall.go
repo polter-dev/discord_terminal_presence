@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -221,7 +222,7 @@ func removeUninstallTarget(target uninstallRemovalTarget, removeFile, removeAll 
 		return removeKnownFilesFromDirectory(target, removeFile, removeAll)
 	}
 	err := removeFile(target.path)
-	if err == nil || errors.Is(err, os.ErrNotExist) {
+	if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return false, nil
 	}
 	return false, fmt.Errorf("remove %s %s: %w", target.label, target.path, err)
@@ -273,7 +274,8 @@ func isKnownUninstallFile(name string) bool {
 func removeKnownFilesFromDirectory(target uninstallRemovalTarget, removeFile, removeAll func(string) error) (bool, error) {
 	entries, err := os.ReadDir(target.path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		// Below something that is not a folder there is nothing of termp's (#886).
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return false, nil
 		}
 		return false, fmt.Errorf("read %s directory %s: %w", target.label, target.path, err)
