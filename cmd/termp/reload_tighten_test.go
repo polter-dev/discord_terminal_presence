@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"log"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -278,4 +280,33 @@ func TestReloadClearsOnlyWhatIsShown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestQuitToolIsReleased: the loop keeps what a shown tool was matched from for
+// the next reload. Once the tool has quit and presence is cleared, nothing may
+// hold its arguments any more, also if no detection or reload ever follows (#981).
+func TestQuitToolIsReleased(t *testing.T) {
+	const on = "enabled = true\nscan_interval = \"1h\"\n"
+	world := &fakeDaemonWorld{}
+	world.startTool(101, "codex")
+	var released atomic.Bool
+	func() {
+		argv := []string{"codex", "--secret"}
+		runtime.AddCleanup(&argv[0], func(released *atomic.Bool) { released.Store(true) }, &released)
+		world.processes[0].Argv = argv
+	}()
+	manager, configPath, _ := startRunLoop(t, world, strings.Replace(on, "true", "false", 1), nil)
+	reloadConfig(t, manager, configPath, on)
+	eventually(t, "the tool to be shown", func() bool { return strings.Contains(world.log(), "presence push:") })
+
+	world.mu.Lock()
+	world.processes = nil // the tool quits
+	world.mu.Unlock()
+	start := len(world.log())
+	reloadConfig(t, manager, configPath, on+"idle_clear_timeout = \"30m\"\n") // only a reload scans
+	eventually(t, "the clear", func() bool { return strings.Contains(world.log()[start:], "presence clear") })
+	eventually(t, "the arguments of the tool that quit to be released", func() bool {
+		runtime.GC()
+		return released.Load()
+	})
 }

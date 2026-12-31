@@ -214,8 +214,13 @@ string: `Argv0`, `Exe` and each `Argv` entry are separate strings. Copying in
 
 The published tools are the exception: a `Detection` keeps, in memory, what each of them was matched
 from (name, executable path, `argv[0]`, the bounded command line and all arguments) and its working
-folder, for `Under` (#981). They stay until the detection is replaced: at the latest the one emitted
-after the tools exit or presence goes off releases them. None of it is logged, saved or sent to
+folder, for `Under` (#981). The detector and the daemon loop keep a detection until the next one
+replaces it. The loop also keeps the detection of the tool Discord still shows, for its reload check
+(see [`cli.md`](cli.md)). When the last tool quits or presence goes off, the loop drops all of them
+with the clear it hands to the writer, also if no detection or reload ever follows
+(`TestQuitToolIsReleased` in `cmd/termp`). Known limit: when the shown tool quits and another tool
+takes its place, the loop keeps the old detection until the first detection or reload after Discord
+shows the other tool, which can be hours later. None of it is logged, saved or sent to
 Discord, apart from the featured tool's folder as before. For every other process the full `Argv`
 and the joined command line live only for the scan. Do not shorten `Argv` to save memory: the matcher
 tests whether any later entry is non-empty (`splitProcessTitle`).

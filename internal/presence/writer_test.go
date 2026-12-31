@@ -934,6 +934,42 @@ func TestWriterSendsNewestStateOnOpenConnection(t *testing.T) {
 	}
 }
 
+// TestWriterShown: when Discord refuses an activity for good it still shows the
+// one before, and after a disconnect it shows nothing (#981).
+func TestWriterShown(t *testing.T) {
+	client := newFakeClient(nil)
+	client.setSetErrors(nil, &discordIPCError{code: 4000, message: "refused"})
+	var mu sync.Mutex
+	var results []error
+	writer, err := NewWriter(client, "app-id", WithMinWriteInterval(0), withReapplyInterval(0),
+		WithPublicationState(func(err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			results = append(results, err)
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	activities := make(chan *Activity)
+	go writer.RunActivities(ctx, activities)
+
+	old := &Activity{Details: "old"}
+	sendActivity(t, ctx, activities, old)
+	client.waitForSet(t, 1)
+	sendActivity(t, ctx, activities, &Activity{Details: "refused"})
+	waitForPublicationResults(t, &mu, &results, 1) // reported after the refused call
+	if got := writer.Shown(); got != old {
+		t.Errorf("after a refused write Shown() = %+v, want the activity before it", got)
+	}
+	sendActivity(t, ctx, activities, nil)
+	waitForPublicationResults(t, &mu, &results, 2) // reported after the disconnect
+	if got := writer.Shown(); got != nil {
+		t.Errorf("after the disconnect Shown() = %+v, want nil", got)
+	}
+}
+
 // TestWriterLogsNothingAboutSupersededWrite: a payload that already left cannot
 // be recalled, but its late log line would name what the user has hidden (#975).
 func TestWriterLogsNothingAboutSupersededWrite(t *testing.T) {

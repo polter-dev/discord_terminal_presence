@@ -1441,9 +1441,10 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 		send := func(a *presence.Activity, detection detector.Detection) bool {
 			select {
 			case activities <- a:
-				// The writer has a now, so it starts no write of an older one.
+				// The writer has a now, so it starts no write of an older one. A nil
+				// makes it clear whatever is shown, so nothing is kept after one.
 				shown := writer.Shown()
-				maps.DeleteFunc(from, func(b *presence.Activity, _ detector.Detection) bool { return b != shown })
+				maps.DeleteFunc(from, func(b *presence.Activity, _ detector.Detection) bool { return a == nil || b != shown })
 				from[a], sent = detection, a
 				return true
 			case <-ctx.Done():

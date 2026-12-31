@@ -991,7 +991,8 @@ replaces it at that write, without a gap. If it forbids the shown tool (disabled
 or taken over), presence is cleared at once and stays empty until the scan has handed over the next
 tool and the 15 s have passed (before #981 the forbidden tool stayed for that time). An activity
 that is being sent counts as shown, so it is cleared right after that call returns. `run` keeps the
-detections of the shown and of the last sent activity for this check. `last` keeps the whole
+detections of the shown and of the last sent activity for this check, and drops them when it hands
+the writer a clear, so a tool that quit is not kept (`TestQuitToolIsReleased`). `last` keeps the whole
 detection: `Under` starts from it at every reload, so a tool that is switched off and on again
 between two scans is not lost. Start times are kept. When a detector reload changes
 nothing that is shown, nothing is sent and the forced scan publishes as before. Detections go
@@ -1000,6 +1001,25 @@ through `Under` too, because one may have been buffered before the reload. Not c
 activity. `cmd/termp/reload_tighten_test.go` has one
 row for each display, privacy and tool option that can hide something; per-tool overrides and
 `details_format` take the same path.
+
+Known limits of that check, each run through the real loop with a fake client (#981). A is the tool
+Discord shows, B a newer one:
+
+- *The `id` of the shown custom tool changes:* the loop reads that as the tool being removed, the
+  safe reading. Presence is cleared at once and the tool returns under its new `id` at the next
+  allowed write, up to 15 s later plus the time that write takes. Before #981 there was no gap.
+- *Discord refuses B for good (code 4000) while a reload forbids A:* if the reload arrives while
+  the write of B is in flight, the check sees B, which is allowed, and sends no clear. After the
+  refusal Discord still shows A and nothing checks it again. A stays until the next accepted write,
+  and without end if the next activity equals the refused one, which is not sent again. This is
+  the same as before #981, never longer. A reload that arrives after the refusal clears A at once,
+  because `Shown` is A again.
+- *Discord refuses B for good while a reload forbids B:* the clear meant for B lands after the
+  call returns and removes A, which is still allowed. A returns with the next write, which the
+  write spacing does not delay, so the gap is one connect and one write. Before #981 there was no
+  gap.
+- *A quits while B takes its place:* the loop keeps the detection of A until the first detection
+  or reload after Discord shows B (see [`detector.md`](detector.md)).
 
 `detectorConfig(cfg)` is the only builder of `detector.Config`: the daemon, live watch,
 `status` and `watch --once` all use it, so a per-tool `enabled = false` tool is skipped
