@@ -68,23 +68,23 @@ columns even the shortest is cut in some modes; it never wraps. The feedback act
 revalidates its target as a bounded absolute HTTP(S) URL immediately before calling the
 platform opener.
 
-Only one save runs at a time. A save-and-quit confirmed while one is running is remembered in
-`quitAfterSave` (#990): when that save lands, the screen is saved once more if it differs from what
-was written, and termp quits once they match. A failed save forgets the wish, so a later `s` does not
-quit. Cancelling a second dialog does not take back a quit that was already confirmed.
+Only one save runs at a time. A confirmed save-and-quit sets `quitAfterSave` (#990): when the running
+save lands, the screen is saved once more if it differs from what was written, and termp quits once
+they match.
 
 No quit but Ctrl+C abandons a running save (#995); Bubble Tea does not wait for commands, so the
 model must. `q`, top-level Esc and Discard go through `quit()`, which sets `quitWaiting` while a save
-runs: termp quits when it lands and starts no other save, not even one that an earlier Yes asked for.
-What the user saved with `s` therefore survives a Discard. If the save fails, termp shows the error
-and stays. While `quitWaiting`, every key but Ctrl+C is ignored, so the screen cannot drift from the
-file, and the footer says "Saving, then quitting…" (whole from 22 columns and 3 rows). There is no
-timeout: Ctrl+C is the way out of a save that hangs. It can leave the file old or new, and a `config.toml.tmp-*` file behind.
-A quit question that is open when the first save lands holds back the save that Yes asked for
-(`resumeSaveAndQuit`), because the answer may be Discard; cancelling the question starts it.
-After a plain `s` or a confirmed save-and-quit the keys still work, and the only sign is "Saving…" on the
-"Save & quit" row; it is out of view inside a category below 63 to 70 columns, or in a very short
-terminal.
+runs: termp quits when it lands and starts no other save. What the user saved with `s` therefore
+survives a Discard. While either flag is set, every key but Ctrl+C is ignored, through the second save
+too, so no edit, question or open text field can be lost, and the footer says "Saving, then quitting…"
+(whole from 22 columns and 3 rows). The price is that a confirmed quit cannot be taken back or edited
+further (#1010). There is no timeout: Ctrl+C is the way out of a save that hangs. It can leave the file
+old or new, and a `config.toml.tmp-*` file behind.
+
+A failed save forgets the wish to quit, closes an open quit question, shows the error and stays, so the
+user cannot answer Discard without knowing that the save failed (#1010). A save that succeeds leaves
+the question open. After a plain `s` the keys still work, and the only sign is "Saving…" on the "Save &
+quit" row; it is out of view inside a category below 63 to 70 columns, or in a very short terminal.
 
 `Saved()` and the green "saved" banner mean "the screen matches the last save": both are gated on
 `!m.dirty()` in `Saved()`, so no code that changes `m.cfg` has to clear a flag, and "saved" never

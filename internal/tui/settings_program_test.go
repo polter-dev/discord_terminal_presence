@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,10 +11,11 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 )
 
-// keyProbe is the settings model with a report after every handled key.
+// keyProbe is the settings model with a report after every handled key and failed save.
 type keyProbe struct {
 	Model
 	handled chan Model
@@ -22,7 +24,8 @@ type keyProbe struct {
 func (p keyProbe) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	updated, cmd := p.Model.Update(msg)
 	p.Model = updated.(Model)
-	if _, ok := msg.(tea.KeyMsg); ok {
+	save, landed := msg.(settingsSaveResultMsg)
+	if _, ok := msg.(tea.KeyMsg); ok || landed && save.err != nil {
 		p.handled <- p.Model
 	}
 	return p, cmd
@@ -34,25 +37,29 @@ func TestSettingsProgramWaitsForRunningSave(t *testing.T) {
 	const yes, no = "\r", "\x1b[C"
 	tests := []struct {
 		name    string
-		keys    []string
-		leaves  bool // the last key ends the program although the save is still held
-		enabled bool // in the file at the end; the default is true
+		keys    []string // "fail" is no key: the held save fails
+		leaves  bool     // the last key ends the program although the save is still held
+		enabled bool     // in the file at the end; the default is true
 	}{
 		{"undone edit, save", []string{" ", "s", " ", "q", yes}, false, true},
 		{"undone edit, discard", []string{" ", "s", " ", "q", no, "\r", "\x1b[D", "\r"}, false, false},
 		{"saved edit", []string{" ", "s", "q"}, false, false},
 		{"ctrl+c", []string{" ", "s", " ", "\x03"}, true, false},
+		{"text typed after yes", []string{" ", "q", yes, "\x1b[B", "\r", "9"}, false, false},
+		{"save fails behind the question", []string{" ", "s", " ", "q", "fail", "s", "q"}, false, true},
 		{"ctrl+c while waiting", []string{" ", "s", "q", "\x03"}, true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.toml")
 			t.Log("config file:", path)
-			started, release, written := make(chan struct{}, 2), make(chan struct{}), make(chan struct{}, 2)
+			started, release, written := make(chan struct{}, 2), make(chan error, 1), make(chan struct{}, 2)
 			model := NewSettingsModel(config.Default(), nil, nil, func(cfg config.Config) error {
 				started <- struct{}{}
-				<-release
-				err := config.Save(cfg, path)
+				err := <-release // nil once closed
+				if err == nil {
+					err = config.Save(cfg, path)
+				}
 				written <- struct{}{}
 				return err
 			}, nil)
@@ -61,7 +68,10 @@ func TestSettingsProgramWaitsForRunningSave(t *testing.T) {
 			defer keys.Close()
 			done := make(chan error, 1)
 			go func() {
-				_, err := tea.NewProgram(probe, tea.WithAltScreen(), tea.WithInput(input), tea.WithOutput(io.Discard)).Run()
+				final, err := tea.NewProgram(probe, tea.WithAltScreen(), tea.WithInput(input), tea.WithOutput(io.Discard)).Run()
+				if err == nil && final.(keyProbe).editing >= 0 {
+					err = fmt.Errorf("quit dropped the typed text %q", final.(keyProbe).input.Value())
+				}
 				done <- err
 			}()
 			// file names the state of the saved setting, or "" when there is no file.
@@ -75,10 +85,15 @@ func TestSettingsProgramWaitsForRunningSave(t *testing.T) {
 				return ""
 			}
 			for i, k := range tt.keys {
-				if _, err := io.WriteString(keys, k); err != nil {
+				if k == "fail" {
+					release <- errors.New("disk full")
+				} else if _, err := io.WriteString(keys, k); err != nil {
 					t.Fatal(err)
 				}
 				after := <-probe.handled
+				if k == "fail" && !strings.Contains(after.View(), "save failed: disk full") {
+					t.Fatalf("the failed save is not on screen:\n%s", ansi.Strip(after.View()))
+				}
 				if k == "s" {
 					<-started
 				}
