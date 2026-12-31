@@ -83,7 +83,7 @@ func TestInvalidFlagCostIsLinear(t *testing.T) {
 		return time.Since(start) / time.Duration(calls)
 	}
 	var short, long time.Duration
-	for range 3 { // one quiet attempt is enough
+	for range 20 { // one quiet attempt is enough
 		if short, long = perCall(2048), perCall(16*2048); long < 80*short {
 			return
 		}

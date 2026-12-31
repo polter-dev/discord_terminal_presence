@@ -623,7 +623,13 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 	autostartInstalled := func() (bool, error) {
 		// A definition termp cannot verify still counts, so setup never calls it "already disabled" (#830).
 		state := manager.Status()
-		return state.Installed || state.ForeignTask, nil
+		if m, ok := manager.(service.Manager); ok && m.GOOS == "darwin" && !state.Installed && !state.ForeignTask {
+			// launchd may still have the job of a deleted plist, which Status does not ask (#1012).
+			ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+			defer cancel()
+			state = m.StatusContext(ctx)
+		}
+		return state.Installed || state.ForeignTask || state.Orphaned, nil
 	}
 	model := tui.NewSetupModel(cfg, save, installAutostart, uninstallAutostart, validatedExe, autostartInstalled)
 	shell := completioninstall.DetectShell(os.Getenv("SHELL"))

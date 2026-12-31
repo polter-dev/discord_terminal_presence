@@ -304,6 +304,8 @@ func matrixStates(goos string) []matrixState {
 		return []matrixState{
 			{name: "termp's own plist, job loaded", on: true, build: matrixDarwin(matrixPlist(""), true, "")},
 			{name: "no plist", build: matrixDarwin(nil, false, "")},
+			{name: "no plist, job loaded (the plist was deleted by hand)", build: matrixDarwin(nil, true, "")},
+			{name: "no plist, launchctl print fails", build: matrixDarwin(nil, true, "Operation not permitted\n")},
 			{name: "plist of another install (two installs), job loaded", unverified: true, on: true, build: matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, "")},
 			{name: "damaged plist, job loaded", unverified: true, on: true, build: matrixDarwin(func(string) []byte { return []byte("not a plist") }, true, "")},
 			{name: "termp's own plist, launchctl print fails", build: matrixDarwin(matrixPlist(""), true, "Operation not permitted\n")},
@@ -622,6 +624,7 @@ func matrixRun(t *testing.T, goos string, state matrixState, command matrixComma
 		strconv.Quote(env.exe), `"EXE"`, env.exe, "EXE",
 		filepath.Join(env.home, "config", "termp"), "HOME/config/termp", // one spelling on every host
 		strconv.Quote(env.home), `"HOME"`, env.home, "HOME",
+		"gui/"+strconv.Itoa(os.Getuid())+"/", "gui/UID/",
 	)
 	cell.text = strings.TrimSpace(replacer.Replace(cell.text))
 	return cell
