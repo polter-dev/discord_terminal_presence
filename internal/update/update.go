@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/usage"
@@ -462,7 +463,8 @@ func acquireCacheLock(cachePath string, now time.Time) (func(), bool) {
 			_ = lock.Close()
 			return func() { _ = os.Remove(lockPath) }, true
 		}
-		if !errors.Is(err, os.ErrExist) {
+		// Windows reports a folder, or a link to one, as EISDIR.
+		if !errors.Is(err, os.ErrExist) && !errors.Is(err, syscall.EISDIR) {
 			return nil, false
 		}
 		info, statErr := os.Lstat(lockPath) // a link ages by its own time, not its target's (#929)

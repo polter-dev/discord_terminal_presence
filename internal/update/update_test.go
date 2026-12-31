@@ -1205,6 +1205,30 @@ func TestAcquireCacheLockAgesLinkByItsOwnTimestamp(t *testing.T) {
 	}
 }
 
+// Issue #929: Windows reports a folder at the lock path with its own error.
+func TestAcquireCacheLockReclaimsOnlyEmptyStaleFolder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update.json")
+	inside := filepath.Join(path+".lock", "keep")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(2 * cacheLockStaleAfter)
+	if _, ok := acquireCacheLock(path, stale); ok {
+		t.Error("acquireCacheLock() took over a folder that is not empty")
+	}
+	if err := os.Remove(inside); err != nil {
+		t.Fatalf("content of the folder at the lock path: %v", err)
+	}
+	if _, ok := acquireCacheLock(path, time.Now()); ok {
+		t.Error("acquireCacheLock() took over a fresh folder")
+	}
+	release, ok := acquireCacheLock(path, stale)
+	if !ok {
+		t.Fatal("acquireCacheLock() did not take over a stale empty folder")
+	}
+	release()
+}
+
 func TestRecordAutomaticUpdateAttemptPreservesSkippedOutcome(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "update.json")
 	attemptedAt := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)

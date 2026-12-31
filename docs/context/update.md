@@ -61,8 +61,9 @@ for 30 seconds and then removed like an old lock file. Its target is never read 
 #929 the age was the target's, so a dangling link blocked every transaction for 2 seconds, for good.
 After removing a link, `acquireCacheLock` returns without the lock and the caller's next try (10 ms
 later) creates it, so a second process that saw the same link does not remove the new lock. An old
-regular lock file is still removed and recreated in one try, where that race exists. A non-empty
-folder at the lock path is never removed and still blocks.
+regular lock file is still removed and recreated in one try, where that race exists. Windows
+reports a folder, or a link to one, at the lock path as `EISDIR` instead of "exists"; both go
+through the same rule. A non-empty folder is never removed and still blocks.
 Release requests send only `termp/<version>` as User-Agent.
 
 `IsReleaseModuleVersion` decides which build-info module versions `cmd/termp` treats as a
