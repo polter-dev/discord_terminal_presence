@@ -321,7 +321,9 @@ func TestMomentDuringAnInstallIsNotUsedLater(t *testing.T) {
 			r.stopRun = func(error) { restarted <- struct{}{} }
 			r.observe(claude)
 			r.arm("v1.1.0")
+			observed := make(chan struct{})
 			runner := slowInstall{fails: tt.fails, during: func() {
+				defer close(observed)
 				for i, d := range tt.during {
 					r.observe(d)
 					if i == 0 && tt.reload {
@@ -336,9 +338,18 @@ func TestMomentDuringAnInstallIsNotUsedLater(t *testing.T) {
 			}()
 			if !tt.atOnce {
 				select {
-				case <-restarted:
-					t.Fatal("restarted while codex was in use")
-				case <-time.After(200 * time.Millisecond):
+				case <-observed:
+				case <-done:
+					t.Fatal("loop ended without an install")
+				}
+				// The buffer holds one moment. The first send fits once the loop has
+				// taken the one from the install, the second once it was refused.
+				for range 2 {
+					select {
+					case r.moment <- struct{}{}:
+					case <-done:
+						t.Fatalf("loop ended with %d restarts while codex was in use", len(restarted))
+					}
 				}
 				r.observe(tt.next)
 			}
@@ -359,7 +370,10 @@ func TestRestartChecksAgainAfterTheVersionCheck(t *testing.T) {
 	}{
 		"nothing":                {func(*updateRestart, *atomic.Bool) {}, true},
 		"auto_update turned off": {func(_ *updateRestart, on *atomic.Bool) { on.Store(false) }, false},
-		"a tool just opened":     {func(r *updateRestart, _ *atomic.Bool) { r.observe(detected("codex")) }, true},
+		"a tool just opened": {func(r *updateRestart, _ *atomic.Bool) {
+			r.observe(detected("codex"))
+			time.Sleep(300 * time.Millisecond) // a normal check
+		}, true},
 		"a tool opened earlier": {func(r *updateRestart, _ *atomic.Bool) {
 			r.observe(detected("codex"))
 			time.Sleep(2500 * time.Millisecond)
@@ -391,6 +405,26 @@ func TestRestartChecksAgainAfterTheVersionCheck(t *testing.T) {
 				t.Fatalf("%d restarts at the next idle moment, want one", restarts)
 			}
 		})
+	}
+}
+
+func TestRefusedRestartRunsNoVersionCheck(t *testing.T) {
+	isolateUpdateState(t, "1.1.0")
+	nextDaemonVersion = func(context.Context) (string, error) {
+		t.Error("the new binary was run")
+		return "1.1.0", nil
+	}
+	for _, tt := range []struct {
+		detection detector.Detection
+		on        bool
+	}{{detected("claude"), true}, {detector.Detection{None: true}, false}} {
+		r := newUpdateRestart("linux")
+		r.stopRun = func(error) { t.Error("restarted") }
+		r.observe(tt.detection)
+		r.arm("v1.1.0")
+		if r.approve(context.Background(), autoUpdateConfig(tt.on)) {
+			t.Errorf("approved with auto_update %t, idle %t", tt.on, tt.detection.None)
+		}
 	}
 }
 
