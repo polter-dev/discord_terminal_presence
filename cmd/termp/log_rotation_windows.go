@@ -84,6 +84,22 @@ func openLogLockFile(path string) (*os.File, error) {
 	return file, nil
 }
 
+// secureLogBackup applies the live log's handle checks to a backup path
+// (issue #881).
+func secureLogBackup(path string, _ os.FileInfo) error {
+	file, err := openWindowsPIDFile(
+		path,
+		windows.FILE_READ_ATTRIBUTES|windows.READ_CONTROL,
+		windows.OPEN_EXISTING,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+	)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return secureLogFileHandle(file)
+}
+
 // tightenLogDirectoryPermissions is a no-op on Windows: there are no POSIX
 // permission bits to tighten, and directory ACLs are left to the platform
 // default the same way requireCurrentUserOwner treats directory ownership

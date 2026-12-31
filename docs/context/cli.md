@@ -1208,8 +1208,8 @@ same dependency-free rotating writer with a 1 MiB threshold and three retained
 generations. The launch agent sends its inherited stdout/stderr to `/dev/null` and passes
 an internal marker that makes the daemon open the log itself, so launchd never retains a
 rotated inode. Linux autostart is not covered by file rotation because systemd sends its
-output to journald. Rotation happens before a complete logger write, uses rename rather
-than copy/truncate, and coordinates writers through a cross-process lock; a writer whose
+output to journald. Rotation happens before a complete logger write, uses rename (copy
+and truncate only for a live log that cannot be renamed, #881), and coordinates writers through a cross-process lock; a writer whose
 open file was rotated reopens the current path before its next line. Daemon stderr is
 rebound whenever the current generation changes so Go panic stacks remain captured in
 the active log rather than following an orphaned inode. Direct writes to the duplicated
@@ -1321,6 +1321,24 @@ fixes in the same window:
   read or write data access and a second writer must be able to open the lock to wait on
   it, so it keeps the access and sharing `os.OpenFile` gave it. A hard link passes, as it
   does for the log: it is a regular file the user owns, so it is locked and set to 0600.
+- **#881 (entries at the backup paths).** `rotateLocked` used to remove and rename whatever
+  was at `termp.log.1` to `.3`. It deleted links, pipes, sockets and empty folders, and one
+  entry it could not remove (a folder with files, an immutable file) made every rotation
+  fail, so the live log grew without limit and a restart with a full log was refused. Now
+  only termp's own regular file is moved or removed: `Lstat`, then `secureLogBackup`, which
+  runs the live log's handle checks and so also sets an older backup to 0600. Any other
+  entry, and a backup that cannot be moved, is left alone and the other generations go
+  around it, so each blocked slot costs one retained generation. A backup path never stops
+  the daemon, unlike the lock (#735), because the log works without it. A live log that
+  cannot be renamed is copied to the free slot (`copyLogToSlot`: created exclusively, 0600,
+  under the rotation lock, removed if incomplete) and then emptied in place, so nothing
+  more is lost than in an ordinary rotation. With all slots blocked, or when the copy fails
+  (full disk, read-only folder), it is emptied without a copy: everything in the live log,
+  up to 1 MiB of the most recent records, is lost and only the record being written and
+  later ones are kept. If emptying fails too that record is refused with an error. Managed
+  writes therefore keep the live log within 1 MiB and all generations within 4 MiB; raw
+  stderr can still pass that until the next managed write (#604). On Windows a program
+  that holds a file open without delete sharing blocks it the same way.
 - **#871 (Windows background start).** On Windows `openLogFile` must share write as well as
   read and delete. The parent of a detached start opens `termp.log` and the child inherits
   that handle as stderr, so the child's own open is a second append handle; #580 left write

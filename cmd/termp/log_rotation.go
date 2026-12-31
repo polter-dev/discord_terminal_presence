@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -77,7 +78,6 @@ func (w *rotatingLogWriter) Write(line []byte) (int, error) {
 	boundedLength := originalLength
 	written := 0
 	err := w.withRotationLock(func() error {
-		var rotationErr error
 		if err := w.openCurrentLocked(); err != nil {
 			return err
 		}
@@ -93,15 +93,13 @@ func (w *rotatingLogWriter) Write(line []byte) (int, error) {
 			return err
 		}
 		if rotate {
+			// Appending to a log that is still full would defeat the cap.
 			if err := w.rotateLocked(); err != nil {
-				rotationErr = err
-				if reopenErr := w.openCurrentLocked(); reopenErr != nil {
-					return errors.Join(err, reopenErr)
-				}
+				return err
 			}
 		}
 		written, err = w.file.Write(line)
-		return errors.Join(rotationErr, err)
+		return err
 	})
 	if err == nil && written == boundedLength {
 		return originalLength, nil
@@ -218,27 +216,73 @@ func (w *rotatingLogWriter) openCurrentLocked() error {
 	return nil
 }
 
+// rotateLocked moves every generation one slot older and starts an empty live
+// log. A slot that holds anything but termp's own regular file, or a file that
+// cannot be moved, is left alone and the other generations go around it. A live
+// log that cannot be renamed is copied to the free slot and emptied in place.
+// With no free slot, or when the copy fails, it is emptied all the same, which
+// loses its records but holds the size cap (issue #881).
 func (w *rotatingLogWriter) rotateLocked() error {
 	if w.file != nil {
-		if err := w.file.Close(); err != nil {
-			w.file = nil
-			return err
-		}
+		_ = w.file.Close()
 		w.file = nil
 	}
-	oldest := fmt.Sprintf("%s.%d", w.path, w.retained)
-	if err := os.Remove(oldest); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	for generation := w.retained - 1; generation >= 1; generation-- {
-		source := fmt.Sprintf("%s.%d", w.path, generation)
-		destination := fmt.Sprintf("%s.%d", w.path, generation+1)
-		if err := os.Rename(source, destination); err != nil && !os.IsNotExist(err) {
-			return err
+	free := "" // the nearest older slot, now empty
+	for generation := w.retained; generation >= 1; generation-- {
+		slot := fmt.Sprintf("%s.%d", w.path, generation)
+		info, err := os.Lstat(slot)
+		if err == nil {
+			if !info.Mode().IsRegular() || secureLogBackup(slot, info) != nil {
+				continue
+			}
+			if free == "" {
+				err = os.Remove(slot)
+			} else {
+				err = os.Rename(slot, free)
+			}
+		}
+		if err == nil || os.IsNotExist(err) {
+			free = slot
 		}
 	}
-	if err := os.Rename(w.path, w.path+".1"); err != nil && !os.IsNotExist(err) {
-		return err
+	if free != "" {
+		if err := os.Rename(w.path, free); err == nil || os.IsNotExist(err) {
+			return w.openCurrentLocked()
+		}
+	}
+	// The lock's open has the log's checks and, on Windows, the write access
+	// that emptying needs and the append-only log handle lacks.
+	file, err := openLogLockFile(w.path)
+	if err != nil {
+		return fmt.Errorf("empty daemon log: %w", err)
+	}
+	defer file.Close()
+	if free != "" {
+		_ = copyLogToSlot(file, free)
+	}
+	if err := file.Truncate(0); err != nil {
+		return fmt.Errorf("empty daemon log: %w", err)
 	}
 	return w.openCurrentLocked()
+}
+
+// copyLogToSlot copies the whole live log to a slot that must still be empty.
+// It creates the slot as the PID file is created, which refuses whatever has
+// appeared there: os.OpenFile with O_EXCL follows a dangling link on Windows in
+// Go 1.24.2. An incomplete copy is removed.
+func copyLogToSlot(live *os.File, slot string) error {
+	info, err := live.Stat()
+	if err != nil {
+		return err
+	}
+	backup, err := createPIDFile(slot)
+	if err != nil {
+		return err
+	}
+	// Bounded by the size now, because raw stderr may append during the copy.
+	_, err = io.CopyN(backup, live, info.Size())
+	if err = errors.Join(err, backup.Close()); err != nil {
+		_ = os.Remove(slot)
+	}
+	return err
 }

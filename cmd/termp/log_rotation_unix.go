@@ -43,6 +43,24 @@ func openLogLockFile(path string) (*os.File, error) {
 	return openLogFile(path, 0o600)
 }
 
+// secureLogBackup applies the live log's checks to the regular file info
+// describes at a backup path, without following a link swapped in for it
+// (issue #881).
+func secureLogBackup(path string, info os.FileInfo) error {
+	if err := requireCurrentUserOwner(info, fmt.Sprintf("daemon log %q", path)); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrPermission) {
+		return nil // Unreadable to its owner: still termp's own, but no handle to tighten it through.
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return secureLogFileHandle(file, 0o600)
+}
+
 // tightenLogDirectoryPermissions chmods dir to 0700. os.MkdirAll no-ops on an
 // already-existing directory and never tightens its mode, so a log directory
 // created earlier under a looser umask stays loose until this runs
