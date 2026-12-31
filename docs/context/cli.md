@@ -800,8 +800,14 @@ path, an argument, the config, a state file or another program's output goes thr
   only the line breaks `errors.Join` puts between errors. A line break inside one message
   becomes ` ; `, so quoted text cannot forge a line of output.
 - Log records, from every package: `main` points the standard logger at `terminalLog`, which
-  keeps each record on one line. A daemon that owns its log file replaces that writer, so the
-  records other packages log go to the file as they are.
+  keeps each record on one line. A daemon that owns its log file puts the same `terminalLog`
+  in front of the rotating writer (#907), so the rule is one for stderr and for the file, and
+  the rotating writer counts, caps and rotates on the sanitized bytes. A record without
+  control characters, invisible formatting characters or invalid UTF-8 reaches the file
+  unchanged. Only what goes straight to the redirected stderr descriptor (a Go panic) is
+  raw; the daemon discards or captures its child processes' output. The wrapper costs about
+  7 µs and 13 allocations for a record of 110 bytes (Apple M5 Pro); a scan logs only in
+  verbose mode. `TestDaemonLogFileIsSanitized` logs through the writer `start` installs.
 - The flag package's own error line, which quotes the argument: `parseCommandFlags`.
 - A path or a message printed on success: at the print, with `SanitizeSingleLine`.
 

@@ -72,8 +72,8 @@ func humanizeState(value string) string {
 	}
 }
 
-// terminalLog is the standard logger's output while that is a terminal: it keeps every
-// record, whichever package logs it, on one line and free of control characters.
+// terminalLog wraps the standard logger's output, stderr or the daemon's log file: it keeps
+// every record, whichever package logs it, on one line and free of control characters.
 type terminalLog struct{ io.Writer }
 
 func (l terminalLog) Write(record []byte) (int, error) {
