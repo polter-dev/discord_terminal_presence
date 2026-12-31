@@ -47,11 +47,27 @@ func definitionAdvice(path string) string {
 	if isFolder(path) {
 		return "it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there"
 	}
-	if !opens(path, os.O_RDONLY) {
-		return "run `termp autostart uninstall --force` to remove it"
+	readable := opens(path, os.O_RDONLY)
+	if readable && opens(path, os.O_WRONLY) {
+		return ""
 	}
-	if !opens(path, os.O_WRONLY) {
+	if reason := cannotRemove(path); reason != "" {
+		return reason
+	}
+	if readable {
 		return "it is read-only, so run `termp autostart uninstall --force` to remove it"
+	}
+	return "run `termp autostart uninstall --force` to remove it"
+}
+
+// cannotRemove says why a forced uninstall would fail to remove the definition at path, and what
+// to change first. It is "" when termp cannot tell.
+func cannotRemove(path string) string {
+	if info, err := os.Lstat(path); err == nil && isLocked(info) {
+		return fmt.Sprintf("termp cannot change or remove it: it is locked; unlock %s first", path)
+	}
+	if folder := filepath.Dir(path); isUnwritable(folder) {
+		return fmt.Sprintf("termp cannot change or remove it: it is in a folder you cannot write to (%s); make that folder writable first", folder)
 	}
 	return ""
 }

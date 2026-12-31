@@ -321,6 +321,7 @@ func (s linuxService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
+		state.Unremovable = state.ForeignTask && cannotRemove(path) != ""
 	}
 	return state
 }
@@ -384,6 +385,9 @@ const dropInReason = "because of drop-in files that may change what it runs"
 // message, which is also shown when systemd cannot be reached.
 func linuxRefusal(status State) error {
 	if strings.Contains(status.Message, dropInReason) {
+		if status.Unremovable {
+			return errors.New(status.Message + "; remove them")
+		}
 		return errors.New(status.Message + "; remove them or run `termp autostart uninstall --force`")
 	}
 	return unixRefusal(status)

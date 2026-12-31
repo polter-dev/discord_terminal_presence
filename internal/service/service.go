@@ -87,6 +87,8 @@ type State struct {
 	Orphaned bool
 	// FolderLeft: a forced Uninstall turned the service off, but left the folder at Path in place.
 	FolderLeft bool
+	// Unremovable comes with ForeignTask when a forced Uninstall would fail to remove the definition (#1005).
+	Unremovable bool
 }
 
 func NewManager() Manager {

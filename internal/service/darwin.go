@@ -242,6 +242,7 @@ func (s darwinService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
+		state.Unremovable = state.ForeignTask && cannotRemove(path) != ""
 	}
 	return state
 }
