@@ -306,7 +306,7 @@ func TestFileDeleted(t *testing.T) {
 			return errors.Join(
 				os.WriteFile(file+".new", []byte(deletedHides+"# new\n"), 0o600),
 				os.Rename(file+".new", file), manager.Reload(), os.Remove(file))
-		}, false}, // the check has not seen where that one was loaded from
+		}, true}, // as after a hold (#969)
 	} {
 		for _, linked := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, linked %v", tc.name, linked), func(t *testing.T) {
@@ -317,7 +317,7 @@ func TestFileDeleted(t *testing.T) {
 					t.Fatal(err)
 				}
 				var last lastFound
-				t.Cleanup(func() { last.set(nil, nil) })
+				t.Cleanup(func() { last.set(nil) })
 				if manager.fileDeleted(&last) {
 					t.Fatal("a config that is there counts as deleted")
 				}
@@ -399,7 +399,7 @@ func TestFileDeletedForgetsHomeWithoutLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	var last lastFound
-	t.Cleanup(func() { last.set(nil, nil) })
+	t.Cleanup(func() { last.set(nil) })
 	for _, step := range []struct {
 		name string
 		act  func() error
@@ -427,7 +427,7 @@ func TestFileDeletedForgetsHomeAfterRepoint(t *testing.T) {
 	manager := NewManagerPath(path)
 	defer manager.Close()
 	var last lastFound
-	t.Cleanup(func() { last.set(nil, nil) })
+	t.Cleanup(func() { last.set(nil) })
 	relink := func(target string) {
 		t.Helper()
 		if err := os.Remove(path); err != nil {

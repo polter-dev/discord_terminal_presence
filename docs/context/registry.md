@@ -304,13 +304,20 @@ Measured with Go 1.24.13 on macOS arm64. "Start plus reload" is two loads and a 
   |---|---|---|
   | kept by one registry, by two | 66 MB, 132 MB | 3,658 tools with `^[ω-ϸᲀ-᲏\w]{0,11}$`, just under `maxOnepassSize` |
   | allocated, start plus reload | 616 MB | 9,375 tools with `[Ϋ-Ϛ\w]` in both fields, 960 KB |
-  | time, start plus reload | 0.74 s (0.37 s per load) | 10,714 tools with `[Ύ-Ы]` |
+  | time, start plus reload | 1.05 to 1.16 s (0.55 s per load) | 1,785 tools with `[`, `\w\W` 20 times, `]` in both fields, the file filled up to 1 MiB with `tools.tN.enabled=false` lines |
 
   The search was a random hill climb for each of the three, 12 restarts of 6 s. It covered one
   character class of any number of ranges, plus `\w`, `\W`, `\S` or `\pL`, negated or not, anchored or
   not, plain or repeated with `+`, `?`, `{0,n}`, `{1,n}` or `{2,}`. Range ends came from ASCII, Latin, Greek, Cyrillic, Armenian, Georgian,
   Cherokee, Glagolitic, Coptic, Deseret, Osage and Adlam. Earlier searches covered nested groups,
   empty-width parts and `\p{..}`; six of the shapes they found were measured again and cost less.
+  The search did not find the time in the table (its own worst was 0.74 s, 10,714 tools with `[Ύ-Ы]`);
+  a review did (#969; 10 runs on a busy machine). There, `\w` or `\W` inside a class adds nothing to the
+  estimate beyond its length, but folds about 52 letters on every parse. Without the filling the same tools take 0.88
+  to 1.00 s. A full 1 MiB of the filling alone, with no regex, takes 0.32 to 0.37 s.
+- The fewest tools a realistic pattern was found to allow: `[\x{1F300}-\x{1FAFF}]+` (emoji) in both
+  fields is accepted for 18 tools, in one field for 37, because `regexParseCost` takes the start of a
+  range written as `\x{..}` for 0 and so charges for everything below it.
 - One rejected regex can take 0.17 s to parse (63 ranges over most of Unicode and a syntax error).
 
 A custom regex is compiled once per load instead of six times (#829): validation only parses, which
