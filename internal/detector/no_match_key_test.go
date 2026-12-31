@@ -140,7 +140,7 @@ func TestNoMatchKeyDecidesTheMatch(t *testing.T) {
 	}
 	for _, n := range []int{1, registry.MaxMatchArgs, 2 * registry.MaxMatchArgs} {
 		for i := range n {
-			for _, arg := range []string{"x", "claude", "daemon", long + "b", long + "c", notUTF8} {
+			for _, arg := range []string{"x", "claude", "daemon", " ", "\t", "\n", long + "b", long + "c", notUTF8} {
 				tail := make([]string, n)
 				tail[i] = arg
 				tails = append(tails, tail)

@@ -43,7 +43,9 @@ single-dash word such as `-expose-gc` is one V8 flag, never bundled letters (`-p
 exception). `_` in a long flag's name is read as `-`, as Node does. Subcommands such as `deno run` and `bun run` are not
 flags and are still read as the entrypoint. The matcher reads at most `MaxMatchArgs` (8)
 argv entries, subcommand included; the detector's no-match memo keys on that constant and on
-`HasArguments`, the only fact `splitProcessTitle` takes from later entries (#837).
+`HasArguments`, the only fact `splitProcessTitle` takes from later entries (#837). Both call that
+one function, so they cannot differ, and it only looks at the arguments: joining them copied the
+whole argument list of any process whose argv0 looks like a title (#835).
 
 Structured argv from the detector is authoritative. Only if it is unavailable does the registry
 parse the command line into argv, and take argv0 from it, as a fallback. The detector joins argv
@@ -63,7 +65,8 @@ blank, and the program is named like the executable, or like the process if that
 A folder such as `Code -old` or `Code (v=2)` looks like an argument too. `pathEnd` therefore lets a
 path continue over a word that has a slash in it, until an option. After an option it continues only
 to the first `/bin/`, where every installed script is. If nothing matches that way, `MatchProcess`
-retries with the longest possible path. Limits:
+retries with the longest possible path, unless the process has arguments: argv0 is then never
+split, so the second answer would be the same. Limits:
 - `/w/pi -old stuff/tool` and `/w/tool -f conf/pi` have the same form. If a folder's first word is
   exactly a tool's name, the next word looks like an option, and the script is outside `bin` or the
   folder is itself inside one, the folder's tool is shown. Before #690 this was right for pgcli.

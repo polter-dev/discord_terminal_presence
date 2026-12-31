@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -35,6 +36,36 @@ func TestProcessMatchIdentityBoundsSubcommand(t *testing.T) {
 	}
 	if got := process.Argv[1]; got != subcommand {
 		t.Fatalf("processMatchIdentity mutated raw Argv subcommand to %d bytes", len(got))
+	}
+}
+
+// TestMatchProcessDoesNotCopyLaterArguments covers #835: deciding whether an
+// argv0 that looks like a title has arguments must not copy those arguments.
+func TestMatchProcessDoesNotCopyLaterArguments(t *testing.T) {
+	reg, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Regexp scratch memory is reallocated at random under -race, hence the slack.
+	const calls, maxBytes = 20, 1024 * 1024
+	large := strings.Repeat("a", 4*maxBytes)
+
+	for argv0, want := range map[string]string{
+		"/w/Code -old/claude": "claude-code",
+		"/w/Code -old/server": "",
+	} {
+		process := ProcessInfo{Exe: argv0, Argv0: argv0, Argv: []string{argv0, "-p", large}}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		for range calls {
+			if tool, _ := reg.MatchProcess(process); tool.ID != want {
+				t.Fatalf("argv0 %q matches %q, want %q", argv0, tool.ID, want)
+			}
+		}
+		runtime.ReadMemStats(&after)
+		if perCall := (after.TotalAlloc - before.TotalAlloc) / calls; perCall > maxBytes {
+			t.Errorf("argv0 %q with a %d-byte argument: %d bytes allocated per call, want at most %d", argv0, len(large), perCall, maxBytes)
+		}
 	}
 }
 
