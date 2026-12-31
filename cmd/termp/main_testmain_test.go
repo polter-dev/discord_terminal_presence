@@ -7,15 +7,68 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/service"
 )
 
 // hostEnviron is the environment before TestMain redirects it, for tests that
 // run the go tool and need its real caches.
 var hostEnviron []string
+
+// refuseServiceManager ends the run when a test reaches launchctl, systemctl or schtasks.
+// Without a definition in the test's home these still act on the developer's own autostart,
+// by its label (#1012). A test that needs autostart gives newAutostartManager a scripted
+// runner; withoutAutostart is the simplest.
+func refuseServiceManager(_ context.Context, name string, args ...string) *exec.Cmd {
+	panic(fmt.Sprintf("a test reached the real service manager (#1012): %s %s", name, strings.Join(args, " ")))
+}
+
+// absentRunner answers that nothing is installed or loaded.
+type absentRunner struct{}
+
+func (absentRunner) Run(string, ...string) ([]byte, error) {
+	return []byte("Could not find service"), matrixExit(1)
+}
+
+func withoutAutostart(t *testing.T) {
+	t.Helper()
+	old := newAutostartManager
+	newAutostartManager = func() autostartManager {
+		return service.Manager{GOOS: runtime.GOOS, Runner: absentRunner{}, Executable: "/opt/termp"}
+	}
+	t.Cleanup(func() { newAutostartManager = old })
+}
+
+// The managers the product uses by default must hit the guard, on every OS.
+func TestDefaultManagerNeverReachesTheRealServiceManager(t *testing.T) {
+	runners := map[string]service.Runner{
+		"NewManager":          service.NewManager().Runner,
+		"newAutostartManager": newAutostartManager().(service.Manager).Runner,
+	}
+	for name, runner := range runners {
+		for _, program := range []string{"launchctl", "systemctl", "schtasks"} {
+			for way, run := range map[string]func(){
+				"Run":        func() { _, _ = runner.Run(program, "guard-check") },
+				"RunContext": func() { _, _ = runner.(service.ExecRunner).RunContext(t.Context(), program, "guard-check") },
+			} {
+				func() {
+					defer func() {
+						if got := fmt.Sprint(recover()); !strings.Contains(got, program+" guard-check") {
+							t.Errorf("%s: %s %s was not refused: %s", name, way, program, got)
+						}
+					}()
+					run()
+				}()
+			}
+		}
+	}
+}
 
 // TestMain redirects user cache and runtime paths away from the developer's
 // real ones.
@@ -78,6 +131,7 @@ func TestMain(m *testing.M) {
 	}
 	startDetachedProcess = func(*exec.Cmd) error { return refused }
 	execDaemon = func(string, []string, []string) error { return refused }
+	service.ExecCommand = refuseServiceManager
 	hostEnviron = os.Environ()
 	// A test binary started by a test ends with its parent, which may be killed
 	// before it can clean up (#901). On Windows the parent id never changes.

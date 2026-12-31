@@ -623,6 +623,13 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 	autostartInstalled := func() (bool, error) {
 		// A definition termp cannot verify still counts, so setup never calls it "already disabled" (#830).
 		state := manager.Status()
+		if m, ok := manager.(service.Manager); ok && m.GOOS == "darwin" && !state.Installed && !state.ForeignTask {
+			// launchd may still have the job of a deleted plist, which Status does not ask (#1012).
+			ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+			defer cancel()
+			live := m.StatusContext(ctx)
+			return live.Orphaned || serviceStateUnknown(live), nil
+		}
 		return state.Installed || state.ForeignTask, nil
 	}
 	model := tui.NewSetupModel(cfg, save, installAutostart, uninstallAutostart, validatedExe, autostartInstalled)
@@ -655,6 +662,9 @@ func installSetupAutostart(manager setupServiceManager, path string, daemonRunni
 func setupLeavesAutostart(manager setupServiceManager, state service.State, err error, removing bool) error {
 	if errors.Is(err, service.ErrRefusedPath) {
 		return tui.SetupSkipAutostartError{Err: err} // as for a path ValidateInstallExecutable refuses (#664)
+	}
+	if err != nil && removing && !state.Installed && !state.ForeignTask && serviceStateUnknown(state) {
+		return tui.SetupSkipAutostartError{Err: err} // launchd did not say whether the job of a deleted plist is loaded (#1012)
 	}
 	if err == nil || !state.ForeignTask {
 		return err
@@ -1795,7 +1805,7 @@ func stop(args []string) error {
 		publisher = daemonPIDRecord{PID: state.PID, StartTime: state.StartTime, ExecutablePath: state.ExecutablePath}
 	}
 	statusCtx, cancelStatus := context.WithTimeout(context.Background(), min(statusTimeout, stopTimeout))
-	serviceState := service.NewManager().StatusContext(statusCtx)
+	serviceState := newAutostartManager().StatusContext(statusCtx)
 	cancelStatus()
 	remaining := max(time.Until(stopDeadline), 0)
 	pid, err := stopDaemonAndPublisher(pidPath, publisher, remaining, stopPollInterval, processAlive, processLooksLikeTermpAtPath, commandSignalTermpProcessAtPath, time.Sleep, serviceMayRelaunch(serviceState))
@@ -1851,6 +1861,8 @@ func printStopSuccess(pid int, state service.State) {
 		fmt.Println("Autostart could not be checked, so the daemon may start again if autostart is on; run \"termp autostart status\" to see why.")
 	case state.ForeignTask:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")
+	case state.Orphaned:
+		fmt.Println("The daemon will start again: its launchd plist is gone, but launchd still has the job loaded; run \"termp autostart uninstall\" to remove the job.")
 	case serviceWillRelaunch(state):
 		fmt.Println("Autostart is on — run \"termp autostart disable\" to pause it (or \"termp autostart uninstall\" to remove autostart, not the binary).")
 	default:
@@ -1889,7 +1901,7 @@ func serviceStateUnknown(state service.State) bool {
 }
 
 func serviceWillRelaunch(state service.State) bool {
-	if !state.Installed && !state.ForeignTask {
+	if !state.Installed && !state.ForeignTask && !state.Orphaned {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(state.Enabled)) {

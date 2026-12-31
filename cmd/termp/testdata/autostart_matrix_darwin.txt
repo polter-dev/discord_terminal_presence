@@ -45,46 +45,178 @@ uninstall --all --force
 ## darwin: no plist
 status
     Supported yes / Installed no / Loaded no / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 stop
     stopped (pid 1234) / (accepts a relaunch by autostart: false)
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 autostart install
     done
-    calls: bootout, bootstrap, print; definition: created
+    calls: print, bootout, bootstrap, print; definition: created
 autostart install --force
     done
-    calls: bootout, bootstrap, print; definition: created
+    calls: print, bootout, bootstrap, print; definition: created
 autostart uninstall
     autostart not installed (nothing to remove)
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 autostart uninstall --force
     autostart not installed (nothing to remove)
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 autostart enable
     autostart not installed; run: termp autostart install
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 autostart disable
     autostart not installed (nothing to disable); run: termp autostart install
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 setup, start at login off -> off
     Autostart: already disabled / config: saved with start_at_login = false
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 setup, start at login on -> off
     Autostart: already disabled / config: saved with start_at_login = false
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 setup, start at login off -> on
     Autostart: installed / config: saved with start_at_login = true
-    calls: bootout, bootstrap, print; definition: created
+    calls: print, print, bootout, bootstrap, print; definition: created
 setup, start at login on -> on
     Autostart: installed / config: saved with start_at_login = true
-    calls: bootout, bootstrap, print; definition: created
+    calls: print, print, bootout, bootstrap, print; definition: created
 uninstall --all
     Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
+
+## darwin: no plist, job loaded (the plist was deleted by hand)
+status
+    Supported yes / Installed no / Loaded yes / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist / Message the launchd plist is gone, but launchd still has its job loaded and restarts the daemon; run `termp autostart uninstall` to remove the job, or `termp autostart install` to set autostart up again
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / The daemon will start again: its launchd plist is gone, but launchd still has the job loaded; run "termp autostart uninstall" to remove the job. / (accepts a relaunch by autostart: true)
+    calls: print; definition: unchanged
+autostart install
+    done
+    calls: print, bootout, print, bootout, bootstrap, print; definition: created
+autostart install --force
+    done
+    calls: print, bootout, print, bootout, bootstrap, print; definition: created
+autostart uninstall
+    removed autostart: unloaded the launchd job, whose plist was already gone (binary was not removed)
+    calls: print, bootout, print; definition: unchanged
+autostart uninstall --force
+    removed autostart: unloaded the launchd job, whose plist was already gone (binary was not removed)
+    calls: print, bootout, print; definition: unchanged
+autostart enable
+    autostart not enabled: the launchd plist is gone, but launchd still has its job loaded and restarts the daemon; run `termp autostart uninstall` to remove the job, or `termp autostart install` to set autostart up again
+    calls: print; definition: unchanged
+autostart disable
+    disabled: unloaded the launchd job, whose plist was already gone (set autostart up again with: termp autostart install)
+    calls: print, bootout, print; definition: unchanged
+setup, start at login off -> off
+    Autostart: removed / config: saved with start_at_login = false
+    calls: print, print, bootout, print; definition: unchanged
+setup, start at login on -> off
+    Autostart: removed / config: saved with start_at_login = false
+    calls: print, print, bootout, print; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: print, print, bootout, print, bootout, bootstrap, print; definition: created
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: print, print, bootout, print, bootout, bootstrap, print; definition: created
+uninstall --all
+    Stopped daemon (pid 4242). / removed autostart: unloaded the launchd job, whose plist was already gone (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print, bootout, print; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: unloaded the launchd job, whose plist was already gone (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print, bootout, print; definition: unchanged
+
+## darwin: no plist, no login domain (over ssh)
+status
+    Supported yes / Installed no / Loaded no / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: print; definition: unchanged
+autostart install
+    done
+    calls: print, bootout, bootstrap, print; definition: created
+autostart install --force
+    done
+    calls: print, bootout, bootstrap, print; definition: created
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: print; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: print; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: print; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: print; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: print; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: print; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: print, print, bootout, bootstrap, print; definition: created
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: print, print, bootout, bootstrap, print; definition: created
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: print; definition: unchanged
+
+## darwin: no plist, launchctl print fails
+status
+    Supported yes / Installed no / Loaded unknown / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
+    calls: print; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: print; definition: unchanged
+autostart install
+    done
+    calls: print, bootout, bootstrap, print; definition: created
+autostart install --force
+    done
+    calls: print, bootout, bootstrap, print; definition: created
+autostart uninstall
+    error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again
+    calls: print, bootout, print; definition: unchanged
+autostart uninstall --force
+    error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again
+    calls: print, bootout, print; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: print; definition: unchanged
+autostart disable
+    error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again
+    calls: print, bootout, print; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again
+    calls: print, print, bootout, print; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again
+    calls: print, print, bootout, print; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: print, print, bootout, bootstrap, print; definition: created
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: print, print, bootout, bootstrap, print; definition: created
+uninstall --all
+    Stopped daemon (pid 4242). / (config kept) / error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again
+    calls: print, bootout, print; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/UID/dev.termp.daemon`, then run this command again
+    calls: print, bootout, print; definition: unchanged
 
 ## darwin: plist of another install (two installs), job loaded
 status
@@ -272,11 +404,11 @@ stop
 
 ## darwin: no plist, launchd does not answer in time
 status
-    Supported yes / Installed no / Loaded no / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
-    calls: nothing; definition: unchanged
+    Supported yes / Installed no / Loaded unknown / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist / Message status probe timed out
+    calls: print; definition: unchanged
 stop
     stopped (pid 1234) / (accepts a relaunch by autostart: false)
-    calls: nothing; definition: unchanged
+    calls: print; definition: unchanged
 
 ## darwin: plist of another install, launchd does not answer in time
 status

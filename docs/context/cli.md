@@ -137,6 +137,11 @@ what a definition folder the user cannot read looks like while autostart runs (o
 #923, where the same happens without a timeout).
 `DefinitionState()` runs before the time limit starts, so it must not block: a named pipe in
 the definition's place prints as "yes, but not verified" (#830).
+With the launchd plist deleted by hand and its job still loaded (`State.Orphaned`, #1012), `status`
+prints `Installed no`, `Loaded yes` and what to run; `stop` counts it as able to relaunch and its
+hint names the cause and `termp autostart uninstall`; `uninstall` and `disable` say that they
+unloaded the job, or fail while launchd still has it. Without a plist `Loaded` is "unknown" when
+launchd does not answer, never "no".
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
@@ -216,7 +221,10 @@ without failing (#664). A path that a Linux install refuses for the unit (`servi
 ends the same way: `setupLeavesAutostart` wraps the service layer's refusal in the same error.
 A failure to resolve the executable at all still fails setup.
 Its "is autostart installed" answer is `Installed || ForeignTask` on every OS (#830), so
-setup never says "already disabled" for a definition it cannot verify. When the service
+setup never says "already disabled" for a definition it cannot verify. On macOS a loaded job whose
+plist is gone counts too, so start-at-login off removes it (#1012); when there is no plist this
+costs one bounded `launchctl print`. When launchd does not say, setup tries the removal and, if
+that cannot be confirmed, saves the choices, says autostart "may still be on" and exits 0. When the service
 layer refuses to install over or remove such a definition (the returned state has
 `ForeignTask`, and the refusal comes before any change), `setupLeavesAutostart` wraps it as
 the same `tui.SetupSkipAutostartError`: setup saves every choice, changes no definition, and
@@ -1164,6 +1172,11 @@ Windows) and `execDaemon` are variables that `TestMain` replaces with a refusal,
 test runs. `spawn_guard_test.go` covers all three; its checks run in an order that starts
 nothing if a refusal is missing. Keep that order, and never mutate these guards on a
 development machine.
+No test can reach the real service manager either (#1012): `TestMain` replaces
+`service.ExecCommand` with `refuseServiceManager`, which panics and names the call, because an
+autostart command would act on the developer's own job by its label. `stop` and `status` go through
+`newAutostartManager`; a test gives it a scripted runner (`withoutAutostart`). The same rule holds
+for mutating this guard. Details are in [`service.md`](service.md).
 
 **No termp process a `cmd/termp` test starts outlives the test binary (#901).** A timeout panic,
 SIGTERM or SIGKILL skips every `t.Cleanup`, so a test must not rely on it alone.
