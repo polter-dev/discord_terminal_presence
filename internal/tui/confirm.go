@@ -108,17 +108,27 @@ func (d ConfirmDialog) fit(view, detail string, height int) string {
 
 // Screen returns the dialog as a whole screen of its own, fitted to the terminal. When the
 // question and both answers cannot be shown in full it returns a notice and false: no key may
-// then act on the dialog (#861). A size of 0 is unknown and fits.
+// then act on the dialog (#861). A size of 0 is unknown and fits. What screen puts around the
+// dialog never changes the bool, because it is never wider than the question.
 func (d ConfirmDialog) Screen(width, height int) (string, bool) {
-	view := d.fit(d.View(), "", height)
-	body, _, _ := strings.Cut(view, d.hint()) // the hint may be cut at the edge
-	if width <= 0 || lipgloss.Width(body) <= width {
-		return view, true
+	return d.screen(d.View(), "", width, height)
+}
+
+// screen is Screen for a dialog inside view, with detail as in fit (#887).
+func (d ConfirmDialog) screen(view, detail string, width, height int) (string, bool) {
+	fits := func(view string) bool {
+		body, _, _ := strings.Cut(view, d.hint()) // the hint may be cut at the edge
+		return width <= 0 || lipgloss.Width(body) <= width
 	}
-	if height > 2 {
-		return d.Screen(width, 2) // the answers are narrower without their borders
+	fitted := d.fit(view, detail, height)
+	if !fits(fitted) && height != 1 {
+		// The answers are narrower without their borders, and the rows that frees hold view.
+		fitted = strings.Replace(view, d.View(), d.accent.Render(d.prompt)+"\n"+d.answers(), 1)
 	}
-	return fitHint(width, "terminal too small", "too small"), false
+	if !fits(fitted) {
+		return fitHint(width, "terminal too small", "too small"), false
+	}
+	return fitted, true
 }
 
 // answers is the two buttons as plain text on one line.

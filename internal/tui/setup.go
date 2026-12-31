@@ -227,6 +227,9 @@ func (m SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.exitConfirm = nil
 				return m, nil
 			}
+			if _, visible := m.exitConfirm.Screen(m.width, m.height); !visible {
+				return m, nil
+			}
 			dialog, selected := m.exitConfirm.Update(msg)
 			m.exitConfirm = &dialog
 			if selected {
@@ -243,6 +246,9 @@ func (m SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.step == 1 {
+			if _, visible := m.applyConfirm.Screen(m.width, m.height); !visible {
+				return m, nil
+			}
 			dialog, selected := m.applyConfirm.Update(msg)
 			m.applyConfirm = dialog
 			if selected {
@@ -304,7 +310,8 @@ func (m SetupModel) View() string {
 	}
 	if m.exitConfirm != nil {
 		b.WriteString(m.exitConfirm.View())
-		return m.fitView(m.exitConfirm.fit(b.String(), "", m.height))
+		view, _ := m.exitConfirm.screen(b.String(), "", m.width, m.height)
+		return m.fitView(view)
 	}
 	switch m.step {
 	case 0:
@@ -339,7 +346,8 @@ func (m SetupModel) View() string {
 			b.WriteString("\n\n")
 		}
 		b.WriteString(m.applyConfirm.View())
-		return m.fitView(m.applyConfirm.fit(b.String(), detail, m.height))
+		view, _ := m.applyConfirm.screen(b.String(), detail, m.width, m.height)
+		return m.fitView(view)
 	case 2:
 		summary := m.summary()
 		wrapped := lipgloss.NewStyle().Width(m.width).Render(summary)
@@ -370,7 +378,8 @@ func (m SetupModel) View() string {
 func (m SetupModel) keyHint() string {
 	return m.styles.muted.Render(fitHint(m.width,
 		"↑/↓ move · space toggle · enter to apply · q quit",
-		"↑/↓ · space · enter apply · q quit"))
+		"↑/↓ · space · enter apply · q quit",
+		"↑/↓ · space · enter · q quit"))
 }
 
 // tooSmall returns what the choices screen says when it has no room for one choice, the line
@@ -382,7 +391,8 @@ func (m SetupModel) tooSmall() string {
 	case m.height > 0 && m.height < 3:
 		return "terminal too short for setup"
 	case m.width > 0 && m.width < minWidth:
-		return ansi.Wrap("terminal too narrow for setup", m.width, "")
+		// Not q: the question it asks does not fit here either.
+		return ansi.Wrap("terminal too narrow for setup\nctrl+c quit", m.width, "")
 	}
 	return ""
 }

@@ -97,19 +97,24 @@ rest (`↑ 1 more · ↓ 2 more`), so Up/Down bring every row into view. The err
 hint before any row goes, so an error never hides a row that shows without it. Below 3 rows (key
 hint or error, one row, the count) the screen says the terminal is too short and every key but
 quit is ignored (`tooSmall`). The row under the cursor must be visible at every other height
-(#813). The key hint goes through `fitHint` (#807).
+(#813). The key hint goes through `fitHint` (#807) and is whole at every width that shows the
+choices (#887).
 
-A `ConfirmDialog` has no too-short state: `ConfirmDialog.fit` keeps the question and both answers
+A `ConfirmDialog` is never too short, only too narrow: `ConfirmDialog.fit` keeps the question and both answers
 on screen at every height, because Enter acts on them (#850). When the whole screen is taller than
 the terminal it drops the title and the blank rows around the dialog, then the button borders
 (answers on one line, `› ` on the selected one), then the key hint at 2 rows; at 1 row question
 and answers share the line. That line is exactly 40 columns for the longest question, "Are you
 sure you want to exit?", so a longer one needs another layout. The completion path comes last: it
-takes only the rows left, ends in `…` when cut, and is gone at 3 rows or less. Every screen that
-shows a dialog must pass its view through `fit`; setup and settings do. `ConfirmDialog.Screen` is
-for a dialog that is the whole screen (`termp uninstall --all`). It adds the width: buttons that are
-too wide lose their borders, and when the question or an answer still does not fit it returns
-"terminal too small" and false, and the caller must then ignore every key but cancel (#861).
+takes only the rows left, ends in `…` when cut, and is gone at 3 rows or less. `screen` calls `fit`
+and adds the width: buttons that are too wide lose their borders and the key hint, and when the
+question or an answer still does not fit it returns "terminal too small" and false. Every screen that
+shows a dialog must show the view from `screen` (setup and settings, with their title and the
+completion path) or from `Screen` (a dialog that is the whole screen, `termp uninstall --all`), and
+must ignore every key but its cancel keys while `Screen` returns false (#861, #887). The question is
+not wrapped, so a dialog needs the width of its question, and 10 columns more in a one-row terminal:
+21 for "Apply these settings?", 30 for "Are you sure you want to exit?". The dialog's own key hint is
+whole from 31 columns and may be cut below that.
 
 The summary's completion result and the setup error go through `renderTerminalLines`, which
 sanitizes and renders each line on its own, because `renderTerminalText` strips newlines and
@@ -134,8 +139,9 @@ On/Off is off the screen. Each choice has a `short` label, used for that row alo
 `labelFits` says the full one leaves no room for State. When the short one does not fit either,
 its end becomes `…`; only the table's right border may go off the edge. Below 29 columns
 (`stateColumns` plus "Show working dir…") that privacy choice would no longer be recognisable, so
-the screen says the terminal is too narrow, with any error under it, and every key but quit is
-ignored, as when it is too short (`tooSmall`). A new choice needs a short label that differs from
+the screen says the terminal is too narrow, then `ctrl+c quit` (the question that `q` asks does not
+fit there), with any error under it, and every key but quit is ignored, as when it is too short
+(`tooSmall`). A new choice needs a short label that differs from
 the others in its first 16 columns. The short completion label omits the target path, so the
 "Apply these settings?" screen then shows it above the question when that choice is On, as far
 as the height allows.
