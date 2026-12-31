@@ -85,6 +85,8 @@ only, as GoReleaser writes it. Setting a snapshot template there means changing 
 *Limit:* a release tag ending like that (`v1.0.0-SNAPSHOT-20261231`) would never update either.
 None is published or documented; never publish one.
 
+`IsDevelopmentVersion` tells `cmd/termp` whether a version is any of these or does not parse (#934).
+
 Install detection resolves executable symlinks, then recognizes Homebrew, Scoop, Linux
 system packages, Go, or generic ownership. Scoop detection accepts the exact user or
 global `shims/termp.exe` layout and `apps/termp/<one segment>/termp.exe`, including

@@ -2644,8 +2644,7 @@ func automaticUpdatePendingRestart(path, current string, daemon runningDaemonEvi
 	if !ok || (attempt.Error != "" && !attempt.Unapplied) || updatepkg.IsNewer(current, attempt.Target) {
 		return ""
 	}
-	// Every release is older than this one; a development build never is.
-	if development := !updatepkg.IsNewer(current, "v999999.0.0"); development && !attemptSeenOnDisk(path, attempt) {
+	if updatepkg.IsDevelopmentVersion(current) && !attemptSeenOnDisk(path, attempt) {
 		return ""
 	}
 	if !daemonPredatesAutomaticUpdate(daemon.startedAt, attempt.AttemptedAt, now) {

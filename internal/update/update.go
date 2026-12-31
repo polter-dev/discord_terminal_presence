@@ -1427,6 +1427,12 @@ func IsNewer(current, latest string) bool {
 	return compareVersion(latestVersion, currentVersion) > 0
 }
 
+// IsDevelopmentVersion reports whether version is a development stamp or no version at all, which IsNewer never calls outdated.
+func IsDevelopmentVersion(version string) bool {
+	_, ok := parseVersion(version)
+	return !ok || isDevVersion(version)
+}
+
 // SameVersion reports whether two version strings denote the same release by
 // semantic-version precedence, so a "v" prefix or build metadata on one side
 // only does not make them differ. A version that does not parse is never the
