@@ -716,7 +716,9 @@ ownership record and the file), places the probe at `/usr/bin/termp` by hand, an
 detection now reports `system-package` for that same path once neither tool owns it. It
 then reinstalls the real package and re-checks the positive `debian`/`rpm` result before
 restoring the packaged binary, so ownership is genuinely back in place for the update
-exercise below. The packaged CLI then uses a local TLS release
+exercise below. That binary is a snapshot, so the job asserts `termp update` refuses it as a
+development build without asking the release source (#933). A CLI stamped `0.1.4` then replaces
+it at the same path, which the package still owns, and uses a local TLS release
 stub with outbound networking disabled; the job asserts a redirected update refuses
 before `curl` and leaves `/usr/local/bin` unchanged. Because the containers run as root,
 this does not cover an interactive sudo password prompt (#382), which needs a pty and a

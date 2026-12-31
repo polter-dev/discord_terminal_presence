@@ -221,7 +221,11 @@ jobs:
           args: release --snapshot --clean --skip=publish
 
       - name: Build detection and release probes
-        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/detect-install" ./internal/update/testdata/detect-install
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/detect-install" ./internal/update/testdata/detect-install
+          # The updater refuses the packaged snapshot build (#933), so the update
+          # itself runs from a binary stamped like a release.
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=0.1.4" -o "$RUNNER_TEMP/release-termp" ./cmd/termp
 
       - name: Generate local release endpoint certificate
         run: |
@@ -259,6 +263,7 @@ jobs:
             -e RPM_FRONTEND \
             -v "$PWD/$package:/tmp/termp-package.${PACKAGE_EXTENSION}:ro" \
             -v "$RUNNER_TEMP/detect-install:/tmp/detect-install:ro" \
+            -v "$RUNNER_TEMP/release-termp:/tmp/release-termp:ro" \
             -v "$RUNNER_TEMP/network-guard:/tmp/network-guard:ro" \
             -v "$RUNNER_TEMP/release-stub.crt:/tmp/release-stub.crt:ro" \
             -v "$RUNNER_TEMP/release-stub.key:/tmp/release-stub.key:ro" \
@@ -413,14 +418,29 @@ jobs:
                 sleep 0.05
               done
 
-              output=$(
+              run_update() {
                 PATH="/tmp/network-guard:$PATH" \
                 SSL_CERT_FILE=/tmp/release-stub.crt \
                 HTTPS_PROXY= HTTP_PROXY= ALL_PROXY= \
                 NO_PROXY=api.github.com \
                 XDG_CACHE_HOME=/tmp/termp-cache \
                 /usr/bin/termp update 2>&1
-              )
+              }
+
+              # The packaged snapshot is a development build: refused before the
+              # release source is asked (#933).
+              if output=$(run_update); then
+                echo "termp update accepted a snapshot build: $output" >&2
+                exit 1
+              fi
+              printf "%s\n" "$output"
+              printf "%s\n" "$output" | grep -E " termp: unable to check for updates: cannot update development build \"[0-9][^\"]*-SNAPSHOT-[0-9a-f]+\"\$"
+              test ! -e /tmp/release-stub.requests
+
+              # Same path, so the package still owns it. If it did not, detection
+              # would say system-package and the sudo refusal below would not appear.
+              cp /tmp/release-termp /usr/bin/termp
+              output=$(run_update)
               printf "%s\n" "$output"
               printf "%s\n" "$output" | grep -F "interactive terminal required for sudo"
               test ! -e /tmp/curl-was-called
