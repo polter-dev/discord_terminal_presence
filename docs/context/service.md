@@ -42,20 +42,27 @@ every other unload still passes the path. "Check 5" in
 `.github/workflows/macos-launchd.yml` runs all of this against the real `launchctl` with a loaded
 job, each command under a time limit.
 
-On Linux the advice does not work for every kind. `.github/workflows/linux-systemd.yml` (#1020)
-measured it against a real `systemctl --user` (systemd 249, 255 and 259, same result unless noted;
-the link and `termp status` only on 259):
-`uninstall --force` works for an unreadable regular file, but for a socket, a folder (empty or not)
-and a link to an unreadable file that is not empty, `systemctl disable` fails ("No such device or
-address", "Is a directory", "Access denied"). termp then exits 1 with "service definition kept",
-removes nothing and, on 255 and 259, leaves a running daemon running (on 249 a socket or a folder
-fails only while the service is stopped). Removing the thing by hand and then running `termp
-autostart uninstall` does work, also with the service running. With a pipe, `systemctl disable`
-gives up after 25 s, termp exits 1 with the service still on, and the user's whole systemd manager
-answers nothing until a writer opens the pipe. `systemctl is-enabled` blocks it the same way, so a
-plain `termp status` returns after 3 s but leaves the manager blocked. A link to `/dev/null` or to
-a folder has not been tried there. The scripted runner of the Go tests lets that `disable` succeed, so
-they show none of this.
+On Linux `systemctl disable --now` is not enough for these kinds (#1030). A throwaway run on GitHub's
+Ubuntu runners measured systemd 249, 255 and 259. 255 and 259 refuse to disable a socket, a folder or
+a link to a folder, and a link to an unreadable file that is not empty ("No such device or address",
+"Is a directory", "Access denied"): the daemon runs on and the enablement link stays. The same
+happens for an unreadable file in `termp.service.d`; when that folder itself is unreadable, on 249
+too, only the enablement goes. 255 answers "Unit file termp.service does not exist." for an
+unreadable unit file, also while its daemon runs. All three leave the link when the unit is a link
+to `/dev/null`, and exit 0. So a forced uninstall of a unit that is not provably termp's own
+(`forceOff`) does not go by that exit status. It asks `is-active`, runs `systemctl --user stop`
+unless the answer is `inactive` or `failed` (that works on a loaded unit whatever became of its file),
+asks again, and removes what is left as `termp.service` in the `*.wants` and `*.requires` folders
+beside the unit. It does that by hand because no `systemctl` call removes those links on every version, and
+`is-enabled` answers "not-found" or an error with the link still there. Only then does it remove what is at
+the unit path. If the daemon is still not off, or a link cannot be removed, it exits 1, keeps the
+definition and says what to do. The `is-active` call is the only addition for a readable foreign
+unit; termp's own unit gets the same calls as before. When the first `disable` gets no answer ("Failed to
+connect to bus", "Connection timed out") nothing more is asked. That is the case for a pipe (#1031):
+`systemctl disable` gives up after 25 s, termp exits 1 with the service still on, and the user's
+whole systemd manager answers nothing until a writer opens the pipe. `systemctl is-enabled` blocks it
+the same way, so a plain `termp status` returns after 3 s but leaves the manager blocked. In the unit
+tests `systemdRunner` answers as systemd 255 and 259 did for every kind except the pipe.
 
 Before #939, a forced install failed, wrote into the
 device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces
@@ -191,13 +198,15 @@ Real systemd coverage comes from `.github/workflows/linux-systemd.yml` (#1020): 
 uninstall, and no daemon in the 15 s after uninstall. (2) An install over a read-only unit changes
 nothing, and one whose `systemctl enable` fails puts the previous unit back and starts it again. (3)
 For each unit that cannot be read, a link loop and a dangling link: the refused commands change
-nothing, and a new install works once the unit path is clear. (4) The warning of #942. (5) With the
+nothing; the forced uninstall, with the service running and with it stopped but enabled, ends the
+daemon, leaves no enablement link and clears the unit path (a folder with contents stays); and a new
+install works afterwards. (4) The warning of #942, for a drop-in folder that is unreadable and for a
+link to one. (5) With the
 unit file deleted by hand, `autostart uninstall`, `autostart disable`, `stop` and `uninstall --all
 --yes` each end the daemon for good, although systemd does restart a killed one. (6) The pipe,
-which is only measured and never fails the job. What `uninstall --force` cannot do on a real
-systemd is marked there as a known failure: a warning in the log, which turns into an error once
-the command works, so that the fix has to remove the mark. The job cannot show a real login,
-logout or reboot, a Discord client, or a distribution other than Ubuntu.
+which is only measured and never fails the job. The job runs on `ubuntu-latest` only (systemd 259 in
+December 2026); what this page says of 249 and 255 comes from throwaway runs. It cannot show a real
+login, logout or reboot, a Discord client, or a distribution other than Ubuntu.
 Windows snapshot queries are best effort so an export or verbose-state query failure does
 not block an overwrite that Task Scheduler would accept. If activation then fails without
 a complete snapshot, the replacement definition is left in place; a pre-existing task is
@@ -559,10 +568,7 @@ folder is there but cannot be listed (its mode, a link to such a folder, a link 
 says that instead, with the system's error, which names the folder (#942); the exit status stays 0,
 because the unit is gone. A missing folder, a dangling link, and a file, pipe or socket in its place
 hold no drop-ins and give no message.
-On a real systemd the message appears for a link to an unreadable folder and for a link loop, but
-not for a folder that is itself unreadable: there `systemctl disable` removes the enablement and
-then fails with "Access denied", so the forced uninstall exits 1 with the unit kept and the daemon
-running, until the folder can be read again (#1020). `os.ReadDir` opens with `O_DIRECTORY`, so a pipe there is
+`os.ReadDir` opens with `O_DIRECTORY`, so a pipe there is
 refused at once instead of waited on. An unforced uninstall that succeeds stays silent, as it was
 for an owned unit before #830; with a folder that cannot be listed it is refused.
 Drop-ins elsewhere
