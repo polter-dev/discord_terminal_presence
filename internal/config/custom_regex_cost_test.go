@@ -25,7 +25,7 @@ func TestCostlyCustomRegexesFailClosed(t *testing.T) {
 	for name, test := range map[string]struct{ doc, want string }{
 		"one match":   {customRegexConfig(1, "match.regex", repeats), "custom_tools[0]: match.regex is too complex: it exceeds the limit of 25000 program steps"},
 		"one exclude": {customRegexConfig(1, "exclude", repeats), "custom_tools[0]: exclude is too complex: it exceeds the limit of 25000 program steps"},
-		"many tools":  {customRegexConfig(60, "exclude", "a{1,1000}"), "exclude is too complex: the regexes of all custom tools together exceed the limit of 100000 program steps"},
+		"many tools":  {customRegexConfig(90, "exclude", "a{1,1000}"), "exclude is too complex: the regexes of all custom tools together exceed the limit of 150000 program steps"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.toml")

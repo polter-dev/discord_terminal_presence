@@ -144,11 +144,13 @@ that names it, as does an unknown `pin`; the rest of the config still applies.
 
 IDs, display names, images, and buttons have Discord-facing length and URL validation.
 Regexes are compiled when the registry is built. Three limits keep a config from using a lot of
-time or memory (#829): a regex has at most 200 characters, one regex may expand to at most 25,000
-program steps, and all regexes in `[[custom_tools]]` together to at most 100,000. A step is about
-one character of the pattern after repeat counts are written out, so `[a-z0-9_-]{1,64}` is about 160,
-and `\p{L}` adds a few hundred. Ordinary patterns stay far below this: 200 tools that each list 20
-program names fit. A config over a limit is invalid, and the error names the tool and the limit.
+time or memory (#829): a regex has at most 200 characters, one regex may use at most 25,000
+program steps, and all regexes in `[[custom_tools]]` together at most 150,000. Mostly repeat counts
+matter, because a repeated part counts once for every repeat: `[a-z0-9_-]{1,64}` uses about 140 steps,
+`a{1,1000}` about 2,000, and each `\p{..}` adds 200. Ordinary patterns stay far below this: 200 tools
+that each list 20 program names use a third of the total. A config over a limit is invalid, and the
+error names the tool and the limit. For one regex, use smaller repeat counts or fewer character
+ranges; for the total, use fewer tools or simpler patterns.
 Matching uses process identity and
 recognized runtime entrypoints, not arbitrary later command arguments.
 

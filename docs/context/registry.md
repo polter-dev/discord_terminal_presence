@@ -264,31 +264,39 @@ regex costs before it is compiled, and adds it up over the tools of a config.
 `config.validate` and `NewWithCustom` each pass all tools to one budget; `compileUserRegex` applies
 the limit for one regex to every regex it compiles, built-ins included. The numbers are choices the
 owner may revise:
-- `MaxCustomRegexCost` is 25,000 for one regex. The largest built-in (`goose`'s exclude) costs 516.
-  `^[\p{L}\p{N} ._-]{1,255}$`, about the largest pattern that still makes sense, costs 18,900.
-- `MaxCustomRegexTotal` is 100,000 for a config. 200 tools that each list 20 program names cost
-  about half of it. The 1 MiB test config with 4,200 ordinary tools costs 97,000, so the limit cannot
-  go much lower.
-- There is no cap on the number of tools. The file size bounds it, and each regex costs at least 1.
+- `MaxCustomRegexCost` is 25,000 for one regex. The largest built-in (`goose`'s exclude) costs 309,
+  and `^[\p{L}\p{N} ._-]{1,255}$` costs 926.
+- `MaxCustomRegexTotal` is 150,000 for a config. 200 tools that each list 20 program names cost
+  46,000. The full-size test config (`TestRealisticConfigsStayWithinKeyLimit/full_of_custom_tools`,
+  1 MiB, 3,546 tools with two regexes each) costs 81,558, which is 54% of the limit.
+- There is no cap on the number of tools. The file size bounds it.
 
-One unit is about one instruction, and at the worst a compile allocates about 500 to 1,000 bytes per unit. Three
-costs do not show in the instruction count, and are added to it:
-- `regexParseCost` reads the source before parsing. The parser copies a table for each `\p{..}`, and
-  under `(?i)` it folds a range one character at a time, about 2 ms for a range over most of Unicode.
-  Neither is visible in the parsed tree, where equal ranges are merged. It takes any hyphen after a
-  bracket for a range, so it can be too high.
-- For a pattern that starts with `^` and compiles to fewer than 1,000 instructions, package `regexp`
-  also tries a "onepass" program. It lists the possible next characters at every branch, and copies
-  the list for each empty step (`\b`, `^`, a group) in between. `^\s{1,400}\b{90}\pL$` allocated 286 MB
-  that way. `regexSize` charges branches x empty steps x class sizes for it.
-- `regexSize` walks the parsed tree and multiplies repeat counts, so nothing is expanded to measure it.
+A step is about one instruction of the compiled program. `regexSize` walks the parsed tree and
+multiplies repeat counts, so nothing is expanded to measure it. `regexParseCost` adds what the parser
+costs, which the tree does not show because equal ranges are merged in it: a table copied for each
+`\p{..}`, and ranges, which `(?i)` folds one character at a time (about 2 ms for a range over most of
+Unicode). It takes any hyphen after a bracket for a range, so it can be too high.
 
-Measured on macOS arm64 (one load plus registry): the issue's 200 tools went from 4.2 s, 15.4 GB
-allocated and 357 MB in use to a rejection in 3 ms and 1 MB. The worst accepted configs found by a
-search took 0.33 s (`(?i)` with many `!-\777` ranges, 49 MB) or allocated 230 MB (a full 1 MiB file,
-where decoding the TOML is about 150 MB of it), and kept at most 38 MB for regexes. A hot reload costs
-the same again. Since #829 a custom regex is compiled once per load instead of six times: validation
-only parses, which reports the same errors, because compiling a parsed regex cannot fail.
+The instruction count alone bounds memory only because large patterns are kept off package `regexp`'s
+"onepass" form. It uses that for a pattern that starts with `^` and compiles to fewer than 1,000
+instructions, and stores the character table of a class again at every step before the class. 33 tools
+with `^(?:\PL(((())))){90}$` (4 KB of config) kept 162 MB that way, and `^\s{1,400}\b{90}\pL$` allocated
+290 MB. When steps x characters exceed `maxOnepassSize` (2,000), the compiled expression gets an
+empty group `(?:)` in front, which rules that form out and changes no match. Charging for the tables
+instead was tried first and cannot work: a bound that catches the shapes above also rejects
+ordinary patterns such as the `{1,255}` one, which kept 5 MB as onepass and keeps under 50 KB now.
+Smaller patterns, built-ins included unless they are over the same size, compile as before. If a Go
+release stops honouring the empty group, `TestWorstAcceptedRegexesAreCheap` fails.
+
+Measured on macOS arm64. "Start plus reload" is a manager start, one reload and a registry for each:
+- The issue's 200 tools: from 4.2 s, 15.4 GB allocated and 357 MB kept to a rejection in 3 ms, 1 MB.
+- The 162 MB config above now keeps 1 MB, and allocates 12 MB over start plus reload (was 2.8 GB).
+- Worst accepted configs a search found: 0.36 s for one load and registry, 0.72 s for start plus reload
+  (`(?i)` with many `!-\777` ranges); 30 MB kept by one registry and 57 MB by two (a file full of tiny
+  regexes); 414 MB allocated over start plus reload (a full 1 MiB file, mostly TOML decoding).
+
+A custom regex is compiled once per load instead of six times (#829): validation only parses, which
+reports the same errors, because compiling a parsed regex cannot fail.
 
 Do not replace identity matching with `gopsutil.Terminal()` filtering: it is not
 implemented on Darwin and would remove all macOS presence. Short exact catalog names

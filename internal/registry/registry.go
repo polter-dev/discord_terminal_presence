@@ -48,10 +48,9 @@ const (
 
 	// MaxCustomRegexCost bounds one regex, and MaxCustomRegexTotal all custom
 	// tools of a config together (#829). The unit is about one instruction of
-	// the compiled program, which takes up to about 1 KB to build;
-	// regexParseCost and regexSize convert the other costs to it.
+	// the compiled program; regexParseCost converts what parsing costs to it.
 	MaxCustomRegexCost  = 25_000
-	MaxCustomRegexTotal = 100_000
+	MaxCustomRegexTotal = 150_000
 
 	// IconSourceSimpleIcons resolves a Simple Icons slug to a raster PNG. Discord activity
 	// images must be raster (PNG/JPG); Simple Icons ships SVG, so it is rendered to PNG
@@ -248,54 +247,56 @@ func NewWithCustom(custom ...CustomTool) (*Registry, error) {
 // zero value is ready to use.
 type RegexBudget struct{ spent int }
 
-// check validates a user-supplied match/exclude regex and charges its cost,
-// without compiling it.
+// check validates a user-supplied match/exclude regex, charges its cost
+// without compiling it, and returns the expression to compile, which ignores
+// case.
 //
 // Beyond a syntax error it rejects an overlong pattern (#577) and one whose
 // compiled program, or the sum over all tools, would be too large (#829). It
-// parses the value on its own, without the ignoreCase wrapper that
-// compileUserRegex adds, because a value such as "a)|(.*" is valid only by closing the
-// wrapper's paren (#577).
-func (b *RegexBudget) check(field, value string) error {
+// parses the value on its own, because a value such as "a)|(.*" is valid
+// inside the wrapper only by closing the wrapper's paren (#577).
+func (b *RegexBudget) check(field, value string) (string, error) {
 	if utf8.RuneCountInString(value) > MaxCustomRegexLength {
-		return fmt.Errorf("%s must be at most %d characters", field, MaxCustomRegexLength)
+		return "", fmt.Errorf("%s must be at most %d characters", field, MaxCustomRegexLength)
 	}
-	errTotal := fmt.Errorf("%s is too complex: the regexes of all custom tools together exceed the limit of %d program steps", field, MaxCustomRegexTotal)
+	expr := "(?i:" + value + ")"
 	cost := regexParseCost(value)
-	quotes := strings.Contains(value, `\Q`)
-	if quotes {
-		cost *= 2 // it is parsed twice below
-	}
-	if b.spent+cost > MaxCustomRegexTotal {
-		return errTotal
-	}
 	parsed, err := syntax.Parse(value, syntax.Perl)
-	if err == nil && quotes { // an unclosed \Q also quotes the wrapper's paren
-		_, err = syntax.Parse(ignoreCase(value), syntax.Perl)
+	if err == nil && strings.Contains(value, `\Q`) { // an unclosed \Q also quotes the wrapper's paren
+		cost *= 2
+		_, err = syntax.Parse(expr, syntax.Perl)
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", field, err)
+		return "", fmt.Errorf("%s: %w", field, err)
 	}
-	cost += regexSize(parsed)
+	steps, runes := regexSize(parsed, 1)
+	cost += steps
 	if cost > MaxCustomRegexCost {
-		return fmt.Errorf("%s is too complex: it exceeds the limit of %d program steps; use smaller repeat counts", field, MaxCustomRegexCost)
+		return "", fmt.Errorf("%s is too complex: it exceeds the limit of %d program steps; use smaller repeat counts or fewer character ranges", field, MaxCustomRegexCost)
 	}
 	b.spent += cost
 	if b.spent > MaxCustomRegexTotal {
-		return errTotal
+		return "", fmt.Errorf("%s is too complex: the regexes of all custom tools together exceed the limit of %d program steps; use fewer tools or simpler patterns", field, MaxCustomRegexTotal)
 	}
-	return nil
+	if steps*runes > maxOnepassSize {
+		expr = "(?:)" + expr
+	}
+	return expr, nil
 }
 
-func ignoreCase(value string) string { return "(?i:" + value + ")" }
+// maxOnepassSize is the largest program, as steps x runes, that package regexp
+// may turn into a "onepass" program. It does that for a pattern that starts
+// with ^, and then stores the characters of a class again at every step before
+// it: 5 MB for "^[\p{L}\p{N}]{1,255}$" instead of 40 KB, and up to 290 MB
+// allocated. An empty group in front prevents it without changing any match.
+const maxOnepassSize = 2000
 
 // maxFoldRune is the last rune with another case; regexp/syntax folds the case
 // of a range one rune at a time up to it.
 const maxFoldRune = 0x1e943
 
 // regexParseCost is the cost of a regex that its parsed tree does not show,
-// read from the source so that it is known before parsing. It may be too high,
-// never much too low.
+// read from the source. It may be too high, never much too low.
 func regexParseCost(value string) int {
 	value = strings.ReplaceAll(value, `\\`, "/") // an escaped backslash escapes nothing
 	// Each \p copies a table of up to 1300 runes.
@@ -322,86 +323,40 @@ func regexParseCost(value string) int {
 	return cost
 }
 
-// regexShape describes the program a parsed regex compiles to.
-type regexShape struct {
-	steps   int // instructions, with every copy a repeat count makes
-	choices int // branches among them
-	empties int // the most steps that read no character between two that do
-	runes   int // characters and range ends, without copies
-}
-
-// add counts re as written copies times, which is how the compiler expands a
-// repeat count. It reports whether re can match the empty string.
-func (s *regexShape) add(re *syntax.Regexp, copies int) bool {
-	before, n := s.empties, 1
+// regexSize estimates the program that copies of re compile to, without
+// expanding its repeat counts: steps is the number of instructions, and runes
+// the characters and range ends in the pattern, which copies share.
+func regexSize(re *syntax.Regexp, copies int) (steps, runes int) {
 	switch re.Op {
 	case syntax.OpLiteral:
-		s.steps += copies * len(re.Rune)
-		s.runes += 2
-		return false
+		return copies * len(re.Rune), 2
 	case syntax.OpCharClass:
-		s.steps += copies * (1 + len(re.Rune)/80)
-		s.runes += len(re.Rune)
-		return false
+		return copies, len(re.Rune)
 	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
-		s.steps += copies
-		s.runes += 4
-		return false
-	case syntax.OpCapture:
-		s.steps += copies
-		s.empties += 2
+		return copies, 4
 	case syntax.OpAlternate:
-		s.steps += copies * len(re.Sub)
-		s.choices += copies * len(re.Sub)
-	case syntax.OpStar, syntax.OpPlus, syntax.OpQuest:
-		s.steps += copies // x* compiles to (?:x+)? if x can be empty
-		s.choices += copies
+		steps = copies * len(re.Sub)
+	case syntax.OpCapture, syntax.OpStar, syntax.OpPlus, syntax.OpQuest:
+		steps = copies // these compile to up to two instructions
 	case syntax.OpRepeat:
-		n = max(1, re.Min, re.Max)
-		s.choices += copies * max(1, re.Max-re.Min)
-		copies *= n
-	case syntax.OpConcat:
-	default: // an assertion such as ^ or \b, or nothing
-		s.empties++
+		copies *= max(1, re.Min, re.Max)
 	}
-	s.steps += copies
-
-	all, some := true, false
+	steps += copies
 	for _, sub := range re.Sub {
-		empty := s.add(sub, copies)
-		all, some = all && empty, some || empty
+		s, r := regexSize(sub, copies)
+		steps, runes = steps+s, runes+r
 	}
-	if all {
-		s.empties += (s.empties - before) * (n - 1)
-	}
-	return all || re.Op == syntax.OpStar || re.Op == syntax.OpQuest ||
-		re.Op == syntax.OpAlternate && some || re.Op == syntax.OpRepeat && re.Min == 0
-}
-
-// regexSize estimates the cost of compiling re without doing it.
-func regexSize(re *syntax.Regexp) int {
-	var s regexShape
-	s.add(re, 1)
-	first := re
-	for first.Op == syntax.OpConcat || first.Op == syntax.OpPlus || first.Op == syntax.OpRepeat {
-		first = first.Sub[0]
-	}
-	if first.Op == syntax.OpBeginText {
-		// For a program of up to 1000 instructions that starts with ^, package
-		// regexp also lists, at every choice, the characters that can come next,
-		// and copies the list for every empty step before them ("onepass").
-		s.steps += min(s.choices+1, 1000) * min(s.empties+5, 1000) * s.runes / 200
-	}
-	return s.steps
+	return steps, runes
 }
 
 // compileUserRegex checks and compiles one match/exclude regex the way
-// registry matching uses it: wrapped to ignore case.
+// registry matching uses it.
 func compileUserRegex(field, value string) (*regexp.Regexp, error) {
-	if err := new(RegexBudget).check(field, value); err != nil {
+	expr, err := new(RegexBudget).check(field, value)
+	if err != nil {
 		return nil, err
 	}
-	re, err := regexp.Compile(ignoreCase(value))
+	re, err := regexp.Compile(expr)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", field, err)
 	}
@@ -473,12 +428,12 @@ func (b *RegexBudget) ValidateCustomTool(tool CustomTool) error {
 		return controlCharacterError("display_name", r, position)
 	}
 	if tool.Match.Regex != "" {
-		if err := b.check("match.regex", tool.Match.Regex); err != nil {
+		if _, err := b.check("match.regex", tool.Match.Regex); err != nil {
 			return err
 		}
 	}
 	if tool.Exclude != "" {
-		if err := b.check("exclude", tool.Exclude); err != nil {
+		if _, err := b.check("exclude", tool.Exclude); err != nil {
 			return err
 		}
 	}
