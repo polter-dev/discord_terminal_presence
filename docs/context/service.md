@@ -420,7 +420,11 @@ or when following their symlinks on disk ends at the same file (`sameUnixExecuta
 else is normalised (#938): white space is part of a file name, case counts, and a path with a
 `..` name is only followed on disk, because after a symlink `..` leads somewhere else than the
 text says. The plist reader still trims white space around its target, and termp's own path with
-it. A relative target is found through the service manager's search path, so it never proves
+it. A hand-written plist whose program path ends in `/` or `/.` reads as own only when the rest
+of it is the running termp's own path: through a different link to the same file it read as own
+before #938 and needs `--force` now, because such a path cannot be followed on disk. No release
+has written one, and macOS cannot run one (#962). A relative target is found through the service
+manager's search path, so it never proves
 ownership and needs `--force`, even when it is a hand-edited `termp` (#729); no release has
 written one. Status surfaces a definition targeting a different executable as foreign;
 non-forced mutations refuse it, while forced install and uninstall may take it over or remove
