@@ -1311,18 +1311,18 @@ func (r ResolvedTool) DirectoryAllowed(path string) bool {
 // directoryAllowedOn is DirectoryAllowed with the build platform injected so
 // every platform's allowlist decision can be exercised on one host.
 //
-// Exactly two things follow goos rather than the host: whether paths are
-// case-folded and symlink-resolved before comparison (canonicalPrivacyPathOn)
-// and whether the prefix comparison itself is case-sensitive
-// (pathHasPrefixOn). Both read the same pathCaseFoldsOn predicate, so they
-// cannot disagree about a platform.
+// Exactly three things follow goos rather than the host: whether `~\` means
+// home (expandHomeOn), whether paths are case-folded and symlink-resolved
+// before comparison (canonicalPrivacyPathOn), and whether the prefix comparison
+// itself is case-sensitive (pathHasPrefixOn). The last two read the same
+// pathCaseFoldsOn predicate, so they cannot disagree about a platform.
 //
 // Everything else still follows the HOST's path/filepath: the separator,
 // volume-name parsing, and what counts as an absolute path. Tests must
 // therefore build host-shaped paths (t.TempDir() does) regardless of goos --
 // a Windows-shaped literal like `C:\x` is not a rooted path to a darwin
 // host's filepath and will not behave as one. Injecting goos does not turn
-// this host into that platform; it selects that platform's case rules only.
+// this host into that platform; it selects those rules only.
 //
 // #630 is why this is spelled out: goos was injected into the
 // canonicalization but not into the comparison, so on a Windows runner
@@ -1337,7 +1337,7 @@ func (r ResolvedTool) directoryAllowedOn(goos, path string) bool {
 	}
 	cleanPath := canonicalPrivacyPathOn(goos, path)
 	for _, allowed := range r.DirectoryAllowlist {
-		if pathHasPrefixOn(goos, cleanPath, canonicalPrivacyPathOn(goos, expandHome(allowed))) {
+		if pathHasPrefixOn(goos, cleanPath, canonicalPrivacyPathOn(goos, expandHomeOn(goos, allowed))) {
 			return true
 		}
 	}
@@ -1887,9 +1887,18 @@ func validateAllowlistEntries(context string, entries []string) error {
 }
 
 func expandHome(path string) string {
+	return expandHomeOn(runtime.GOOS, path)
+}
+
+// expandHomeOn is expandHome with the build platform injected. Only Windows
+// reads `~\` as `~/`: elsewhere a backslash is an ordinary file-name character.
+func expandHomeOn(goos, path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return ""
+	}
+	if goos == "windows" && strings.HasPrefix(path, `~\`) {
+		path = "~/" + path[2:]
 	}
 	if path == "~" || strings.HasPrefix(path, "~/") {
 		home, err := os.UserHomeDir()
