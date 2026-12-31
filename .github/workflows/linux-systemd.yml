@@ -19,7 +19,7 @@ jobs:
     # termp and these checks touch is in the runner's home, temp and runtime folders.
     name: Linux systemd autostart
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -332,30 +332,120 @@ jobs:
           done
           exit "$failed"
 
-      # Last, and never fails the job: it may block the user manager for good.
-      - name: "Check 6: measure a forced uninstall with a pipe at the unit path"
+      # Last: a termp that makes systemd open the pipe may block the user manager for good.
+      - name: "Check 6: no command makes systemd open a pipe at the unit path (#1031)"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 3
-        continue-on-error: true
+        timeout-minutes: 15
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          check="check 6"
-          limit=60 # systemctl itself gives up after 25 s
-          bad() { echo "check 6, not counted: $*"; }
-          # Asks nothing about termp.service, for which systemd might open the pipe.
-          manager() { if sc show -p Version >/dev/null 2>&1; then echo "answers"; else echo "does NOT answer within 10 s"; fi; }
-          clean
-          install_running
-          rm "$unit"
-          mkfifo "$unit"
-          bounded autostart uninstall --force || true
-          case $status in 137) result="was killed after $limit s" ;; *) result="returned with exit $status" ;; esac
-          result="termp autostart uninstall --force $result; after it systemctl --user $(manager)"
-          # A writer that comes and goes ends every wait for one.
-          for _ in $(seq 10); do
-            [ -p "$unit" ] || break
-            timeout 2 bash -c 'exec 3<>"$1"; sleep 0.2' _ "$unit" || true
+          # Asks nothing about termp.service, for which systemd would open the pipe.
+          answers() { timeout 5 systemctl --user show -p Version >/dev/null 2>&1; }
+          release() { # a writer that comes and goes ends a wait for one
+            for _ in $(seq 15); do
+              timeout 2 bash -c 'exec 3<>"$1"; sleep 0.2' _ "$1" || true
+              if answers; then return; fi
+            done
+            bad "the user manager stays blocked, so nothing after this counts"
+          }
+          setup_with() { # the keys, as a person types them; "screen" is not asked for its colours
+            echo "\$ termp setup"
+            (for key in "$1" '\r' '\r' '\r'; do sleep 1; printf "$key"; done; sleep 4; printf '\r'; sleep 1) |
+              TERM=screen timeout 20 script -qec 'stty rows 40 cols 200; termp setup' termp.out >/dev/null || return 1
+            grep -a "skipped autostart" termp.out
+          }
+          pipe="$HOME/pipe"
+          mkfifo "$pipe"
+          reason="termp.service is a pipe, not a file, so systemd was not asked about it"
+          for kind in pipe link; do
+            for service in running stopped; do
+              for command in status stop "autostart install" "autostart install --force" "autostart enable" "autostart disable" \
+                "autostart uninstall" "uninstall --all --yes" "setup to on" "setup to off" \
+                "autostart uninstall --force" "uninstall --all --yes --force"; do
+                if [[ $command == setup* && $kind$service != piperunning ]]; then continue; fi
+                check="check 6, $kind, service $service, $command"
+                echo "--- $kind, service $service: $command ---"
+                clean
+                install_running
+                [ "$service" = running ] || sc disable --now termp.service # systemd forgets a unit that is off
+                rm "$unit"
+                if [ "$kind" = pipe ]; then mkfifo "$unit"; else ln -s "$pipe" "$unit"; fi
+                before="$(ls -ld --time-style=full-iso "$unit") $(daemons)"
+                exit=0
+                case $command in
+                  "setup to off") setup_with ' ' || exit=$? ;;
+                  "setup to on") setup_with '' || exit=$? ;;
+                  *) bounded $command || exit=$? ;;
+                esac
+                if answers; then
+                  echo "the user manager answers after termp $command"
+                else
+                  bad "after termp $command systemctl --user does not answer within 5 s"
+                  release "$unit"
+                fi
+                case $command in
+                  *uninstall*--force)
+                    [ "$exit" = 0 ] || bad "exit $exit, want 0"
+                    if [ -e "$unit" ] || [ -L "$unit" ]; then bad "something is still at the unit path"; rm -f "$unit"; fi
+                    want "$off" "$command"
+                    if [ -L "$wants" ]; then bad "the link in default.target.wants is still there"; fi
+                    [ -p "$pipe" ] || bad "what the link points at is gone"
+                    continue ;;
+                  stop) ;; # says that autostart could not be checked
+                  status | setup*) grep -aqF "$reason" termp.out || bad "it does not say: $reason" ;;
+                  *)
+                    [ "$exit" = 1 ] || bad "exit $exit, want 1"
+                    grep -qF "$reason; run \`termp autostart uninstall --force\` to remove it" termp.out || bad "it does not say: $reason, or what to run" ;;
+                esac
+                now="$(ls -ld --time-style=full-iso "$unit") $(daemons)"
+                if [ "$command" != stop ] && [ "$now" != "$before" ]; then bad "it changed '$before' to '$now'"; fi
+              done
+            done
           done
-          rm -f "$unit"
-          result="$result; with the pipe gone it $(manager); daemons left: $(daemons)"
-          echo "::notice title=Pipe at the unit path::$result"
+          exit "$failed"
+
+      - name: "Measure: which systemctl calls open a pipe"
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          check=measure
+          bad() { echo "not counted: $*"; }
+          answers() { timeout 4 systemctl --user show -p Version >/dev/null 2>&1; }
+          release() {
+            for _ in $(seq 15); do
+              timeout 2 bash -c 'exec 3<>"$1"; sleep 0.2' _ "$1" || true
+              if answers; then return; fi
+            done
+            echo "MEASURE stays blocked"
+          }
+          place() { # where loaded
+            clean >/dev/null 2>&1; install_running >/dev/null 2>&1
+            [ "$2" = running ] || sc disable --now termp.service 2>/dev/null
+            if [ "$1" = unit ]; then rm "$unit"; target=$unit; else mkdir -p "$unit.d"; target=$unit.d/x.conf; fi
+            mkfifo "$target"
+          }
+          for where in unit drop-in; do
+            for service in running stopped; do
+              for call in "is-enabled termp.service" "is-active termp.service" "show -p ActiveState termp.service" "stop termp.service" \
+                "disable termp.service" "disable --now termp.service" "enable termp.service" "start termp.service" daemon-reload; do
+                place "$where" "$service"
+                r=0; out=$(timeout 4 systemctl --user $call 2>&1) || r=$?
+                if answers; then m="answers"; else m="BLOCKED"; release "$target"; fi
+                echo "MEASURE pipe as $where, service $service, systemctl --user $call: exit $r, '$out'; manager $m"
+                rm -f "$target"
+              done
+            done
+          done
+          for command in status "autostart install --force" "autostart uninstall --force"; do
+            place drop-in running
+            r=0; bounded $command || r=$?
+            if answers; then m="answers"; else m="BLOCKED"; release "$target"; fi
+            echo "MEASURE pipe as drop-in, termp $command: exit $r; manager $m"
+            rm -f "$target"
+          done
+          # Does removing the pipe help a manager that is blocked already?
+          place unit running
+          timeout 4 systemctl --user is-enabled termp.service || true
+          rm "$unit"
+          if answers; then m="answers"; else m="BLOCKED"; fi
+          echo "MEASURE blocked manager after the pipe was removed: $m"
