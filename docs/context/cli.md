@@ -228,6 +228,12 @@ word TAB may offer nothing when text follows the cursor; and bash 3.2 passes `CO
 for an empty word followed only by spaces (`termp start | `), so the top-level commands are
 offered there, as before #834.
 
+`compgen` fails when nothing matches, so every call in the bash script ends in `|| :`, inside
+the `$(...)`. Without it, a TAB with no match closed an interactive shell that has `set -e`
+(#821). Outside the `$(...)` it would not be enough: with `set -E` the user's `ERR` trap also
+runs in the substitution, and what it prints becomes a match. The script sets no shell option,
+trap or `IFS`. The zsh script needs nothing: `err_exit` and `err_return` do not change it.
+
 `TestCompletionOffersOnlyWordsTheCommandAccepts` holds one table of cursor positions
 (the top level, `uninstall`, `start` and the `config`, `autostart` and `completion` forms)
 and checks every script against it. Its `bash` and `zsh` subtests call the generated
@@ -237,7 +243,12 @@ starts a new interactive zsh on a pseudo-terminal (`zsh/zpty`), loads the script
 presses TAB once. The `every cursor` subtests (`completion_cursor_test.go`) press TAB at
 every cursor position of every table line, in one interactive session of each of bash and
 zsh, and compare with the same line without the text after the cursor; `cursor table` and
-`fish live` check the resulting line of chosen positions. All use zsh's `zpty` as the
+`fish live` check the resulting line of chosen positions. `bash errexit` presses TAB at the
+same positions, and on a word without a match after every command, with `set -e` and with
+`set -Eeuo pipefail`, `inherit_errexit` and an `ERR` trap: the shell must survive, the trap
+stay silent and the result be the same as without them. When the shell does close, the
+subtest names the line and ends after two minutes. Every live bash run also fails if a TAB
+changes a shell option, a trap or `IFS`. All use zsh's `zpty` as the
 terminal. `TestCompletionTableMatchesTheParser` runs every expected word through the
 command's own parser.
 Its `fish` subtest builds termp, runs `termp completion fish | source` in a real fish
