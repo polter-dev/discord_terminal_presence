@@ -3,6 +3,7 @@ package detector
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -829,6 +830,7 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 		}
 	}
 	selector := newSelectorWithEpisodes(d.registry, d.config, systemClock{}, episodes, saveEpisodes)
+	executables := newKnownExecutables()
 	if saveEpisodes != nil {
 		defer func() {
 			if !d.config.Off {
@@ -899,6 +901,9 @@ func (d *Detector) run(ctx context.Context, out chan<- Detection, persistEpisode
 					scanFailures = 0
 				}
 				d.debugf("process scan: processes=%d", len(processes))
+				if runtime.GOOS != "windows" { // no such path change is known there (#1033)
+					executables.keep(processes)
+				}
 				current = selector.SelectWithEnricher(processes, processEnricher(d.lister))
 			}
 

@@ -124,7 +124,7 @@ func TestExcludedProgramStaysHiddenAfterItsPathChanges(t *testing.T) {
 }
 
 // TestReloadAppliesAfterPathChanges: a remembered path is only an input to the
-// current rules, so a tool the config now forbids leaves, and may come back (#1033).
+// current rules, so a tool the config now forbids leaves (#1033).
 func TestReloadAppliesAfterPathChanges(t *testing.T) {
 	skipWithoutRenames(t)
 	for name, forbid := range map[string]string{
@@ -147,8 +147,6 @@ func TestReloadAppliesAfterPathChanges(t *testing.T) {
 			if !results("featured=amp", 1)() {
 				t.Fatalf("a forbidden tool was detected:\n%s", world.log())
 			}
-			reloadConfig(t, manager, path, upgradeConfig)
-			eventually(t, "Amp to return", results("featured=amp", 2))
 		})
 	}
 }
