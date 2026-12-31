@@ -1,10 +1,8 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -206,16 +204,12 @@ func TestRotatingLogWriterCapturesPanicOnRedirectedStderr(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "termp.log")
 	_, _, err := runChild(childTimeout, filepath.Dir(path), append(os.Environ(), "TERMP_TEST_PANIC_LOG="+path),
 		os.Args[0], "-test.run=^TestRotatingLogWriterCapturesPanicOnRedirectedStderr$")
-	if !errors.As(err, new(*exec.ExitError)) {
-		t.Fatalf("panic helper did not exit with a failure: %v", err)
+	data, _ := os.ReadFile(path) // a missing log fails the next check, which shows the child's error
+	if err := failedByItself(err, string(data), "panic: detached-child-panic-marker"); err != nil {
+		t.Fatalf("panic helper: %v", err)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "panic: detached-child-panic-marker") ||
-		!strings.Contains(string(data), "TestRotatingLogWriterCapturesPanicOnRedirectedStderr") {
-		t.Fatalf("panic log does not contain panic and stack:\n%s", data)
+	if !strings.Contains(string(data), "TestRotatingLogWriterCapturesPanicOnRedirectedStderr") {
+		t.Fatalf("panic log does not contain the stack:\n%s", data)
 	}
 	t.Logf("captured detached child panic in %s:\n%s", path, data)
 }

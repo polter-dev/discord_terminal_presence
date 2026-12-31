@@ -142,6 +142,10 @@ func TestDaemonLogStalledChildLeavesEvidence(t *testing.T) {
 					t.Errorf("error does not contain %q", want)
 				}
 			}
+			// Both children printed this, but only one ended by itself.
+			if err := failedByItself(err, text, "stalled pid="); (err == nil) != (tt.name == "own timeout") {
+				t.Errorf("failedByItself() = %v", err)
+			}
 			match := regexp.MustCompile(`stalled pid=(\d+)`).FindStringSubmatch(text)
 			if match == nil {
 				t.Fatal("error does not contain the child's last output")
