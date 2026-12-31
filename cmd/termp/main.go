@@ -1851,6 +1851,8 @@ func printStopSuccess(pid int, state service.State) {
 		fmt.Println("Autostart could not be checked, so the daemon may start again if autostart is on; run \"termp autostart status\" to see why.")
 	case state.ForeignTask:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")
+	case state.Orphaned:
+		fmt.Println("The daemon will start again: its launchd plist is gone, but launchd still has the job loaded; run \"termp autostart uninstall\" to remove the job.")
 	case serviceWillRelaunch(state):
 		fmt.Println("Autostart is on — run \"termp autostart disable\" to pause it (or \"termp autostart uninstall\" to remove autostart, not the binary).")
 	default:
@@ -1889,7 +1891,7 @@ func serviceStateUnknown(state service.State) bool {
 }
 
 func serviceWillRelaunch(state service.State) bool {
-	if !state.Installed && !state.ForeignTask {
+	if !state.Installed && !state.ForeignTask && !state.Orphaned {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(state.Enabled)) {

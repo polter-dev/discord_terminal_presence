@@ -169,3 +169,79 @@ jobs:
           done
           [ -c /dev/null ] || bad "/dev/null is no longer a device"
           exit "$failed"
+
+      - name: "Check 6: a job whose plist was deleted by hand can be turned off (#1012)"
+        timeout-minutes: 7
+        run: |
+          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
+          job="gui/$(id -u)/dev.termp.daemon"
+          exe="$HOME/.local/bin/termp"
+          failed=0
+          bad() { echo "::error::$case: $*"; failed=1; }
+          # termp as a user runs it, but killed after 20 seconds.
+          bounded() {
+            echo "\$ termp $*"
+            termp "$@" >termp.out 2>&1 </dev/null &
+            pid=$!
+            for _ in $(seq 100); do
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 0.2
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+              bad "termp $* did not return in 20 s"
+              kill -9 "$pid"
+            fi
+            status=0
+            wait "$pid" || status=$?
+            sed 's/^/  | /' termp.out
+            echo "  exit $status"
+            return "$status"
+          }
+          job_pid() { launchctl print "$job" 2>/dev/null | awk '$1 == "pid" {print $3; exit}'; }
+          daemons() { ps -axo pid=,command= | awk -v e="$exe" '$2 == e && $3 == "start" {printf "%s ", $1}'; }
+          is_off() {
+            if launchctl print "$job" >/dev/null 2>&1; then bad "$1: the job is still loaded"; fi
+            if [ -n "$(daemons)" ]; then bad "$1: a daemon runs: $(daemons)"; fi
+          }
+          deleted() { # a job that has run for $1 seconds, then its plist is deleted
+            if launchctl print "$job" >/dev/null 2>&1; then launchctl bootout "$job" || true; sleep 2; fi
+            rm -f "$plist"
+            termp autostart install >install.out 2>&1 || bad "install failed: $(cat install.out)"
+            sleep "$1"
+            [ -n "$(daemons)" ] || bad "no daemon runs after install"
+            rm "$plist"
+          }
+          # launchd restarts a daemon that ran for over 10 seconds at once, a younger one later.
+          for case in "autostart uninstall" "autostart uninstall --force" "autostart disable" "uninstall" "uninstall --all --yes"; do
+            echo "--- $case ---"
+            deleted 11
+            bounded autostart status || bad "status failed"
+            grep -Eq '^ *Installed +no$' termp.out || bad "status does not say Installed no"
+            grep -Eq '^ *Loaded +yes$' termp.out || bad "status does not say Loaded yes"
+            bounded $case || bad "it failed"
+            is_off "at once"
+            sleep 15
+            is_off "after 15 s"
+          done
+
+          case="autostart install"
+          echo "--- $case ---"
+          deleted 11
+          old=$(job_pid)
+          bounded autostart install || bad "it failed"
+          sleep 2
+          new=$(job_pid)
+          echo "  daemon $old, then $new"
+          if [ -z "$new" ] || [ "$old" = "$new" ]; then bad "the old job still runs"; fi
+          [ -e "$plist" ] || bad "no plist was written"
+
+          case="autostart uninstall, repeated"
+          echo "--- $case ---"
+          for _ in $(seq 20); do
+            deleted 2
+            bounded autostart uninstall || bad "it failed"
+            is_off "at once"
+          done
+          sleep 15
+          is_off "after 15 s"
+          exit "$failed"
