@@ -4,6 +4,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -66,6 +67,13 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 			makeUnreadable(t, path)
 			return nil
 		}, uninstallAdvice, false},
+		"link to an unreadable file": {func(t *testing.T, path string) error {
+			if err := os.WriteFile(path+".target", []byte("mine"), 0o600); err != nil {
+				return err
+			}
+			makeUnreadable(t, path+".target")
+			return os.Symlink(path+".target", path)
+		}, uninstallAdvice, false},
 		"pipe": {func(_ *testing.T, path string) error { return syscall.Mkfifo(path, 0o600) }, uninstallAdvice, false},
 		"socket": {func(t *testing.T, path string) error {
 			t.Chdir(filepath.Dir(path)) // a socket's path may have about 100 bytes
@@ -100,15 +108,18 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				runner := &recordingRunner{}
+				var runner Runner = &recordingRunner{}
+				if goos == "linux" {
+					runner = newSystemdRunner(t, 259, path, true, true)
+				}
 				return Manager{GOOS: goos, Runner: runner, Executable: systemdTestExe}, path, func() {
 					t.Helper()
 					after, err := os.Lstat(path)
 					if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) {
 						t.Errorf("definition changed: %v, %v", after, err)
 					}
-					if len(runner.calls) != 0 {
-						t.Errorf("service manager calls = %q, want none", runner.calls)
+					if calls := runnerCalls(runner); len(calls) != 0 {
+						t.Errorf("service manager calls = %q, want none", calls)
 					}
 				}
 			}
@@ -162,11 +173,10 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 					checkUntouched()
 				})
 			}
-			t.Run(goos+"/"+kind+"/uninstall --force", func(t *testing.T) {
-				manager, path, _ := setup(t)
+			uninstall := func(t *testing.T, manager Manager, path string) {
 				state, err := boundedAction(t, path, func() (State, error) { return manager.Uninstall(true) })
 				// The real launchctl opens a path it is given, and waits on a pipe forever.
-				calls := manager.Runner.(*recordingRunner).calls
+				calls := runnerCalls(manager.Runner)
 				if slices.ContainsFunc(calls, func(call string) bool { return strings.Contains(call, path) }) {
 					t.Errorf("service manager calls = %q, want none that names the path", calls)
 				}
@@ -187,7 +197,9 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 					t.Errorf("definition left behind: %v", err)
 				}
 				entries, err := os.ReadDir(filepath.Dir(path))
-				if err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() != filepath.Base(path)+".target" }) {
+				if err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+					return e.Name() != filepath.Base(path)+".target" && e.Name() != "default.target.wants"
+				}) {
 					t.Errorf("folder holds %v, %v", entries, err)
 				}
 				if kind == "link to a folder" {
@@ -195,9 +207,43 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeRead(t *testing.T) {
 						t.Errorf("file in the linked folder = %q, %v", mine, err)
 					}
 				}
-			})
+			}
+			if goos == "darwin" {
+				t.Run(goos+"/"+kind+"/uninstall --force", func(t *testing.T) {
+					manager, path, _ := setup(t)
+					uninstall(t, manager, path)
+				})
+				continue
+			}
+			// #1030: systemd cannot disable most of these.
+			for _, version := range []int{255, 259} {
+				for service, on := range map[string]struct{ running, enabled bool }{
+					"running": {true, true}, "stopped": {false, true}, "never on": {false, false},
+				} {
+					t.Run(fmt.Sprintf("%s/%s/uninstall --force/systemd %d, service %s", goos, kind, version, service), func(t *testing.T) {
+						manager, path, _ := setup(t)
+						if err := os.RemoveAll(filepath.Join(filepath.Dir(path), "default.target.wants")); err != nil {
+							t.Fatal(err)
+						}
+						runner := newSystemdRunner(t, version, path, on.running, on.enabled)
+						manager.Runner = runner
+						uninstall(t, manager, path)
+						runner.checkOff(t)
+						if !slices.Contains(runner.calls, "systemctl --user daemon-reload") {
+							t.Errorf("systemctl calls = %q, want systemd to forget the unit", runner.calls)
+						}
+					})
+				}
+			}
 		}
 	}
+}
+
+func runnerCalls(runner Runner) []string {
+	if systemd, ok := runner.(*systemdRunner); ok {
+		return systemd.calls
+	}
+	return runner.(*recordingRunner).calls
 }
 
 // #942: drop-ins in a folder that cannot be listed were left behind without a word.
@@ -232,7 +278,7 @@ func TestSystemdForcedUninstallWarnsAboutDropInFolderThatCannotBeListed(t *testi
 			t.Fatal(err)
 		}
 		before, _ := os.Lstat(dir)
-		runner := activeSystemdRunner()
+		runner := newSystemdRunner(t, 259, path, true, true)
 		state, err := boundedAction(t, dir, func() (State, error) {
 			return Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}.Uninstall(true)
 		})
@@ -245,6 +291,7 @@ func TestSystemdForcedUninstallWarnsAboutDropInFolderThatCannotBeListed(t *testi
 		if after, _ := os.Lstat(dir); (before == nil) != (after == nil) || before != nil && (!os.SameFile(before, after) || before.Mode() != after.Mode()) {
 			t.Errorf("drop-in folder changed from %v to %v", before, after)
 		}
+		runner.checkOff(t)
 		return strings.ReplaceAll(state.Message, dir, "DIR"), strings.Join(runner.calls, "\n")
 	}
 	for name, folder := range map[string]struct {
@@ -268,10 +315,14 @@ func TestSystemdForcedUninstallWarnsAboutDropInFolderThatCannotBeListed(t *testi
 	} {
 		for owner, unit := range map[string]string{"own": ownSystemdUnit, "foreign": releasedUnit("/opt/foreign/daemon")} {
 			t.Run(name+"/"+owner, func(t *testing.T) {
-				queries := "systemctl --user is-enabled termp.service\nsystemctl --user is-active termp.service"
-				wantCalls := "systemctl --user disable --now termp.service\nsystemctl --user daemon-reload\n" + queries
+				const isActive = "systemctl --user is-active termp.service"
+				const queries = "systemctl --user is-enabled termp.service\n" + isActive
+				wantCalls := "systemctl --user disable --now termp.service\n" + isActive + "\nsystemctl --user daemon-reload\n" + queries
 				if owner == "own" && folder.want == "" {
-					wantCalls = queries + "\n" + wantCalls // systemd is asked about termp's own unit only
+					// systemd is asked about termp's own unit first, and disable needs no check afterwards.
+					wantCalls = queries + "\nsystemctl --user disable --now termp.service\nsystemctl --user daemon-reload\n" + queries
+				} else if name == "unreadable" { // here disable fails, and the daemon runs on (#1030)
+					wantCalls = strings.Replace(wantCalls, isActive, isActive+"\nsystemctl --user stop termp.service\n"+isActive, 1)
 				}
 				message, calls := uninstall(t, unit, folder.create)
 				if message != folder.want {

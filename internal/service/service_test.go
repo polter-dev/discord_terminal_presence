@@ -210,6 +210,9 @@ func (r *recordingRunner) Run(name string, args ...string) ([]byte, error) {
 		}
 		return nil, nil
 	}
+	if name == "systemctl" && args[1] == "is-active" && r.out[call] == "" {
+		return []byte("inactive\n"), simulatedExitError{code: 3}
+	}
 	if name == "launchctl" {
 		switch args[0] {
 		case "bootout", "unload":

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -166,10 +167,21 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
-	if out, err := s.runner.Run("systemctl", "--user", "disable", "--now", ServiceName); err != nil && !isBenignSystemctlDisableError(out) {
-		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("systemctl disable failed; service definition kept at %s so uninstall can be retried: %w: %s", path, err, strings.TrimSpace(string(out)))
+	out, err := s.runner.Run("systemctl", "--user", "disable", "--now", ServiceName)
+	if err != nil {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	// A systemd that gave no answer gets no further questions: each may take as long again.
+	noAnswer := err != nil && containsAnyFold(string(out), "failed to connect to bus", "connection timed out")
+	if status.ForeignTask && !noAnswer {
+		if err := s.forceOff(path, err); err != nil {
+			return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("autostart could not be turned off; service definition kept at %s so uninstall can be retried: %w", path, err)
+		}
+	} else if err != nil && !isBenignSystemctlDisableError(out) {
+		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("systemctl disable failed; service definition kept at %s so uninstall can be retried: %w", path, err)
 	}
 	if err := os.Remove(path); err != nil && isFolder(path) {
+		_, _ = s.runner.Run("systemctl", "--user", "daemon-reload") // systemd forgets the unit it had loaded
 		return folderLeftBehind(path, err), nil
 	} else if err != nil && !os.IsNotExist(err) {
 		return State{Supported: true, Path: path}, err
@@ -185,6 +197,44 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 		state.Message = fmt.Sprintf("drop-in files were left in place and will apply again if autostart is reinstalled: %s", strings.Join(dropIns, ", "))
 	}
 	return state, nil
+}
+
+// forceOff finishes what `systemctl disable --now` may leave undone, with or without an
+// error, for a unit that systemd cannot read (#1030): the daemon runs on, and the enablement
+// link stays. `stop` needs only the loaded unit. No systemctl command removes the link on
+// every version, and is-enabled does not see it without a readable unit.
+func (s linuxService) forceOff(path string, disableErr error) error {
+	off := func() (string, bool) {
+		out, _ := s.runner.Run("systemctl", "--user", "is-active", ServiceName)
+		return strings.TrimSpace(string(out)), systemctlState(out, "inactive", "failed") != "unknown"
+	}
+	if _, stopped := off(); !stopped {
+		stopOut, stopErr := s.runner.Run("systemctl", "--user", "stop", ServiceName)
+		if active, stopped := off(); !stopped {
+			reason := ""
+			if disableErr != nil {
+				reason = fmt.Sprintf("; systemctl disable failed: %v", disableErr)
+			}
+			if stopErr != nil {
+				reason += fmt.Sprintf("; systemctl stop failed: %v: %s", stopErr, strings.TrimSpace(string(stopOut)))
+			}
+			return fmt.Errorf("the daemon may still be running (systemctl is-active says %q); run `systemctl --user stop %s` and try again%s", active, ServiceName, reason)
+		}
+	}
+	folder := filepath.Dir(path)
+	for _, pattern := range []string{"*.wants/", "*.requires/"} {
+		links, _ := fs.Glob(os.DirFS(folder), pattern+ServiceName)
+		for _, link := range links {
+			link = filepath.Join(folder, link)
+			if _, err := os.Readlink(link); err != nil {
+				continue // systemd ignores anything but a link here
+			}
+			if err := os.Remove(link); err != nil {
+				return fmt.Errorf("the daemon is stopped, but would start again at login: %w; remove that link and try again", err)
+			}
+		}
+	}
+	return nil
 }
 
 func isBenignSystemctlDisableError(out []byte) bool {

@@ -21,11 +21,12 @@ import (
 
 const unverifiedTestExe = "/opt/termp/termp"
 
-// activeServiceRunner stands in for a service manager that runs termp now and at
-// login, or, when down, for one that cannot be reached.
+// activeServiceRunner stands in for a service manager that runs termp now, until it is
+// disabled, and at login, or, when down, for one that cannot be reached.
 type activeServiceRunner struct {
-	calls []string
-	down  bool
+	calls    []string
+	down     bool
+	disabled bool
 }
 
 func (r *activeServiceRunner) Run(name string, args ...string) ([]byte, error) {
@@ -40,7 +41,12 @@ func (r *activeServiceRunner) Run(name string, args ...string) ([]byte, error) {
 	case "is-enabled":
 		return []byte("enabled\n"), nil
 	case "is-active":
+		if r.disabled {
+			return []byte("inactive\n"), errors.New("exit status 3")
+		}
 		return []byte("active\n"), nil
+	case "disable":
+		r.disabled = true
 	}
 	return nil, nil
 }

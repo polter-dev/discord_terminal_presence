@@ -148,7 +148,7 @@ autostart uninstall
     calls: nothing; definition: unchanged
 autostart uninstall --force
     removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed)
-    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+    calls: disable --now, is-active, daemon-reload, is-enabled, is-active; definition: removed
 autostart enable
     error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
     calls: nothing; definition: unchanged
@@ -172,7 +172,7 @@ uninstall --all
     calls: nothing; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+    calls: disable --now, is-active, daemon-reload, is-enabled, is-active; definition: removed
 
 ## linux: termp's own unit with an ExecStartPre= hook in the unit, enabled and active
 status
@@ -192,7 +192,7 @@ autostart uninstall
     calls: nothing; definition: unchanged
 autostart uninstall --force
     removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed)
-    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+    calls: disable --now, is-active, daemon-reload, is-enabled, is-active; definition: removed
 autostart enable
     error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
     calls: nothing; definition: unchanged
@@ -216,7 +216,7 @@ uninstall --all
     calls: nothing; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+    calls: disable --now, is-active, daemon-reload, is-enabled, is-active; definition: removed
 
 ## linux: termp's own unit with an ExecStartPre= hook in a drop-in, enabled and active
 status
@@ -236,7 +236,7 @@ autostart uninstall
     calls: nothing; definition: unchanged
 autostart uninstall --force
     removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Warning: drop-in files were left in place and will apply again if autostart is reinstalled: HOME/.config/systemd/user/termp.service.d/override.conf
-    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+    calls: disable --now, is-active, daemon-reload, is-enabled, is-active; definition: removed
 autostart enable
     error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
     calls: nothing; definition: unchanged
@@ -260,7 +260,7 @@ uninstall --all
     calls: nothing; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Warning: drop-in files were left in place and will apply again if autostart is reinstalled: HOME/.config/systemd/user/termp.service.d/override.conf / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+    calls: disable --now, is-active, daemon-reload, is-enabled, is-active; definition: removed
 
 ## linux: termp's own unit, systemd cannot be reached
 status
