@@ -94,6 +94,14 @@ The flag is written only when the daemon could not read its own start time while
 its PID file (a failed `kern.proc.pid` sysctl on macOS, a failed `/proc/<pid>/stat` read on
 Linux). `TestDaemonSurvivesHomebrewUpgrade` runs real binaries through that upgrade order,
 and `TestUpgradedRecordRejectsOtherProcesses` holds the refusals.
+The started-by path is only consulted when it can add something (#726). If `proc_pidpath`
+names an existing file that is not a build of termp (the main package path Go embeds in it
+differs), the process is refused, whatever the symlink it was started by leads to now. A
+build of termp at another path still goes through the fallback, because the kernel path
+follows a renamed folder (`.upgrading`) or file, may name any hard link, and keeps the old
+version's path while that version is installed. For a binary that was replaced in place the
+kernel gives the same path, so it cannot tell the old file from the new one.
+`TestDarwinProcessImageOnlyStricter` compares the decision with the one before #726.
 Stop targets both a valid PID owner and a distinct valid
 publisher. Windows publishes readiness only after shutdown primitives exist. Autostart
 disable/uninstall stop the tracked daemon and report partial failure if it survives.
