@@ -869,6 +869,71 @@ func TestWriterSendsNewestStateAfterSlowConnect(t *testing.T) {
 	}
 }
 
+// secondNowClock runs second when the writer reads the clock again, which it does
+// between taking an activity and applying it, and lets the write interval pass.
+type secondNowClock struct {
+	*fakeWriteClock
+	reads  int
+	second func()
+}
+
+func (c *secondNowClock) Now() time.Time {
+	if c.reads++; c.reads == 2 {
+		c.second()
+		c.Advance(time.Hour)
+	}
+	return c.fakeWriteClock.Now()
+}
+
+// TestWriterSendsNewestStateOnOpenConnection: with no connect to wait for, the
+// check just before the write still sees a clear or a stop, also by channel
+// close (#975).
+func TestWriterSendsNewestStateOnOpenConnection(t *testing.T) {
+	for name, change := range map[string]func(chan *Activity, context.CancelFunc){
+		"cleared":   func(activities chan *Activity, _ context.CancelFunc) { activities <- nil },
+		"cancelled": func(_ chan *Activity, cancel context.CancelFunc) { cancel() },
+		"closed":    func(activities chan *Activity, _ context.CancelFunc) { close(activities) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			activities := make(chan *Activity, 1)
+			client := newFakeClient(nil)
+			changed := make(chan struct{})
+			clock := &secondNowClock{fakeWriteClock: newFakeWriteClock(time.Now()), second: func() {
+				change(activities, cancel)
+				close(changed)
+			}}
+			writer, err := NewWriter(client, "app-id", withWriteClock(clock), withReapplyInterval(0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, idle := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(done)
+				writer.RunActivities(ctx, activities)
+			}()
+			sendActivity(t, ctx, activities, &Activity{Details: "old"})
+			client.waitForSet(t, 1)
+			sendActivity(t, ctx, activities, &Activity{Details: "hidden"})
+			<-changed
+			go func() {
+				defer close(idle)
+				_, _ = writer.Reconnect(ctx, false) // answered when the writer is idle
+			}()
+			select {
+			case <-done:
+			case <-idle:
+			}
+			cancel()
+			<-done
+			if sent := client.activities(); len(sent) != 1 || sent[0].Details != "old" {
+				t.Errorf("sent %+v, want only old", sent)
+			}
+		})
+	}
+}
+
 // TestWriterLogsNothingAboutSupersededWrite: a payload that already left cannot
 // be recalled, but its late log line would name what the user has hidden (#975).
 func TestWriterLogsNothingAboutSupersededWrite(t *testing.T) {

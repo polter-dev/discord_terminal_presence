@@ -210,8 +210,14 @@ On macOS the `Name` of a process whose kernel name has 15 bytes or more is a sli
 string: `Argv0`, `Exe` and each `Argv` entry are separate strings. Copying in
 `BoundIdentityField` instead would add about 4,000 allocations to a scan of 500 processes, not 500.
 `identity_retention_test.go` measures both cases with real processes on macOS and Linux
-(gopsutil already copies the name on Linux). The full `Argv` and the joined
-command line live only for the scan. Do not shorten `Argv` to save memory: the matcher
+(gopsutil already copies the name on Linux).
+
+The published tools are the exception: a `Detection` keeps, in memory, what each of them was matched
+from (name, executable path, `argv[0]`, the bounded command line and all arguments) and its working
+folder, for `Under` (#981). They stay until the detection is replaced: at the latest the one emitted
+after the tools exit or presence goes off releases them. None of it is logged, saved or sent to
+Discord, apart from the featured tool's folder as before. For every other process the full `Argv`
+and the joined command line live only for the scan. Do not shorten `Argv` to save memory: the matcher
 tests whether any later entry is non-empty (`splitProcessTitle`).
 
 Tmux pane discovery is a lazy per-scan snapshot (#596): constructing an enricher does
@@ -282,6 +288,19 @@ Two more effects, both accepted (#953):
   again, then turn presence on. No scan saw it expire, so its timer keeps the original start. With
   presence on, or before #879, the timer restarts when the tool is used again.
 
+`Detection.Under(registry, config)` reduces a detection to what a newer registry and config
+allow, without a scan (#981). It matches each tool's process again (`toolCandidate.process`, kept
+in memory only), so a renamed, excluded, removed or taken-over tool is handled like the next scan
+would, and it features a pinned tool that may be featured (on Windows an idle tool is listed but
+may not be). If the featured tool is gone, it features the best remaining one by a scan's activity
+order, and returns `None` only if none may be featured. For a detection made with the same registry
+and config it changes nothing.
+
+Known limit: a detection holds one process per tool. Run a custom tool in two terminals under two
+command names that its `match.regex` both accepts, then add an `exclude` that rejects only the one
+being shown. `Under` reports the tool as gone, so presence is cleared until the next scan finds the
+other process and the write spacing has passed.
+
 Process-list failures retain the last presence for one or two consecutive
 scans. On the third consecutive failure, the detector emits `None` immediately
 so the writer clears stale Discord presence. A successful scan resets the
@@ -293,8 +312,8 @@ acknowledges the reload, and immediately re-scans before emitting.
 The emission a reload owes is `run` loop state (`forceEmit`), set in `applyReconfigure`
 and cleared only when a detection is sent (#688). It used to be an argument to one scan,
 so a single failed scan right after a reload lost it: `sameDetection` compares IDs, not
-metadata, and the daemon and `watch` reload handlers leave publishing co-saved privacy,
-display and `enabled` changes to this emission. The first healthy scan now publishes it
+metadata, and the `watch` reload handler leaves publishing co-saved privacy, display and `enabled`
+changes to this emission (the daemon applies them to the last detection at once, #981). The first healthy scan now publishes it
 without debounce. If failures reach the threshold first, the emitted `None` settles it and
 recovery debounces normally. Covered by `TestRunReconfigureEmitsAfterFailedScans` and, in
 `cmd/termp`, `TestWatchPublishesPrivacyChangeAfterFailedReloadScan`.

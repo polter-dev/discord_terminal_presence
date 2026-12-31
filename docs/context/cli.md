@@ -979,6 +979,28 @@ before the reload that turned presence off. Usage recorded before that is kept, 
 written at shutdown. `cmd/termp/presence_off_test.go` runs the real `run` loop through the
 `newDaemonLister` and `newDiscordClient` seams, and covers the dropped detection, the skipped
 shutdown save and the save after presence returns (#953).
+
+A reload reaches the Discord writer before the detector gets it and before `config reloaded` is
+logged, so after that line nothing the new config forbids can be published, however slow Discord
+is (#981). `run` reduces the last detection to what the new config allows (`Detection.Under`, see
+[`detector.md`](detector.md)) and renders it with the new config. Whether presence is
+cleared depends on what Discord shows (`Writer.Shown`), not on the tool selected last: after a pin
+or tool change Discord keeps the previous tool until the next allowed write, up to 15 s. If the new
+config still allows the shown tool, or no longer allows only a detail of it, the new activity
+replaces it at that write, without a gap. If it forbids the shown tool (disabled, removed, excluded
+or taken over), presence is cleared at once and stays empty until the scan has handed over the next
+tool and the 15 s have passed (before #981 the forbidden tool stayed for that time). An activity
+that is being sent counts as shown, so it is cleared right after that call returns. `run` keeps the
+detections of the shown and of the last sent activity for this check. `last` keeps the whole
+detection: `Under` starts from it at every reload, so a tool that is switched off and on again
+between two scans is not lost. Start times are kept. When a detector reload changes
+nothing that is shown, nothing is sent and the forced scan publishes as before. Detections go
+through `Under` too, because one may have been buffered before the reload. Not covered: a shorter
+`idle_clear_timeout` can hide the tool only at the next scan, because only a scan reads terminal
+activity. `cmd/termp/reload_tighten_test.go` has one
+row for each display, privacy and tool option that can hide something; per-tool overrides and
+`details_format` take the same path.
+
 `detectorConfig(cfg)` is the only builder of `detector.Config`: the daemon, live watch,
 `status` and `watch --once` all use it, so a per-tool `enabled = false` tool is skipped
 everywhere instead of the one-shot commands featuring it as idle or as the detected

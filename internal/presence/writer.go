@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/detector"
@@ -28,6 +29,7 @@ type Writer struct {
 	appID  string
 
 	reconnects chan reconnectRequest
+	shown      atomic.Pointer[Activity]
 
 	options          DisplayOptions
 	retryDelay       retryDelay
@@ -153,6 +155,12 @@ func NewWriter(client Client, appID string, options ...WriterOption) (*Writer, e
 	return writer, nil
 }
 
+// Shown returns the activity Discord shows or is being sent, exactly as it was
+// handed to RunActivities, or nil. It can be older than the last one handed over.
+func (w *Writer) Shown() *Activity {
+	return w.shown.Load()
+}
+
 // Reconnect asks the writer goroutine that owns the Discord client to establish
 // a connection immediately. It returns true without reconnecting when the
 // client is already connected unless force is set.
@@ -247,6 +255,9 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 			return
 		}
 		connected = next
+		if !next {
+			w.shown.Store(nil)
+		}
 		w.connectionState(next)
 	}
 
@@ -372,7 +383,11 @@ func (w *Writer) RunActivities(ctx context.Context, activities <-chan *Activity)
 
 	// push logs nothing about an activity that was superseded during the call.
 	push := func() error {
+		before := w.shown.Swap(desired)
 		err := wait(func() error { return w.client.SetActivity(*desired) })
+		if err != nil {
+			w.shown.Store(before)
+		}
 		switch {
 		case superseded():
 		case err != nil:
