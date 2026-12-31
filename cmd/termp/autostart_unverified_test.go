@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,9 +84,9 @@ func setupTurnsLoginOff(t *testing.T, manager setupServiceManager) (tui.SetupMod
 	return updated.(tui.SetupModel), saved
 }
 
-// #830: setup must not call autostart off while a definition it did not touch
-// still starts termp.
-func TestSetupReportsRefusedAutostartRemoval(t *testing.T) {
+// #830: setup leaves alone a unit that is not provably termp's own, saves the
+// choices all the same, and says that start at login is still on and why.
+func TestSetupLeavesUnverifiedAutostartAndSaves(t *testing.T) {
 	for _, tt := range []struct{ name, extra, dropIn string }{
 		{name: "hook in the unit", extra: startPreHook},
 		{name: "hook in a drop-in", dropIn: startPreHook},
@@ -97,14 +98,20 @@ func TestSetupReportsRefusedAutostartRemoval(t *testing.T) {
 				t.Fatal(err)
 			}
 			model, saved := setupTurnsLoginOff(t, manager)
-			if model.Err() == nil || !strings.Contains(model.Err().Error(), "--force") || model.Applied() {
-				t.Errorf("setup error = %v, applied = %t, want the refusal\n%s", model.Err(), model.Applied(), model.View())
+			if model.Err() != nil || !model.Applied() || saved.StartAtLogin {
+				t.Errorf("setup error = %v, applied = %t, saved start_at_login = %t; want the choices saved", model.Err(), model.Applied(), saved.StartAtLogin)
 			}
-			if !saved.StartAtLogin {
-				t.Error("setup saved start_at_login = false although autostart is still on")
+			if !strings.Contains(model.View(), "Autostart: left unchanged and may still be on") {
+				t.Errorf("summary does not say autostart was left alone:\n%s", model.View())
 			}
-			if len(runner.calls) != 0 {
-				t.Errorf("systemctl calls = %q, want none", runner.calls)
+			warning := model.AutostartWarning()
+			if !strings.Contains(warning, "start at login is still on and was not removed") || !strings.Contains(warning, "--force") {
+				t.Errorf("warning = %q, want it to say autostart is still on and how to remove it", warning)
+			}
+			for _, call := range runner.calls {
+				if !strings.Contains(call, " is-enabled ") && !strings.Contains(call, " is-active ") {
+					t.Errorf("systemctl call %q, want only status queries", call)
+				}
 			}
 			if after, err := os.ReadFile(unitPath); err != nil || string(after) != string(before) {
 				t.Errorf("unit changed: %q, %v", after, err)
@@ -136,7 +143,7 @@ func TestSetupRemovesAutostartDespiteHarmlessDropIn(t *testing.T) {
 func TestStopExpectsRelaunchByUnverifiedUnit(t *testing.T) {
 	useFixtureProcessStartTime(t)
 	manager, _, _ := systemdUnit(t, startPreHook, "")
-	state := manager.Status()
+	state := manager.StatusContext(context.Background())
 
 	path := filepath.Join(t.TempDir(), "termp.pid")
 	if err := writePID(path, 1234); err != nil {

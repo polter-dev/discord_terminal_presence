@@ -1,0 +1,220 @@
+## darwin: termp's own plist, job loaded
+status
+    Supported yes / Installed yes / Loaded yes / Enabled — / Path HOME/Library/LaunchAgents/dev.termp.daemon.plist
+    runs: nothing; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is on — run "termp autostart disable" to pause it (or "termp autostart uninstall" to remove autostart, not the binary). / (accepts a relaunch by autostart: true)
+    runs: nothing; definition: unchanged
+autostart install
+    done
+    runs: bootout, bootstrap; definition: unchanged
+autostart install --force
+    done
+    runs: bootout, bootstrap; definition: unchanged
+autostart uninstall
+    removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed)
+    runs: bootout; definition: removed
+autostart uninstall --force
+    removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed)
+    runs: bootout; definition: removed
+autostart enable
+    enabled: autostart active
+    runs: bootstrap; definition: unchanged
+autostart disable
+    disabled: autostart paused (re-enable with: termp autostart enable)
+    runs: bootout; definition: unchanged
+setup, start at login off -> off
+    Autostart: removed / config: saved with start_at_login = false
+    runs: bootout; definition: removed
+setup, start at login on -> off
+    Autostart: removed / config: saved with start_at_login = false
+    runs: bootout; definition: removed
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    runs: bootout, bootstrap; definition: unchanged
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    runs: bootout, bootstrap; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    runs: bootout; definition: removed
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    runs: bootout; definition: removed
+
+## darwin: no plist
+status
+    Supported yes / Installed no / Loaded no / Enabled — / Path HOME/Library/LaunchAgents/dev.termp.daemon.plist
+    runs: nothing; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    runs: nothing; definition: unchanged
+autostart install
+    done
+    runs: bootout, bootstrap; definition: created
+autostart install --force
+    done
+    runs: bootout, bootstrap; definition: created
+autostart uninstall
+    autostart not installed (nothing to remove)
+    runs: nothing; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    runs: nothing; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    runs: nothing; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    runs: nothing; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    runs: nothing; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    runs: nothing; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    runs: bootout, bootstrap; definition: created
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    runs: bootout, bootstrap; definition: created
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    runs: nothing; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    runs: nothing; definition: unchanged
+
+## darwin: plist of another install (two installs), job loaded
+status
+    Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded yes / Enabled — / Path HOME/Library/LaunchAgents/dev.termp.daemon.plist / Message launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"
+    runs: nothing; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is set up in a way termp cannot verify, so the daemon may start again; run "termp autostart status" to see why, or "termp autostart uninstall --force" to remove it. / (accepts a relaunch by autostart: true)
+    runs: nothing; definition: unchanged
+autostart install
+    error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+autostart install --force
+    done
+    runs: bootout, bootstrap; definition: rewritten
+autostart uninstall
+    error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+autostart uninstall --force
+    removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed)
+    runs: bootout; definition: removed
+autostart enable
+    error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+autostart disable
+    error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+uninstall --all
+    (daemon left running) / (config kept) / error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    runs: bootout; definition: removed
+
+## darwin: damaged plist, job loaded
+status
+    Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded yes / Enabled — / Path HOME/Library/LaunchAgents/dev.termp.daemon.plist / Message launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable
+    runs: nothing; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is set up in a way termp cannot verify, so the daemon may start again; run "termp autostart status" to see why, or "termp autostart uninstall --force" to remove it. / (accepts a relaunch by autostart: true)
+    runs: nothing; definition: unchanged
+autostart install
+    error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+autostart install --force
+    done
+    runs: bootout, bootstrap; definition: rewritten
+autostart uninstall
+    error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+autostart uninstall --force
+    removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed)
+    runs: bootout; definition: removed
+autostart enable
+    error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+autostart disable
+    error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+uninstall --all
+    (daemon left running) / (config kept) / error: launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist ownership could not be verified because it could not be parsed: launchd plist has no Program or ProgramArguments executable; re-run autostart install or uninstall with --force to take it over
+    runs: nothing; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    runs: bootout; definition: removed
+
+## darwin: termp's own plist, launchd cannot be asked
+status
+    Supported yes / Installed yes / Loaded unknown / Enabled — / Path HOME/Library/LaunchAgents/dev.termp.daemon.plist
+    runs: nothing; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is installed but its state could not be read, so the daemon may start again; run "termp autostart disable" to be sure it stays stopped. / (accepts a relaunch by autostart: true)
+    runs: nothing; definition: unchanged
+autostart install
+    done
+    runs: bootout, bootstrap; definition: unchanged
+autostart install --force
+    done
+    runs: bootout, bootstrap; definition: unchanged
+autostart uninstall
+    removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed)
+    runs: bootout; definition: removed
+autostart uninstall --force
+    removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed)
+    runs: bootout; definition: removed
+autostart enable
+    enabled: autostart active
+    runs: bootstrap; definition: unchanged
+autostart disable
+    disabled: autostart paused (re-enable with: termp autostart enable)
+    runs: bootout; definition: unchanged
+setup, start at login off -> off
+    Autostart: removed / config: saved with start_at_login = false
+    runs: bootout; definition: removed
+setup, start at login on -> off
+    Autostart: removed / config: saved with start_at_login = false
+    runs: bootout; definition: removed
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    runs: bootout, bootstrap; definition: unchanged
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    runs: bootout, bootstrap; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    runs: bootout; definition: removed
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    runs: bootout; definition: removed
+

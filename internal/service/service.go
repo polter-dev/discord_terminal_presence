@@ -73,6 +73,9 @@ type State struct {
 	Path        string
 	Message     string
 	ForeignTask bool
+	// Unchecked comes with ForeignTask when the service manager could not be asked,
+	// so that even whether a definition exists is unknown.
+	Unchecked bool
 }
 
 func NewManager() Manager {
@@ -317,21 +320,29 @@ func (m Manager) Enable() (State, error) {
 	}
 }
 
+// Status is what every action decides from. A definition that is not provably
+// termp's own reads as not loaded and not enabled here, without the service manager
+// being asked, so that a refused action runs nothing. StatusContext is the one to show.
 func (m Manager) Status() State {
-	return m.StatusContext(context.Background())
+	return m.status(context.Background(), false)
 }
 
 // StatusContext reports service state while bounding service-manager queries
 // to the supplied context. Install, enable, disable, and uninstall continue to
-// use their existing unbounded command path.
+// use their existing unbounded command path. It reports the live state of a
+// definition that is not termp's own too, so one that runs never reads as off (#830).
 func (m Manager) StatusContext(ctx context.Context) State {
+	return m.status(ctx, true)
+}
+
+func (m Manager) status(ctx context.Context, live bool) State {
 	switch m.GOOS {
 	case "darwin":
-		return darwinService{runner: m.runner(), executable: m.Executable}.StatusContext(ctx)
+		return darwinService{runner: m.runner(), executable: m.Executable}.status(ctx, live)
 	case "linux":
-		return linuxService{runner: m.runner(), executable: m.Executable}.StatusContext(ctx)
+		return linuxService{runner: m.runner(), executable: m.Executable}.status(ctx, live)
 	case "windows":
-		return windowsService{runner: m.runner(), executable: m.Executable}.StatusContext(ctx)
+		return windowsService{runner: m.runner(), executable: m.Executable}.status(ctx, live)
 	default:
 		return State{Supported: false, Message: fmt.Sprintf("auto-start not supported on %s yet", m.GOOS)}
 	}

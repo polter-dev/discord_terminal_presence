@@ -40,6 +40,16 @@ itself (`loadedState` on macOS, `activationState` on Linux, the same helpers `St
 uses) before replacing the definition, as Windows already did, so rollback restores a foreign
 service that was running or enabled, leaves one that was off alone, and warns when the state
 is unknown (#700).
+`Status()` is what the actions decide from; it is not what a person is shown. `StatusContext`
+(used by `termp status`, `termp stop` and setup's warning) shares the code through
+`status(ctx, live)` and, for a definition that is not provably termp's own, reports the live
+`Loaded`/`Enabled` (`loadedState`, `activationState`, the task XML's `Enabled`; "unknown" when
+that cannot be read) with `Installed` still false and `ForeignTask` set. Before #830 it showed
+a running, enabled unit, job or task as not loaded and not enabled on all three systems.
+`State.Unchecked` comes with `ForeignTask` when the service manager could not be asked at all
+(the Windows task queries failing or running out of time), so not even the existence of a
+definition is known; there `Loaded` and `Enabled` are "unknown". A refused action still runs
+no service-manager command, because it reads `Status()`.
 macOS and Linux write a definition through `replaceDefinition` (`rollback.go`): a temporary
 directory beside it, then a rename. An in-place write truncated the file first, so a full disk
 left it empty, and the ownership check then refused a plain retry (#712 for the unit, #724 for
@@ -319,12 +329,19 @@ The unit file must be termp's own by itself. Then the `.conf` files in `termp.se
 beside it are applied through the same reading, in file-name order as systemd does, each with
 its own sections and continuations. The unit stays owned, with no `--force` needed, when termp
 is still the only command: `Environment=`, `Restart=`, a `[Unit]`-only, empty or comment-only
-file is harmless. A drop-in that changes the command or sets another `Exec*=`, and one that is
-hidden, not a regular file (links are followed) or unreadable, makes ownership unknown. The
+file is harmless. So is every entry systemd itself does not load (checked against the
+systemd v255 source): a hidden name (`conf_files_list_strv` lists through `FOREACH_DIRENT`,
+which skips `hidden_or_backup_file`), a folder and a dangling link (`unit_load_dropin` ignores
+the failed `config_parse`, which returns 0 for `ENOENT`), and a link to `/dev/null`, the
+documented way to mask a drop-in (`systemd.unit(5)`). `systemdDropIns` leaves those out. A
+drop-in that changes the command or sets another `Exec*=`, and one that is unreadable or
+another kind of non-regular file (links are followed), makes ownership unknown; termp may be
+unable to read what the user's systemd can. The
 refusal names each such file and says to remove it or run `termp autostart uninstall --force`,
-because `install --force` leaves drop-ins in place. `linuxRefusal` also gives `Disable` and
-`Enable`, which have no `--force`, full commands that do. No action changes a drop-in; an
-uninstall that leaves any behind names them in `State.Message`, which the CLI prints.
+because `install --force` leaves drop-ins in place (`linuxRefusal`); every other Linux
+refusal has the wording macOS and Windows use. No action changes a drop-in; a forced
+uninstall that leaves any behind names them in `State.Message`, which the CLI prints. An
+unforced one stays silent, as it was for an owned unit before #830.
 Drop-ins elsewhere
 (`/etc/systemd/user`, `/run`, `/usr/lib`, `~/.local/share/systemd/user`, `service.d/`) are not
 seen; `systemctl --user cat` would show them but needs a live user manager, and is not called.

@@ -286,17 +286,24 @@ func (s windowsService) Enable() (State, error) {
 }
 
 func (s windowsService) Status() State {
-	return s.StatusContext(context.Background())
+	return s.status(context.Background(), false)
 }
 
-func (s windowsService) StatusContext(ctx context.Context) State {
+// status reports a task that is not provably termp's own as off unless live is set.
+func (s windowsService) status(ctx context.Context, live bool) State {
+	state := s.query(ctx)
+	if state.ForeignTask && !live {
+		state.Loaded, state.Enabled = "false", "false"
+	}
+	return state
+}
+
+func (s windowsService) query(ctx context.Context) State {
 	state := State{Supported: true, Path: TaskName, Loaded: "unknown", Enabled: "unknown"}
 	exists, err := s.taskExists(ctx)
 	if err != nil {
-		state.Installed = false
-		state.Loaded = "false"
-		state.Enabled = "false"
 		state.ForeignTask = true
+		state.Unchecked = true
 		state.Message = fmt.Sprintf(
 			"scheduled task %s ownership could not be verified because the schtasks query failed: %v",
 			TaskName, err,
@@ -310,17 +317,14 @@ func (s windowsService) StatusContext(ctx context.Context) State {
 	}
 	out, err := runStatusCommand(ctx, s.runner, "schtasks", "/Query", "/TN", TaskName, "/XML")
 	if err != nil {
-		state.Installed = false
-		state.Loaded = "false"
-		state.Enabled = "false"
 		state.ForeignTask = true
+		state.Unchecked = true
 		state.Message = fmt.Sprintf(
 			"scheduled task %s ownership could not be verified because the schtasks query failed: %v: %s",
 			TaskName, err, strings.TrimSpace(string(out)),
 		)
 		return state
 	}
-	state.Installed = true
 	var task struct {
 		XMLName xml.Name `xml:"Task"`
 		Actions struct {
@@ -333,35 +337,10 @@ func (s windowsService) StatusContext(ctx context.Context) State {
 		} `xml:"Settings"`
 	}
 	if err := unmarshalTaskXML(out, &task); err != nil {
-		state.Installed = false
-		state.Loaded = "false"
-		state.Enabled = "false"
 		state.ForeignTask = true
 		state.Message = fmt.Sprintf(
 			"scheduled task %s ownership could not be verified because schtasks returned invalid XML: %v",
 			TaskName, err,
-		)
-		return state
-	}
-	if s.executable == "" {
-		state.Installed = false
-		state.Loaded = "false"
-		state.Enabled = "false"
-		state.ForeignTask = true
-		state.Message = fmt.Sprintf(
-			"scheduled task %s ownership could not be verified because the running termp executable could not be resolved",
-			TaskName,
-		)
-		return state
-	}
-	if !ownsWindowsTaskCommand(task.Actions.Exec.Command, s.executable) {
-		state.Installed = false
-		state.Loaded = "false"
-		state.Enabled = "false"
-		state.ForeignTask = true
-		state.Message = fmt.Sprintf(
-			"scheduled task %s belongs to a different installation: targets %q, running executable is %q",
-			TaskName, task.Actions.Exec.Command, s.executable,
 		)
 		return state
 	}
@@ -375,6 +354,23 @@ func (s windowsService) StatusContext(ctx context.Context) State {
 	// runtime status. For autostart, a registered enabled logon task is loaded
 	// in the cross-platform sense: the OS scheduler has it and will launch it.
 	state.Loaded = state.Enabled
+	if s.executable == "" {
+		state.ForeignTask = true
+		state.Message = fmt.Sprintf(
+			"scheduled task %s ownership could not be verified because the running termp executable could not be resolved",
+			TaskName,
+		)
+		return state
+	}
+	if !ownsWindowsTaskCommand(task.Actions.Exec.Command, s.executable) {
+		state.ForeignTask = true
+		state.Message = fmt.Sprintf(
+			"scheduled task %s belongs to a different installation: targets %q, running executable is %q",
+			TaskName, task.Actions.Exec.Command, s.executable,
+		)
+		return state
+	}
+	state.Installed = true
 	return state
 }
 

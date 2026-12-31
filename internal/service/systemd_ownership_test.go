@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -36,7 +38,6 @@ func TestSystemdOwnershipFollowsWhatSystemdRuns(t *testing.T) {
 			"20.conf", "[Service]\nExecStart=\n" + foreign, "10.conf", "[Service]\nExecStart=\n" + own}},
 		{name: "case 5 drop-in adds a hook", content: ownSystemdUnit, dropIns: []string{"a.conf", "[Service]\nExecStartPre=/opt/foreign/hook\n"}},
 		{name: "case 5 drop-in is not modelled", content: ownSystemdUnit, dropIns: []string{"a.conf", ".include /opt/foreign/a.conf\n"}},
-		{name: "case 5 hidden drop-in", content: ownSystemdUnit, dropIns: []string{".a.conf", "[Service]\nNice=5\n"}},
 		{name: "case 5 drop-in redirects a foreign unit to termp", content: "[Service]\n" + foreign, dropIns: []string{"a.conf", "[Service]\nExecStart=\n" + own}},
 		{name: "masked by an empty unit", content: "", dropIns: []string{"a.conf", "[Service]\n" + own}},
 		{name: "case 6 ExecStartPre", content: "[Service]\nExecStartPre=/opt/foreign/hook\n" + own},
@@ -172,43 +173,98 @@ func TestSystemdHarmlessDropInsStayOwned(t *testing.T) {
 	}
 }
 
-func TestSystemdNonRegularDropInsAreUnknown(t *testing.T) {
-	for name, create := range map[string]func(t *testing.T, path string){
-		"folder": func(t *testing.T, path string) {
+// What systemd itself ignores in the drop-in folder must not cost unforced control;
+// a drop-in termp cannot read may still be read by systemd, so it does.
+func TestSystemdDropInsSystemdIgnoresStayOwned(t *testing.T) {
+	const foreign = "[Service]\nExecStart=\nExecStart=/opt/foreign/daemon\n"
+	link := func(target string) func(*testing.T, string) {
+		return func(t *testing.T, path string) {
+			requireSymlink(t)
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	file := func(t *testing.T, path string) {
+		if err := os.WriteFile(path, []byte(foreign), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dropIn := range []struct {
+		name, file string
+		create     func(t *testing.T, path string)
+		ignored    bool
+	}{
+		{"hidden file", ".a.conf", file, true},
+		{"folder", "a.conf", func(t *testing.T, path string) {
 			if err := os.Mkdir(path, 0o755); err != nil {
 				t.Fatal(err)
 			}
-		},
-		"dangling link": func(t *testing.T, path string) {
-			requireSymlink(t)
-			if err := os.Symlink(path+".missing", path); err != nil {
-				t.Fatal(err)
+		}, true},
+		{"dangling link", "a.conf", link("missing.conf"), true},
+		{"link to the null device", "a.conf", func(t *testing.T, path string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("masking a drop-in with /dev/null needs a Unix host")
 			}
-		},
-		"unreadable": func(t *testing.T, path string) {
-			if err := os.WriteFile(path, []byte("[Service]\nNice=5\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			link(os.DevNull)(t, path)
+		}, true},
+		{"link to a file", "a.conf", func(t *testing.T, path string) {
+			file(t, path+".target")
+			link(path+".target")(t, path)
+		}, false},
+		{"unreadable", "a.conf", func(t *testing.T, path string) {
+			file(t, path)
 			makeUnreadable(t, path)
-		},
+		}, false},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(dropIn.name, func(t *testing.T) {
 			path := writeDefinition(t, "linux", ownSystemdUnit)
 			if err := os.Mkdir(path+".d", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			dropIn := filepath.Join(path+".d", "a.conf")
-			create(t, dropIn)
-			state := (Manager{GOOS: "linux", Runner: &recordingRunner{}, Executable: systemdTestExe}).Status()
-			if !state.ForeignTask || !strings.Contains(state.Message, dropIn) {
-				t.Errorf("Status() = %+v, want unknown ownership naming %s", state, dropIn)
+			entry := filepath.Join(path+".d", dropIn.file)
+			dropIn.create(t, entry)
+			manager := Manager{GOOS: "linux", Runner: activeSystemdRunner(), Executable: systemdTestExe}
+			state := manager.Status()
+			if !dropIn.ignored {
+				if !state.ForeignTask || !strings.Contains(state.Message, entry) {
+					t.Errorf("Status() = %+v, want unknown ownership naming %s", state, entry)
+				}
+				return
+			}
+			if !state.Installed || state.ForeignTask || state.Message != "" {
+				t.Fatalf("Status() = %+v, want an owned unit", state)
+			}
+			if _, err := manager.Uninstall(false); err != nil {
+				t.Errorf("Uninstall() error = %v, want no --force needed", err)
+			}
+			if _, err := os.Lstat(entry); err != nil {
+				t.Errorf("drop-in folder entry was touched: %v", err)
 			}
 		})
 	}
 }
 
+// #830: a unit that is not provably termp's own must not read as off while systemd
+// runs it. Only the status that is shown asks; a refused action still runs nothing.
+func TestSystemdStatusShowsLiveStateOfUnverifiedUnit(t *testing.T) {
+	writeDefinition(t, "linux", ownSystemdUnit+"[Service]\nExecStartPre=/opt/foreign/hook\n")
+	runner := activeSystemdRunner()
+	manager := Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}
+
+	state := manager.StatusContext(context.Background())
+	if state.Installed || !state.ForeignTask || state.Enabled != "enabled" || state.Loaded != "active" ||
+		!strings.Contains(state.Message, "ExecStartPre") {
+		t.Errorf("StatusContext() = %+v, want an unverified unit that is enabled and active", state)
+	}
+	runner.calls = nil
+	if _, err := manager.Disable(); err == nil || len(runner.calls) != 0 {
+		t.Errorf("Disable() error = %v, systemctl calls = %q; want a refusal that runs nothing", err, runner.calls)
+	}
+}
+
 // The advice has to work: --force on install leaves a drop-in in place, and
-// disable and enable have no --force.
+// disable and enable have no --force, so they name the commands that do.
 func TestSystemdRefusalAdviceWorks(t *testing.T) {
 	const hook = "[Service]\nExecStartPre=/opt/foreign/hook\n"
 	for name, run := range unforcedActions {
@@ -235,8 +291,8 @@ func TestSystemdRefusalAdviceWorks(t *testing.T) {
 			writeDefinition(t, "linux", ownSystemdUnit+hook)
 			manager := Manager{GOOS: "linux", Runner: activeSystemdRunner(), Executable: systemdTestExe}
 			_, err := unforcedActions[name](manager)
-			if err == nil || !strings.HasSuffix(err.Error(), "run `termp autostart install --force` to take it over or `termp autostart uninstall --force` to remove it") {
-				t.Fatalf("error = %v, want full commands that accept --force", err)
+			if err == nil || !strings.HasSuffix(err.Error(), "re-run autostart install or uninstall with --force to take it over") {
+				t.Fatalf("error = %v, want it to name the commands that accept --force", err)
 			}
 			if _, err := manager.Install(systemdTestExe, true); err != nil {
 				t.Fatal(err)

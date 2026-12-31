@@ -255,6 +255,17 @@ func uninstallAutostart(force, stopAfter bool) error {
 	return nil
 }
 
+// autostartRemovalRefusal returns the refusal an unforced removal would end in,
+// or nil. The service layer refuses before it changes anything.
+func autostartRemovalRefusal() error {
+	manager := newAutostartManager()
+	if !manager.Status().ForeignTask {
+		return nil
+	}
+	_, err := manager.Uninstall(false)
+	return err
+}
+
 func disable(args []string) error {
 	fs := flag.NewFlagSet("disable", flag.ContinueOnError)
 	if err := parseCommandFlags(fs, args); err != nil {

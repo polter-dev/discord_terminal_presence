@@ -592,6 +592,7 @@ type setupServiceManager interface {
 	InstallDefinition(string, bool) (service.State, error)
 	Uninstall(bool) (service.State, error)
 	Status() service.State
+	StatusContext(context.Context) service.State
 }
 
 func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServiceManager, exe tui.SetupExeFunc) tui.SetupModel {
@@ -614,11 +615,26 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 		return installSetupAutostart(manager, path, currentDaemonPID() > 0)
 	}
 	uninstallAutostart := func() error {
-		_, err := manager.Uninstall(false)
-		return err
+		state, err := manager.Uninstall(false)
+		if err != nil && state.ForeignTask {
+			// Setup saves start_at_login = false here, so say what is still true (#830).
+			ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+			defer cancel()
+			left := "was not removed"
+			switch live := manager.StatusContext(ctx); {
+			case live.Unchecked:
+				left = "could not be checked, so it was left as it is"
+			case serviceWillRelaunch(live):
+				left = "is still on and was not removed"
+			case serviceRelaunchUnknown(live):
+				left = "may still be on and was not removed"
+			}
+			err = fmt.Errorf("start at login %s: %w", left, err)
+		}
+		return setupLeavesAutostart(state, err)
 	}
 	autostartInstalled := func() (bool, error) {
-		// A definition termp cannot verify still counts, so removing it is refused out loud (#830).
+		// A definition termp cannot verify still counts, so setup never calls it "already disabled" (#830).
 		state := manager.Status()
 		return state.Installed || state.ForeignTask, nil
 	}
@@ -642,7 +658,16 @@ func installSetupAutostart(manager setupServiceManager, path string, daemonRunni
 	if daemonRunning {
 		install = manager.InstallDefinition
 	}
-	_, err := install(path, false)
+	return setupLeavesAutostart(install(path, false))
+}
+
+// setupLeavesAutostart turns the service layer's refusal to touch a definition that
+// is not provably termp's own into setup's warning, so setup leaves that definition
+// alone and still saves the other choices (#830). The refusal comes before any change.
+func setupLeavesAutostart(state service.State, err error) error {
+	if err != nil && state.ForeignTask {
+		return tui.SetupSkipAutostartError{Err: err}
+	}
 	return err
 }
 
@@ -1804,15 +1829,16 @@ var commandSignalTermpProcessAtPath = signalTermpProcessAtPath
 
 func printStopSuccess(pid int, state service.State) {
 	fmt.Printf("stopped (pid %d)\n", pid)
-	if serviceWillRelaunch(state) {
-		fmt.Println("Autostart is on — run \"termp autostart disable\" to pause it (or \"termp autostart uninstall\" to remove autostart, not the binary).")
-		return
-	}
-	if state.ForeignTask {
+	switch {
+	case !serviceMayRelaunch(state):
+	case state.Unchecked:
+		// Nothing is known to exist, so no command that removes it is offered (#830).
+		fmt.Println("Autostart could not be checked, so the daemon may start again if autostart is on; run \"termp autostart status\" to see why.")
+	case state.ForeignTask:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")
-		return
-	}
-	if serviceRelaunchUnknown(state) {
+	case serviceWillRelaunch(state):
+		fmt.Println("Autostart is on — run \"termp autostart disable\" to pause it (or \"termp autostart uninstall\" to remove autostart, not the binary).")
+	default:
 		fmt.Println("Autostart is installed but its state could not be read, so the daemon may start again; run \"termp autostart disable\" to be sure it stays stopped.")
 	}
 }
@@ -1821,9 +1847,9 @@ func printStopSuccess(pid int, state service.State) {
 // including the case where the bounded service-manager probe never returned a
 // definite answer. It is the tolerance used while stopping, so an indeterminate
 // probe does not turn an observed relaunch into a bookkeeping error. A definition
-// that is not verified as termp's own may bring it back too (#830).
+// that is not verified as termp's own brings the daemon back just the same (#830).
 func serviceMayRelaunch(state service.State) bool {
-	return serviceWillRelaunch(state) || serviceRelaunchUnknown(state) || state.ForeignTask
+	return serviceWillRelaunch(state) || serviceRelaunchUnknown(state)
 }
 
 // serviceRelaunchUnknown reports whether the service manager left the autostart
@@ -1832,7 +1858,7 @@ func serviceMayRelaunch(state service.State) bool {
 // was bounded. An explicitly disabled or uninstalled service is still a definite
 // "will not relaunch", so only the installed, not-disabled case is uncertain.
 func serviceRelaunchUnknown(state service.State) bool {
-	if !state.Installed || serviceWillRelaunch(state) {
+	if !state.Installed && !state.ForeignTask || serviceWillRelaunch(state) {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(state.Enabled)) {
@@ -1843,7 +1869,7 @@ func serviceRelaunchUnknown(state service.State) bool {
 }
 
 func serviceWillRelaunch(state service.State) bool {
-	if !state.Installed {
+	if !state.Installed && !state.ForeignTask {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(state.Enabled)) {
@@ -1926,6 +1952,8 @@ func status(args []string) error {
 		publicationAt:       publicationAt,
 		serviceSupported:    serviceState.Supported,
 		serviceInstalled:    serviceState.Installed,
+		serviceUnverified:   serviceState.ForeignTask,
+		serviceUnchecked:    serviceState.Unchecked,
 		serviceLoaded:       serviceState.Loaded,
 		serviceEnabled:      serviceState.Enabled,
 		servicePath:         serviceState.Path,
@@ -2395,6 +2423,8 @@ type statusInfo struct {
 	publicationAt       time.Time
 	serviceSupported    bool
 	serviceInstalled    bool
+	serviceUnverified   bool // a definition exists that is not provably termp's own
+	serviceUnchecked    bool // the service manager could not be asked
 	serviceLoaded       string
 	serviceEnabled      string
 	servicePath         string
@@ -2410,9 +2440,17 @@ type statusInfo struct {
 }
 
 func formatStatus(info statusInfo) string {
+	installed := yesNo(info.serviceInstalled)
+	switch {
+	case info.serviceUnchecked:
+		installed = "unknown"
+	case info.serviceUnverified:
+		// Never "no" for a definition that may be starting termp at login (#830).
+		installed = "yes, but not verified as this installation's (termp leaves it alone without --force)"
+	}
 	autostart := []outputField{
 		{label: "Supported", value: yesNo(info.serviceSupported)},
-		{label: "Installed", value: yesNo(info.serviceInstalled)},
+		{label: "Installed", value: installed},
 		{label: "Loaded", value: humanizeState(info.serviceLoaded)},
 		{label: "Enabled", value: humanizeState(info.serviceEnabled)},
 	}
