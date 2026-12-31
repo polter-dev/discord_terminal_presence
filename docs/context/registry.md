@@ -34,7 +34,8 @@ per runtime, the flags that take a separate value (`-r module`, skipped with the
 the flags that mean there is no script (`-e code`, so nothing after them is a surface). An
 unlisted flag is taken to stand alone, so a missing value-taking flag would promote its value
 to entrypoint: add it to the table. Flags whose value is ambiguous end the search, because a
-miss is better than a false presence. Bun's `--config` is one, unless `=` attaches the value.
+miss is better than a false presence. Bun's `-c`/`--config` is one, unless `=` attaches the value
+(`-c=file` since #891, also at the end of a bundle, as in `-bc=file`).
 A script or module can be attached to its flag (`python -maider`, `php -f/x/tool`, #692;
 `php --file=/x/tool`, #741), so `entrypoint` returns the text as well as the argv index.
 Node and Bun share a table with two

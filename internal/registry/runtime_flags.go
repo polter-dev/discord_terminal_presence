@@ -26,7 +26,8 @@ type runtimeFlags struct {
 	shortScript               string // the rest of the argument, or the next one, is the script or module
 	longValue, longNoScript   []string
 	longScript                string
-	longOptional              string // optional value: ends the search unless attached
+	shortOptional             string // optional value: ends the search unless = attaches it
+	longOptional              string // the same, for a long flag
 	v8Flags                   bool   // -word is one V8 flag, not bundled letters
 }
 
@@ -34,9 +35,9 @@ var (
 	// Node and Bun share a list, apart from what nodeFlags adds: any other flag
 	// only one of them knows is an error in the other. From Node 22's option
 	// table and Bun's Arguments.rs. -c only checks syntax in Node and has an
-	// optional value in Bun, so it ends the search.
+	// optional value in Bun, so without = it ends the search in both.
 	bunFlags = runtimeFlags{
-		shortValue: "rCdlFu", shortNoScript: "epc",
+		shortValue: "rCdlFu", shortNoScript: "ep", shortOptional: "c",
 		longValue: strings.Fields(`
 			--allow-fs-read --allow-fs-write --build-snapshot-config --conditions
 			--console-depth --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cwd
@@ -174,7 +175,8 @@ func (f runtimeFlags) entrypoint(argv []string) (string, int) {
 			switch {
 			case strings.ContainsRune("=.:/", letter): // attached value, as in -R=path
 				break letters
-			case strings.ContainsRune(f.shortNoScript, letter):
+			case strings.ContainsRune(f.shortNoScript, letter),
+				strings.ContainsRune(f.shortOptional, letter) && !strings.HasPrefix(arg[j+2:], "="):
 				return "", 0
 			case strings.ContainsRune(f.shortScript, letter):
 				if last {

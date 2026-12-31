@@ -140,8 +140,9 @@ detections across an exclude flip and a reload. `no_match_key_test.go` pins the 
 (#672): identities sharing a `noMatchKey` must get the same `MatchProcess` answer, and the
 `python -m <tool> <subcommand>`, empty-argv `Cmdline` and argv-length forms that answer
 differently must get different keys. `TestNoMatchKeyDecidesTheMatch` checks the same rule over
-about 42,000 generated identities, including whitespace-only arguments, and fails if any input
-leaves the key. If the matcher starts to read something new, add it to the key and to that generator.
+about 53,000 generated identities, including whitespace-only arguments and Bun flags with an attached
+value, and fails if any input leaves the key. If the matcher starts to read something new, add it
+to the key and to that generator.
 The memo outlives the scan, so a truncated field in a key must not share memory with the
 full command line: `BoundIdentityField` copies it (#730). `identity_retention_test.go`
 measures this with real processes on macOS and Linux. The full `Argv` and the joined

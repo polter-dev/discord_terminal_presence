@@ -110,6 +110,16 @@ func TestMatchProcessRuntimeFlagForms(t *testing.T) {
 		{[]string{"bun", "--config=/x/omp", "/srv/app.ts"}, ""},
 		{[]string{"bun", "--config", "/home/me/.bun/bin/omp"}, ""},
 
+		// So does its short form (#891), which -b can precede in a bundle.
+		{[]string{"bun", "-c=bunfig.toml", "/home/me/.bun/bin/omp"}, "oh-my-pi"},
+		{[]string{"bun", "-bc=bunfig.toml", "/home/me/.bun/bin/omp"}, "oh-my-pi"},
+		{[]string{"bun", "-c=/x/omp", "/srv/app.ts"}, ""},
+		{[]string{"bun", "-c=claude", "x", "other"}, ""},
+		{[]string{"bun", "-c=bunfig.toml", "-e", "1", "/home/me/.bun/bin/omp"}, ""},
+		{[]string{"bun", "-c", "bunfig.toml", "/home/me/.bun/bin/omp"}, ""},
+		{[]string{"bun", "-c", "/home/me/.bun/bin/omp"}, ""},
+		{[]string{"bun", "-e=1", "/home/me/.bun/bin/omp"}, ""},
+
 		// Node only parses the script. Bun type checks it, then runs it.
 		{[]string{"bun", "--check", "/opt/homebrew/bin/gemini"}, "gemini-cli"},
 		{[]string{"node", "--check", "/opt/homebrew/bin/gemini"}, ""},
