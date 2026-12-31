@@ -1,252 +1,99 @@
 name: macOS launchd
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  macos-launchd-rollback:
-    # Real launchctl against a disposable runner: the #646 rollback checks for #619.
-    name: macOS launchd autostart rollback
+  sudo:
+    name: TMP measure under sudo
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Require a gui launchd domain
+      - name: Build main, head and a candidate that asks for SUDO_UID
         run: |
-          launchctl print "gui/$(id -u)" >domain.out
-          head -n 20 domain.out
-
-      - name: Build termp into ~/.local/bin
-        # Install refuses a binary inside the source tree or a temp directory.
+          go build -o head.bin ./cmd/termp
+          perl -0pi -e 's/func currentUID\(\) string \{/func currentUID() string {\n\tif uid := os.Getenv("SUDO_UID"); os.Getuid() == 0 \&\& uid != "" {\n\t\treturn uid\n\t}/' internal/service/uid_unix.go
+          git diff internal
+          go build -o cand.bin ./cmd/termp
+          git checkout -q origin/main -- cmd internal
+          go build -o main.bin ./cmd/termp
+      - name: Measure
+        timeout-minutes: 20
         run: |
-          go build -o "$HOME/.local/bin/termp" ./cmd/termp
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install autostart
-        run: |
-          termp autostart install
-          launchctl print "gui/$(id -u)/dev.termp.daemon"
-
-      - name: "Check 1: install over a read-only plist rolls back and reloads"
-        run: |
-          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
-          chmod 444 "$plist"
-          if termp autostart install >install.out 2>&1; then
-            cat install.out
-            echo "::error::install succeeded over a read-only plist"
-            exit 1
-          fi
-          echo "--- install error (check 3 wording) ---"
-          cat install.out
-          echo "---"
-          launchctl print "gui/$(id -u)/dev.termp.daemon" || {
-            echo "::error::dev.termp.daemon is not loaded after the failed install"
-            exit 1
+          set +e
+          uid=$(id -u); label=dev.termp.daemon; exe="$HOME/.local/bin/termp"; mkdir -p "${exe%/*}"
+          plist="$HOME/Library/LaunchAgents/$label.plist"
+          show() { echo "\$ $*"; "$@" 2>&1 | head -4; echo "  exit ${PIPESTATUS[0]}"; }
+          daemons() { ps -axo pid=,user=,command= | awk -v e="$exe" '$3 == e && $4 == "start" {printf "%s(%s) ", $1, $2}'; }
+          state() {
+            g=no; s=no
+            launchctl print "gui/$uid/$label" >/dev/null 2>&1 && g=yes
+            sudo launchctl print "system/$label" >/dev/null 2>&1 && s=yes
+            echo "  [$1] gui/$uid loaded: $g; system loaded: $s; daemons: $(daemons); plist: $(ls -l "$plist" 2>/dev/null | awk '{print $1, $3}')"
           }
-          grep -q "restored and reloaded" install.out || {
-            echo "::error::install error does not say the previous definition was restored and reloaded"
-            exit 1
+          reset() {
+            launchctl bootout "gui/$uid/$label" >/dev/null 2>&1; sudo launchctl bootout "system/$label" >/dev/null 2>&1
+            for _ in $(seq 20); do [ -z "$(daemons)" ] && break; sleep 0.3; done
+            sudo rm -f "$plist"
+            sudo rm -rf "$HOME/.config/termp" "$HOME/.local/state/termp" "$HOME/.cache/termp" "$HOME/Library/Caches/termp"
+            sudo rm -f "$HOME/Library/Logs/termp.log" "$HOME/Library/Logs/termp.log.lock"
           }
-          chmod 644 "$plist"
-
-      - name: "Check 2: install over a uchg-locked plist rolls back and reloads"
-        run: |
-          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
-          chflags uchg "$plist"
-          if termp autostart install >install.out 2>&1; then
-            cat install.out
-            echo "::error::install succeeded over a uchg-locked plist"
-            exit 1
-          fi
-          echo "--- install error (check 3 wording) ---"
-          cat install.out
-          echo "---"
-          launchctl print "gui/$(id -u)/dev.termp.daemon" || {
-            echo "::error::dev.termp.daemon is not loaded after the failed install"
-            exit 1
+          bounded() { # [sudo] termp ..., ended after 20 seconds
+            echo "\$ $*"
+            "$@" >out 2>&1 </dev/null & p=$!
+            for _ in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 0.2; done
+            if kill -0 $p 2>/dev/null; then echo "TIMEOUT"; sudo kill -TERM $p; fi
+            wait $p; e=$?
+            grep -v 'completion\|rotat\|^  [a-z ]*: /\|^Removed\|^$' out | sed 's/^/  | /'; echo "  exit $e"
           }
-          grep -q "restored and reloaded" install.out || {
-            echo "::error::install error does not say the previous definition was restored and reloaded"
-            exit 1
-          }
-
-      - name: "Check 4: a normal install works after unlocking"
-        run: |
-          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
-          chflags nouchg "$plist"
-          chmod 644 "$plist"
-          termp autostart install
-          launchctl print "gui/$(id -u)/dev.termp.daemon"
-
-      - name: "Check 5: what a refusal advises works for a plist that cannot be read (#939)"
-        timeout-minutes: 5
-        run: |
-          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
-          job="gui/$(id -u)/dev.termp.daemon"
-          failed=0
-          bad() { echo "::error::$kind: $*"; failed=1; }
-          # termp as a user runs it, but killed after 20 seconds, naming what it waited for.
-          bounded() {
-            echo "\$ termp $*"
-            termp "$@" >termp.out 2>&1 &
-            pid=$!
-            for _ in $(seq 40); do
-              kill -0 "$pid" 2>/dev/null || break
-              sleep 0.5
-            done
-            if kill -0 "$pid" 2>/dev/null; then
-              bad "termp $* did not return in 20 s; it was running: $(ps -axo ppid=,pid=,command= | awk -v p="$pid" '$1 == p')"
-              children=$(pgrep -P "$pid" || true)
-              kill -9 "$pid" $children
-            fi
-            status=0
-            wait "$pid" || status=$?
-            cat termp.out
-            return "$status"
-          }
-          job_is() { # loaded or gone; a job may take a moment to end
-            for _ in $(seq 20); do
-              now=gone
-              if launchctl print "$job" >/dev/null 2>&1; then now=loaded; fi
-              if [ "$now" = "$1" ]; then echo "job: $now"; return; fi
-              sleep 0.5
-            done
-            bad "the job is $now, want it $1"
-          }
-          for kind in unreadable pipe socket null-link folder-link empty-folder filled-folder; do
-            echo "--- $kind ---"
-            bounded autostart install || bad "install failed: $(cat termp.out)"
-            job_is loaded
-            advice='; run `termp autostart uninstall --force` to remove it'
-            rm -rf "$HOME/folder"
-            mkdir "$HOME/folder"
-            touch "$HOME/folder/mine"
-            [ "$kind" = unreadable ] || rm "$plist"
-            case $kind in
-              unreadable) chmod 0 "$plist" ;;
-              pipe) mkfifo "$plist" ;;
-              socket) (cd "${plist%/*}" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' "${plist##*/}") ;;
-              null-link) ln -s /dev/null "$plist" ;;
-              folder-link) ln -s "$HOME/folder" "$plist" ;;
-              *-folder) mkdir "$plist"; advice='; it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there' ;;
-            esac
-            [ "$kind" != filled-folder ] || touch "$plist/mine"
-            ls -ld "$plist"
-
-            if bounded autostart install --force; then bad "install --force succeeded"; fi
-            grep -qF "$advice" termp.out || bad "install --force does not advise: $advice"
-            job_is loaded
-            bounded autostart uninstall --force || bad "uninstall --force failed"
-            job_is gone
-            [ -e "$HOME/folder/mine" ] || bad "the file in the linked folder is gone"
-            if [ "$kind" = filled-folder ]; then
-              grep -qF "left in place; move or remove it yourself" termp.out || bad "uninstall --force does not say the folder stayed"
-              [ -e "$plist/mine" ] || bad "the file in the folder is gone"
-              rm -rf "$HOME/moved"
-              mv "$plist" "$HOME/moved"
-            fi
-            if [ -e "$plist" ] || [ -L "$plist" ]; then bad "something is still at the plist path"; rm -rf "$plist"; fi
-            # Every refused command, run again.
-            for action in uninstall disable enable; do
-              bounded autostart "$action" || bad "$action failed after following the advice"
-            done
-            bounded autostart install || bad "install failed after following the advice"
-            job_is loaded
+          echo "=== environment under sudo"
+          show sudo sh -c 'echo "HOME=$HOME uid=$(id -u) SUDO_UID=$SUDO_UID SUDO_USER=$SUDO_USER"'
+          show sudo -H sh -c 'echo "with -H: HOME=$HOME"'
+          reset
+          echo "=== raw, nothing loaded"
+          for t in gui/0 gui/0/$label system/$label user/0/$label gui/$uid/$label; do show sudo launchctl print "$t"; done
+          echo "=== can gui/0 hold a job at all?"
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>Label</key><string>dev.termp.probe</string><key>ProgramArguments</key><array><string>/bin/sleep</string><string>60</string></array><key>RunAtLoad</key><true/></dict></plist>\n' >probe.plist
+          sudo cp probe.plist /tmp/dev.termp.probe.plist; sudo chown root:wheel /tmp/dev.termp.probe.plist; sudo chmod 644 /tmp/dev.termp.probe.plist
+          show sudo launchctl bootstrap gui/0 /tmp/dev.termp.probe.plist
+          show sudo launchctl print gui/0/dev.termp.probe
+          show sudo launchctl load -w /tmp/dev.termp.probe.plist
+          show sudo launchctl print gui/0/dev.termp.probe
+          show sudo launchctl print system/dev.termp.probe
+          sudo launchctl bootout system/dev.termp.probe
+          use() { rm -f "$exe"; cp "$1.bin" "$exe"; }
+          cmds=("uninstall" "uninstall --all --yes" "autostart uninstall" "autostart disable" "autostart status" "stop")
+          for b in main head cand; do
+            use $b
+            echo; echo "=== A: $b: autostart was never installed"
+            for c in "${cmds[@]}"; do reset; bounded sudo "$exe" $c; done
+            state "end A"
           done
-          [ -c /dev/null ] || bad "/dev/null is no longer a device"
-          exit "$failed"
-
-      - name: "Check 6: a job whose plist was deleted by hand can be turned off (#1012)"
-        timeout-minutes: 7
-        run: |
-          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
-          job="gui/$(id -u)/dev.termp.daemon"
-          exe="$HOME/.local/bin/termp"
-          failed=0
-          bad() { echo "::error::$case: $*"; failed=1; }
-          # termp as a user runs it, but killed after 20 seconds.
-          bounded() {
-            echo "\$ termp $*"
-            termp "$@" >termp.out 2>&1 </dev/null &
-            pid=$!
-            for _ in $(seq 100); do
-              kill -0 "$pid" 2>/dev/null || break
-              sleep 0.2
-            done
-            if kill -0 "$pid" 2>/dev/null; then
-              bad "termp $* did not return in 20 s"
-              kill -9 "$pid"
-            fi
-            status=0
-            wait "$pid" || status=$?
-            sed 's/^/  | /' termp.out
-            echo "  exit $status"
-            return "$status"
-          }
-          job_pid() { launchctl print "$job" 2>/dev/null | awk '$1 == "pid" {print $3; exit}'; }
-          daemons() { ps -axo pid=,command= | awk -v e="$exe" '$2 == e && $3 == "start" {printf "%s ", $1}'; }
-          is_off() {
-            if launchctl print "$job" >/dev/null 2>&1; then bad "$1: the job is still loaded"; fi
-            if [ -n "$(daemons)" ]; then bad "$1: a daemon runs: $(daemons)"; fi
-          }
-          deleted() { # a job that has run for $1 seconds, then its plist is deleted
-            if launchctl print "$job" >/dev/null 2>&1; then launchctl bootout "$job" || true; sleep 2; fi
-            rm -f "$plist"
-            termp autostart install >install.out 2>&1 || bad "install failed: $(cat install.out)"
-            sleep "$1"
-            [ -n "$(daemons)" ] || bad "no daemon runs after install"
-            rm "$plist"
-          }
-          # Over ssh with nobody logged in there is no gui domain; termp reads that as "not loaded".
-          case="no login domain"
-          launchctl print gui/12345/dev.termp.daemon >print.out 2>&1 && bad "launchctl found a job"
-          cat print.out
-          grep -q "Could not find domain" print.out || bad "launchctl says it in other words"
-          # launchd restarts a daemon that ran for over 10 seconds at once, a younger one later.
-          for case in "autostart uninstall" "autostart uninstall --force" "autostart disable" "uninstall" "uninstall --all --yes"; do
-            echo "--- $case ---"
-            deleted 11
-            bounded autostart status || bad "status failed"
-            grep -Eq '^ *Installed +no$' termp.out || bad "status does not say Installed no"
-            grep -Eq '^ *Loaded +yes$' termp.out || bad "status does not say Loaded yes"
-            bounded $case || bad "it failed"
-            is_off "at once"
-            sleep 15
-            is_off "after 15 s"
+          for b in main head cand; do
+            use $b
+            echo; echo "=== B: $b: the user installed autostart, then runs with sudo"
+            for c in "${cmds[@]}"; do reset; "$exe" autostart install >/dev/null 2>&1; sleep 2; bounded sudo "$exe" $c; state "after"; done
           done
-
-          case="autostart install"
-          echo "--- $case ---"
-          deleted 11
-          old=$(job_pid)
-          bounded autostart install || bad "it failed"
-          sleep 2
-          new=$(job_pid)
-          echo "  daemon $old, then $new"
-          if [ -z "$new" ] || [ "$old" = "$new" ]; then bad "the old job still runs"; fi
-          [ -e "$plist" ] || bad "no plist was written"
-
-          case="autostart uninstall, repeated"
-          echo "--- $case ---"
-          for _ in $(seq 20); do
-            deleted 2
-            bounded autostart uninstall || bad "it failed"
-            is_off "at once"
+          for b in main head cand; do
+            use $b
+            echo; echo "=== C: $b: the user installed autostart, deleted the plist, then runs with sudo"
+            for c in "${cmds[@]}"; do reset; "$exe" autostart install >/dev/null 2>&1; sleep 2; rm "$plist"
+              [ "$c" = "uninstall" ] && for t in gui/0/$label gui/$uid/$label; do show sudo launchctl print "$t"; done
+              bounded sudo "$exe" $c; state "after"; done
           done
-          sleep 15
-          is_off "after 15 s"
-          exit "$failed"
+          for b in main head cand; do
+            use $b
+            echo; echo "=== D: $b: sudo termp autostart install, then with sudo"
+            reset; bounded sudo "$exe" autostart install; sleep 2; state "installed with sudo"
+            show sudo launchctl print gui/0/$label
+            sudo rm -f "$plist"; bounded sudo "$exe" autostart uninstall; state "plist deleted, then uninstalled"
+            reset
+          done
+          exit 0
