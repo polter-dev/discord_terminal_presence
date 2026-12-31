@@ -69,6 +69,9 @@ also skip reactivation when the failed replacement could not be stopped, matchin
 Windows guard, because the OS may still be running it. When macOS rollback cannot unload
 a replacement it installed over nothing, the definition is kept and the error says so,
 matching `Uninstall`, so the job can still be booted out on a retry (#539).
+macOS and Linux `Uninstall` treat a definition path below something that is not a folder
+(`ENOTDIR`, for example `XDG_CONFIG_HOME` set to a regular file) as not installed, like a missing
+one (#886). Every other `os.Stat` error is still returned.
 macOS is the only platform whose activating install unloads the running job before writing
 the new definition (Linux writes the unit before touching systemd; Windows creates the task
 before running it). The plist is now built before that unload, so a build failure leaves the

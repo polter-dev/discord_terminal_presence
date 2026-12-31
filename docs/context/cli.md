@@ -272,6 +272,16 @@ nor the binary command is printed after it. A second run finishes the job
 autostart still ends the run before any file is deleted. `termp completion uninstall` also
 prints what it removed before it returns an error.
 
+A location that is not a folder, or lies below something that is not one (`XDG_CONFIG_HOME` set
+to a regular file, a pipe or a link to a file), holds nothing of termp's: full uninstall treats
+it like a missing folder, never touches what is there, and exits 0 (#886,
+`TestUninstallAllTreatsNotAFolderAsClean`). The check is `errors.Is(err, syscall.ENOTDIR)`; on
+Windows that constant is "path not found", which `os.ErrNotExist` already matches. It is needed
+in the file removal, in `stopDaemonAndPublisher` (the PID file is below `XDG_RUNTIME_DIR` or the
+cache folder; a daemon found through `discord.json` is still stopped, and `termp stop` says "daemon
+is not running") and in the service `Uninstall` (the systemd unit is below `XDG_CONFIG_HOME`).
+Permission errors, link loops and every other failure still end in exit 1.
+
 Automatic updates are asynchronous and non-interactive; the no-sudo rule is absolute for
 them (an unattended update must never invoke `sudo`), so the destination-writability
 preflight below is narrowly fail-*closed*, not fail-open. Unix generic installs preflight

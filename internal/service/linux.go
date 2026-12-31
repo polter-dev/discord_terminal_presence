@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 type linuxService struct {
@@ -123,7 +124,7 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true}, err
 	}
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return status, nil
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err

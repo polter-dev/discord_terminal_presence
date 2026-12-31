@@ -3376,7 +3376,7 @@ func stopDaemon(path string, timeout, pollInterval time.Duration, alive func(int
 func stopDaemonAndPublisher(path string, publisher daemonPIDRecord, timeout, pollInterval time.Duration, alive func(int) bool, looksLikeTermp func(int, string) bool, signal func(pid int, expectedPath string, expectedStartTime uint64, startTimeKnown bool) error, sleep func(time.Duration), autostartWillRelaunch bool) (int, error) {
 	record, info, readErr := readPIDIdentity(path)
 	unreadable := errors.Is(readErr, errPIDRecordUnparseable)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) && !unreadable {
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, syscall.ENOTDIR) && !unreadable {
 		return 0, readErr
 	}
 	if unreadable {
