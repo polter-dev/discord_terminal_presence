@@ -92,6 +92,12 @@ func TestRefusalAdviceWorksForDefinitionThatCannotBeReplaced(t *testing.T) {
 			return os.Symlink(path+".target", path)
 		}, uninstallAdvice, false},
 		"pipe": {func(_ *testing.T, path string) error { return syscall.Mkfifo(path, 0o600) }, uninstallAdvice, false},
+		"link to a pipe": {func(_ *testing.T, path string) error {
+			if err := syscall.Mkfifo(path+".target", 0o600); err != nil {
+				return err
+			}
+			return os.Symlink(path+".target", path)
+		}, uninstallAdvice, false},
 		"socket": {func(t *testing.T, path string) error {
 			t.Chdir(filepath.Dir(path)) // a socket's path may have about 100 bytes
 			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Base(path), Net: "unix"})

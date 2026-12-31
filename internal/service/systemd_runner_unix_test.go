@@ -21,6 +21,7 @@ type systemdRunner struct {
 	path    string
 	running bool
 	stuck   bool // the daemon cannot be stopped
+	blocked bool // it was asked with a pipe at path (#1031)
 }
 
 func newSystemdRunner(t *testing.T, version int, path string, running, enabled bool) *systemdRunner {
@@ -63,7 +64,7 @@ func (r *systemdRunner) unreadable() string {
 	case info.Mode()&os.ModeSocket != 0:
 		return "File " + ServiceName + ": No such device or address"
 	case !info.Mode().IsRegular():
-		return "" // the null device; a pipe blocks the real systemd (#1031), which this does not show
+		return "" // the null device; Run answers for a pipe
 	}
 	if file, err := os.Open(r.path); err == nil {
 		_ = file.Close()
@@ -82,6 +83,12 @@ func (r *systemdRunner) Run(name string, args ...string) ([]byte, error) {
 			return []byte(text), nil
 		}
 		return []byte(text), simulatedExitError{code: code}
+	}
+	if info, err := os.Stat(r.path); err == nil && info.Mode()&os.ModeNamedPipe != 0 {
+		r.blocked = true // the real one opens the pipe and answers nobody any more
+	}
+	if r.blocked {
+		return answer(1, "Connection timed out\n")
 	}
 	stop := func() ([]byte, error) {
 		if r.stuck {
@@ -206,7 +213,7 @@ func TestSystemdForcedUninstallFailsWhileServiceIsOn(t *testing.T) {
 	}
 }
 
-// With a pipe at the unit path (#1031) every systemctl call waits 25 seconds for its answer.
+// Each systemctl call to a manager that does not answer takes 25 seconds.
 func TestSystemdForcedUninstallStopsAtSystemdThatDoesNotAnswer(t *testing.T) {
 	path := writeDefinition(t, "linux", releasedUnit("/opt/foreign/daemon"))
 	const disable = "systemctl --user disable --now " + ServiceName
@@ -224,6 +231,41 @@ func TestSystemdForcedUninstallStopsAtSystemdThatDoesNotAnswer(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); err != nil {
 		t.Errorf("definition: %v, want it kept", err)
+	}
+}
+
+// #1031: systemd must not be asked before the pipe is gone. So where turning the service off then
+// fails, the error must not call the definition kept, and must name what still works.
+func TestSystemdForcedUninstallThatFailsSaysThePipeIsGone(t *testing.T) {
+	const disable, isActive = "systemctl --user disable --now " + ServiceName, "systemctl --user is-active " + ServiceName
+	for name, test := range map[string]struct {
+		runner recordingRunner
+		want   string
+	}{
+		"no answer": {recordingRunner{
+			fail: map[string]error{disable: simulatedExitError{code: 1}},
+			out:  map[string]string{disable: "Failed to connect to bus: No medium found\n"},
+		}, "systemctl disable failed; REMOVED: exit status 1: Failed to connect to bus: No medium found"},
+		"daemon cannot be stopped": {recordingRunner{out: map[string]string{isActive: "active\n"}},
+			"autostart could not be turned off; REMOVED: the daemon may still be running "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeDefinition(t, "linux", "")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Mkfifo(path, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			state, err := Manager{GOOS: "linux", Runner: &test.runner, Executable: systemdTestExe}.Uninstall(true)
+			want := strings.Replace(test.want, "REMOVED", path+" was a pipe, not a file, and was removed first; run `termp stop` if the daemon still runs", 1)
+			if err == nil || !strings.HasPrefix(err.Error(), want) || state.Installed {
+				t.Errorf("Uninstall(force) = %+v, %v; want an error that starts with %q", state, err, want)
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Errorf("pipe left behind: %v", err)
+			}
+		})
 	}
 }
 
