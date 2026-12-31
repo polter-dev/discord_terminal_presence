@@ -259,7 +259,16 @@ without the fallback-only console marker, so shipped and hand-assembled autostar
 both record lifecycle events (#545, #546). `BuildWindowsTaskXML` takes an explicit command
 and arguments and omits `<Arguments>` when empty (the launcher takes none).
 
-The task definition's executable command is its ownership check. Because the
+The task definition's action list is its ownership check: termp's own task has
+exactly one action, and it is an `<Exec>` with one `<Command>` that is termp's.
+`query` reads every child of every `<Actions>` element, because `encoding/xml`
+keeps only the last match in a single struct field and drops unknown elements:
+before #884 a task a person had extended with another program, a COM handler, an
+email or a message read as termp's own, and an unforced command deleted or replaced
+all of it. Any other list, an empty one included, is unknown ownership
+(`ForeignTask`, "ownership could not be verified") and needs `--force`; a single
+`<Exec>` for another program is still reported as a different installation. The
+integration test registers a two-action task with the real `schtasks`. Because the
 task now points at `termpw.exe` while the running binary is `termp.exe`,
 `ownsWindowsTaskCommand` treats a task command as owned when it is either the
 running executable itself (tasks written before the launcher existed, and the

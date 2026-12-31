@@ -327,10 +327,12 @@ func (s windowsService) query(ctx context.Context) State {
 	}
 	var task struct {
 		XMLName xml.Name `xml:"Task"`
-		Actions struct {
-			Exec struct {
-				Command string `xml:"Command"`
-			} `xml:"Exec"`
+		// Slices and ",any" keep every action; a single field would keep only the last.
+		Actions []struct {
+			Children []struct {
+				XMLName  xml.Name
+				Commands []string `xml:"Command"`
+			} `xml:",any"`
 		} `xml:"Actions"`
 		Settings struct {
 			Enabled *bool `xml:"Enabled"`
@@ -362,11 +364,21 @@ func (s windowsService) query(ctx context.Context) State {
 		)
 		return state
 	}
-	if !ownsWindowsTaskCommand(task.Actions.Exec.Command, s.executable) {
+	if len(task.Actions) != 1 || len(task.Actions[0].Children) != 1 ||
+		task.Actions[0].Children[0].XMLName.Local != "Exec" || len(task.Actions[0].Children[0].Commands) != 1 {
+		state.ForeignTask = true
+		state.Message = fmt.Sprintf(
+			"scheduled task %s ownership could not be verified because its action list is not a single \"Start a program\" action",
+			TaskName,
+		)
+		return state
+	}
+	command := task.Actions[0].Children[0].Commands[0]
+	if !ownsWindowsTaskCommand(command, s.executable) {
 		state.ForeignTask = true
 		state.Message = fmt.Sprintf(
 			"scheduled task %s belongs to a different installation: targets %q, running executable is %q",
-			TaskName, task.Actions.Exec.Command, s.executable,
+			TaskName, command, s.executable,
 		)
 		return state
 	}
