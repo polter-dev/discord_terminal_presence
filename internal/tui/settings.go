@@ -242,6 +242,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.confirm = nil
 			return m, nil
 		}
+		if _, visible := m.confirm.Screen(m.width, m.height); !visible {
+			return m, nil
+		}
 		dialog, selected := m.confirm.Update(key)
 		m.confirm = &dialog
 		if selected {
@@ -355,7 +358,7 @@ func (m Model) View() string {
 	b.WriteString("\n\n")
 	if m.confirm != nil {
 		b.WriteString(m.confirm.View())
-		view := m.confirm.fit(b.String(), "", m.height)
+		view := m.confirm.viewIn(b.String(), "", m.width, m.height)
 		if m.width > 0 {
 			return truncateBlock(view, m.width)
 		}

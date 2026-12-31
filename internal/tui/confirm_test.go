@@ -7,6 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
 )
 
@@ -147,8 +149,9 @@ func assertQuitCmd(t *testing.T, cmd tea.Cmd) {
 }
 
 // Enter acts on the answer, so at every size the question and both answers are on screen with
-// the selected one marked, whatever else the screen has to give up (#850).
-func TestConfirmDialogIsVisibleInAShortTerminal(t *testing.T) {
+// the selected one marked, whatever else the screen has to give up (#850); or the screen says
+// that the terminal is too small and only the cancel keys work (#887).
+func TestConfirmDialogNeverActsOnAnUnseenAnswer(t *testing.T) {
 	setup := func(path string, completion bool, keys ...string) tea.Model {
 		var model tea.Model = NewSetupModel(config.Default(), nil, nil, nil, nil)
 		if path != "" {
@@ -166,44 +169,126 @@ func TestConfirmDialogIsVisibleInAShortTerminal(t *testing.T) {
 	}
 	const shortPath = "/Users/someone/.zsh/completions/_termp"
 	longPath := "/Users/someone" + strings.Repeat("/a-long-folder-name", 12) + "/_termp"
+	defer lipgloss.SetColorProfile(lipgloss.ColorProfile())
 	for _, tt := range []struct {
-		name, question, path string // path when the dialog's screen may show it
-		start                tea.Model
+		name, title, question, path string // path when the dialog's screen may show it
+		start                       tea.Model
+		cancel                      string
 	}{
-		{"three choices", "Apply these settings?", "", setup("", false, "enter")},
-		{"completion off", "Apply these settings?", "", setup(longPath, false, "enter")},
-		{"completion on", "Apply these settings?", shortPath, setup(shortPath, true, "enter")},
-		{"long completion path", "Apply these settings?", longPath, setup(longPath, true, "enter")},
-		{"exit setup", "Are you sure you want to exit?", "", setup("", false, "esc")},
-		{"exit setup from the confirmation", "Are you sure you want to exit?", "", setup(longPath, true, "enter", "esc")},
-		{"dirty quit", "Save changes before quitting?", "", settings("q")},
-		{"save settings", "Save changes and quit?", "", settings("k", "k", "enter")},
-		{"discard settings", "Discard changes and quit?", "", settings("k", "enter")},
+		{"three choices", "termp setup", "Apply these settings?", "", setup("", false, "enter"), "esc"},
+		{"completion off", "termp setup", "Apply these settings?", "", setup(longPath, false, "enter"), "esc"},
+		{"completion on", "termp setup", "Apply these settings?", shortPath, setup(shortPath, true, "enter"), "esc"},
+		{"long completion path", "termp setup", "Apply these settings?", longPath, setup(longPath, true, "enter"), "esc"},
+		{"exit setup", "termp setup", "Are you sure you want to exit?", "", setup("", false, "esc"), "backspace"},
+		{"exit setup from the confirmation", "termp setup", "Are you sure you want to exit?", "", setup(longPath, true, "enter", "esc"), "backspace"},
+		{"dirty quit", "termp settings", "Save changes before quitting?", "", settings("q"), "esc"},
+		{"save settings", "termp settings", "Save changes and quit?", "", settings("k", "k", "enter"), "esc"},
+		{"discard settings", "termp settings", "Discard changes and quit?", "", settings("k", "enter"), "esc"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, answer := range []struct{ key, marked, other string }{{"left", "› YES", "NO"}, {"right", "› NO", "YES"}} {
-				for width := 40; width <= 120; width += 8 {
-					for height := 1; height <= 30; height++ {
-						model, _ := tt.start.Update(tea.WindowSizeMsg{Width: width, Height: height})
-						view := pressKeys(model, answer.key).View()
+			resize := func(model tea.Model, width, height int) tea.Model {
+				model, _ = model.Update(tea.WindowSizeMsg{Width: width, Height: height})
+				return model
+			}
+			// press returns what key does, seen in a terminal with room for everything.
+			press := func(model tea.Model, name string) (string, bool) {
+				model, cmd := model.Update(key(name))
+				return resize(model, 120, 40).View(), cmd != nil
+			}
+			for _, answer := range []struct {
+				key, marked, other string
+				others             [2]string // the keys that select the other answer
+				colors             termenv.Profile
+			}{{"left", "› YES", "NO", [2]string{"right", "l"}, termenv.Ascii}, {"right", "› NO", "YES", [2]string{"left", "h"}, termenv.ANSI256}} {
+				lipgloss.SetColorProfile(answer.colors)
+				large := pressKeys(resize(tt.start, 120, 40), answer.key)
+				before := large.View()
+				entered, enteredCmd := press(large, "enter")
+				canceled, _ := press(large, tt.cancel)
+				// Every size takes half a minute, and above 40 columns no width cuts anything.
+				for width := 1; width <= 120; width += 1 + width/42*12 {
+					for height := 1; height <= 40; height += 1 + height/14*12 {
+						model := resize(large, width, height)
+						view := ansi.Strip(model.View())
 						where := fmt.Sprintf("%dx%d, %s", width, height, answer.marked)
 						if lipgloss.Height(view) > height || lipgloss.Width(view) > width {
 							t.Fatalf("%s: view is %dx%d:\n%s", where, lipgloss.Width(view), lipgloss.Height(view), view)
+						}
+						// The answers on one line are 10 columns wide.
+						fits := width >= len(tt.question) && (height > 1 || width >= len(tt.question)+10)
+						if !fits {
+							want := fitHint(width, "terminal too small", "too small")
+							want = strings.TrimSpace(want[:min(len(want), width)])
+							if height > 1 && width >= len("ctrl+c quit") {
+								want += " ctrl+c quit"
+							}
+							if shown := strings.Join(strings.Fields(view), " "); shown != want {
+								t.Fatalf("%s: the screen says %q, want %q:\n%s", where, shown, want, view)
+							}
+							// No key in this order undoes the others, so one look at the end is enough.
+							behind := model
+							for _, name := range []string{" ", "y", "n", "s", "up", "down", answer.others[0], answer.others[1], "enter"} {
+								var cmd tea.Cmd
+								if behind, cmd = behind.Update(key(name)); cmd != nil {
+									t.Fatalf("%s: %q acted on a dialog that is not on screen", where, name)
+								}
+							}
+							if resize(behind, 120, 40).View() != before {
+								t.Fatalf("%s: a key changed the dialog that is not on screen", where)
+							}
+							if after, _ := press(model, tt.cancel); after != canceled {
+								t.Fatalf("%s: %q did not cancel", where, tt.cancel)
+							}
+							_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+							assertQuitCmd(t, cmd)
+							continue
 						}
 						if !strings.Contains(view, tt.question) || !strings.Contains(view, answer.marked) ||
 							!strings.Contains(view, answer.other) || strings.Count(view, "›") != 1 {
 							t.Fatalf("%s: the question or an answer is not visible:\n%s", where, view)
 						}
+						if boxes := strings.Count(view, "╭") + strings.Count(view, "╮") + strings.Count(view, "╰") + strings.Count(view, "╯"); boxes != 0 && boxes != 8 ||
+							width >= 23 && height >= 7 && tt.path == "" && boxes != 8 {
+							t.Fatalf("%s: the buttons are cut, or not framed where there is room:\n%s", where, view)
+						}
+						if after, cmd := press(model, "enter"); after != entered || cmd != enteredCmd {
+							t.Fatalf("%s: enter does not do what it does in a large terminal", where)
+						}
+						// Only the height may drop the title.
+						if tt.path == "" && height >= 9 && !strings.Contains(view, tt.title) {
+							t.Fatalf("%s: the title is not visible:\n%s", where, view)
+						}
 						// Above 3 rows the path is there, whole or marked as cut. A wide terminal
 						// shows it in the choice instead.
-						if tt.path != "" && height > 3 && !model.(SetupModel).labelFits(model.(SetupModel).choices[3].label) &&
-							!strings.Contains(strings.ReplaceAll(view, "\n", ""), "Completion file: "+tt.path) && !strings.Contains(view, "…") {
-							t.Fatalf("%s: the path is cut without a marker:\n%s", where, view)
+						if tt.path == "" || height <= 3 || model.(SetupModel).labelFits(model.(SetupModel).choices[3].label) {
+							continue
+						}
+						detail := "Completion file: " + tt.path
+						whole := strings.Contains(strings.ReplaceAll(view, "\n", ""), detail)
+						if !whole && (!strings.Contains(view, "…") || height >= len(detail)/width+11) {
+							t.Fatalf("%s: the path is cut without a marker or a need:\n%s", where, view)
 						}
 					}
 				}
 			}
 		})
+	}
+}
+
+// 20 columns cut the question to "Save changes before", and Enter still saved (#887).
+func TestSettingsNarrowTerminalDoesNotSaveOnACutQuestion(t *testing.T) {
+	saves := 0
+	model := NewSettingsModel(config.Default(), nil, nil, func(config.Config) error { saves++; return nil }, nil)
+	model.cfg.Privacy.ShowDirectory = true
+	sized, _ := model.Update(tea.WindowSizeMsg{Width: 20, Height: 24})
+	asked := pressKeys(sized, "q")
+	view := asked.View()
+	_, cmd := asked.Update(key("enter"))
+	if cmd != nil {
+		cmd()
+	}
+	if !strings.Contains(view, "Save changes before quitting?") && saves != 0 {
+		t.Fatalf("Enter saved on this screen:\n%s", view)
 	}
 }
 

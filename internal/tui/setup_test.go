@@ -735,6 +735,9 @@ func TestSetupKeepsStateColumnWithinTerminal(t *testing.T) {
 				if got := lipgloss.Width(confirm); got > width {
 					t.Fatalf("%s %s: confirmation width = %d, terminal width = %d:\n%s", shell, home, got, width, confirm)
 				}
+				if width < len("Apply these settings?") {
+					continue // the confirmation says that the terminal is too small (#887)
+				}
 				inTable := strings.Contains(shown, path)
 				if inConfirm := strings.Contains(strings.Join(strings.Fields(confirm), ""), path); inConfirm == inTable {
 					t.Fatalf("%s %s at %d columns: path in table = %t, in confirmation = %t, want exactly one:\n%s\n%s", shell, home, width, inTable, inConfirm, shown, confirm)
@@ -901,14 +904,14 @@ func TestSetupNeverChangesAChoiceWhoseStateIsCut(t *testing.T) {
 				t.Fatalf("%s: view is %dx%d:\n%s", where, lipgloss.Width(view), lipgloss.Height(view), view)
 			}
 			if width < minWidth || height < minHeight {
-				message := "terminal too narrow for setup"
+				message := "terminal too narrow for setup ctrl+c quit"
 				if height < minHeight {
 					message = "terminal too short for setup"
 				}
 				// Only the size of the terminal may cut the message.
 				shown := strings.Join(strings.Fields(view), " ")
 				if shown == "" || err == nil && !strings.HasPrefix(strings.ReplaceAll(message, " ", ""), strings.ReplaceAll(shown, " ", "")) ||
-					width >= 8 && height >= 5 && !strings.HasPrefix(shown, message) {
+					width >= 8 && height >= 7 && !strings.HasPrefix(shown, message) {
 					t.Fatalf("%s: want %q:\n%s", where, message, view)
 				}
 				// No key in this order undoes the others, so one look at the end is enough.
@@ -996,10 +999,14 @@ func TestSetupResizeKeepsTheCursorOnItsChoice(t *testing.T) {
 
 func TestSetupKeyHintFitsNarrowTerminal(t *testing.T) {
 	model := NewSetupModel(config.Default(), nil, nil, nil, nil)
-	for width := 40; width <= 60; width++ {
+	for width := 60; width >= 6; width-- {
 		updated, _ := model.Update(tea.WindowSizeMsg{Width: width, Height: 24})
-		if view := updated.View(); !strings.Contains(view, "q quit") {
-			t.Fatalf("%d columns: key hint lost its end (#807):\n%s", width, view)
+		want := "q quit"
+		if width < 29 { // the question that q asks does not fit
+			want = "ctrl+c quit"
+		}
+		if view := strings.Join(strings.Fields(updated.View()), " "); !strings.Contains(view, want) {
+			t.Fatalf("%d columns: key hint lost its end (#807, #887):\n%s", width, updated.View())
 		}
 	}
 }
