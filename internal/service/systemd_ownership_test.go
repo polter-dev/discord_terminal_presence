@@ -304,6 +304,41 @@ func TestSystemdRefusalAdviceWorks(t *testing.T) {
 	}
 }
 
+// #830: a drop-in left without a unit applies to the unit an install writes. If it
+// changes what runs, that unit would be enabled without being termp's own.
+func TestSystemdInstallRefusesBesideLeftoverDropIn(t *testing.T) {
+	path := writeDefinition(t, "linux", ownSystemdUnit)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	dropIn := writeDropIn(t, path, "override.conf", "[Service]\nExecStart=\nExecStart=/opt/foreign/daemon\n")
+	runner := activeSystemdRunner()
+	manager := Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}
+	for name, install := range map[string]func(string, bool) (State, error){"Install": manager.Install, "InstallDefinition": manager.InstallDefinition} {
+		state, err := install(systemdTestExe, false)
+		if err == nil || !state.ForeignTask || !strings.Contains(err.Error(), dropIn) || !strings.Contains(err.Error(), "termp autostart install --force") {
+			t.Errorf("%s() = %+v, %v; want a refusal that names %s and the command that installs anyway", name, state, err, dropIn)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s() wrote the unit: %v", name, err)
+		}
+	}
+	for _, call := range runner.calls {
+		if !strings.Contains(call, " is-enabled ") && !strings.Contains(call, " is-active ") {
+			t.Errorf("systemctl call %q, want only status queries", call)
+		}
+	}
+	if state := manager.Status(); state.Installed || state.ForeignTask {
+		t.Errorf("Status() = %+v, want no autostart: a drop-in alone starts nothing", state)
+	}
+	if err := os.WriteFile(dropIn, []byte("[Service]\nEnvironment=A=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := manager.Install(systemdTestExe, false); err != nil || !state.Installed {
+		t.Errorf("Install() beside a harmless drop-in = %+v, %v; want it installed", state, err)
+	}
+}
+
 func TestSystemdForceStillTakesOverUnitWithDropIn(t *testing.T) {
 	path := writeDefinition(t, "linux", "[Service]\nExecStart=/opt/foreign/daemon\n")
 	const override = "[Service]\nExecStartPre=/opt/foreign/hook\n"

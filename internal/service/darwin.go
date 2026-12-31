@@ -192,8 +192,9 @@ func (s darwinService) Status() State {
 	return s.status(context.Background(), false)
 }
 
-// status asks launchd about a plist that is not provably termp's own only when live is set.
-func (s darwinService) status(ctx context.Context, live bool) State {
+// definition is what the plist says; launchd is not asked. Without a plist there
+// is nothing to ask about, so Loaded is "false" then.
+func (s darwinService) definition() State {
 	path, err := launchAgentPath()
 	if err != nil {
 		return State{Supported: true, Loaded: "unknown", Enabled: "unknown"}
@@ -205,13 +206,20 @@ func (s darwinService) status(ctx context.Context, live bool) State {
 		state.Installed = !state.ForeignTask
 	} else if os.IsNotExist(err) {
 		state.Loaded = "false"
-		return state
 	}
-	if state.ForeignTask && !live {
+	return state
+}
+
+// status asks launchd about a plist that is not provably termp's own only when live is set.
+func (s darwinService) status(ctx context.Context, live bool) State {
+	state := s.definition()
+	switch {
+	case state.Path == "" || state.Loaded == "false":
+	case state.ForeignTask && !live:
 		state.Loaded, state.Enabled = "false", "false"
-		return state
+	default:
+		state.Loaded = s.loadedState(ctx)
 	}
-	state.Loaded = s.loadedState(ctx)
 	return state
 }
 

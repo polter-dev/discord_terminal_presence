@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,6 +26,8 @@ type autostartManager interface {
 	Disable() (service.State, error)
 	Enable() (service.State, error)
 	Status() service.State
+	StatusContext(context.Context) service.State
+	DefinitionState() service.State
 }
 
 var newAutostartManager = func() autostartManager {
@@ -259,7 +262,11 @@ func uninstallAutostart(force, stopAfter bool) error {
 // or nil. The service layer refuses before it changes anything.
 func autostartRemovalRefusal() error {
 	manager := newAutostartManager()
-	if !manager.Status().ForeignTask {
+	state := manager.DefinitionState()
+	if state.Unchecked {
+		state = manager.Status() // Windows: only Task Scheduler knows whose task it is
+	}
+	if !state.ForeignTask {
 		return nil
 	}
 	_, err := manager.Uninstall(false)

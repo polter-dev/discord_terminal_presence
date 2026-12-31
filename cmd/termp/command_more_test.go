@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -272,6 +273,9 @@ func (m fakeAutostartManager) Status() service.State {
 	}
 	return m.statusState
 }
+
+func (m fakeAutostartManager) StatusContext(context.Context) service.State { return m.Status() }
+func (m fakeAutostartManager) DefinitionState() service.State              { return m.statusState }
 
 // TestAutostartInstallValidatesExecutableBeforeRegistering pins the wiring that
 // issue #472 found untested: `autostart install` must run

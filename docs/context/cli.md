@@ -118,12 +118,20 @@ changed-ownership bookkeeping error, and then says so in one line rather than cl
 clean stop (#534). Known loaded and disabled states are unchanged. A foreign or unverified
 definition (`ForeignTask`, on any OS) that is on, or whose state is unknown, also counts as
 able to relaunch; its hint names `termp autostart status` and `termp autostart uninstall
---force`, since disable refuses there. When the service manager could not be asked
-(`State.Unchecked`: a failed or timed-out Windows task query) nothing is known to exist, so
+--force`, since disable refuses there. When the service manager gave no answer about such a
+definition (`Loaded` is "unknown": the bus or launchd cannot be reached, a Windows task query
+failed, ran out of time or returned XML that cannot be read), that command would fail too, so
 the hint says autostart could not be checked and names only `termp autostart status` (#830).
 `termp status` prints `Installed` as "unknown" for `Unchecked`, and as "yes, but not verified
 as this installation's" for any other `ForeignTask`, beside the live `Loaded` and `Enabled`,
 so a definition that runs is never shown as off. An owned or absent one prints as before.
+`status` reads autostart through the `newAutostartManager` seam. When the service manager
+does not answer within `statusTimeout`, `runStatusProbes` falls back to
+`DefinitionState()`: on macOS and Linux `Installed`, the path, the ownership verdict and its
+reason still come from the definition file, only `Loaded` and `Enabled` read "unknown", and
+the message ends with "status probe timed out"; on Windows `Installed` reads "unknown". It
+prints `Installed no` after a timeout only when the definition file is known to be absent.
+Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
 Windows uses a current-user PID-addressed named pipe and verifies the server process.
@@ -206,11 +214,24 @@ layer refuses to install over or remove such a definition (the returned state ha
 the same `tui.SetupSkipAutostartError`: setup saves every choice, changes no definition, and
 exits 0 with the #664 warning. With start-at-login on the summary says "skipped"; with it off
 it says "left unchanged and may still be on", and the warning starts with what a live
-`StatusContext` shows: start at login "is still on", "may still be on" or "could not be
-checked". `start_at_login` is read by setup alone, so nothing later acts on the saved value.
+`StatusContext` shows: start at login "is still on and was not removed" or "was not removed",
+followed by the refusal. When that live read gets no answer (`Loaded` is "unknown"), in
+either direction, the warning is "autostart could not be checked, so it was left as it is"
+plus the state's reason, without the refusal's `--force` advice, which cannot work then.
+Setup and `termp autostart install` share the service layer's refusal for drop-ins left
+without a unit, so setup skips there with the text the command fails with.
+`start_at_login` is read by setup alone, so nothing later acts on the saved value.
 Any other install or removal failure still restores the saved config and fails setup.
 `termp uninstall --all` asks `autostartRemovalRefusal` before it stops the daemon when it is
-not forced, so a refused removal leaves the daemon running and prints only the refusal.
+not forced, so a refused removal leaves the daemon running and prints only the refusal. The
+question is answered from `DefinitionState()`, so on macOS and Linux it makes no
+service-manager call; on Windows only Task Scheduler knows whose task it is, so it costs one
+`Status()` there (two `schtasks /Query` calls for an existing task, one for none).
+The explicit commands' refusals are composed without asking the service manager, so they
+keep their `--force` advice even when it cannot be reached.
+`TestAutostartMatrix` runs every autostart-touching command against every definition state
+per OS through the real command functions (`status` included) and holds the outcome and the
+full list of service-manager calls in `testdata/autostart_matrix_<os>.txt`.
 After the screen closes, setup also prints `SetupModel.WideCompletionNote` to stdout, so a
 completion line wider than the terminal can be copied whole (#783).
 

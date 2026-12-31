@@ -48,10 +48,12 @@ var (
 	builtFromSource bool
 )
 
+// statusTimeout is a variable only so that a test can let it run out.
+var statusTimeout = 2500 * time.Millisecond
+
 const (
 	stopTimeout                     = 5 * time.Second
 	stopPollInterval                = 50 * time.Millisecond
-	statusTimeout                   = 2500 * time.Millisecond
 	daemonDiscordStateWriteInterval = 15 * time.Second
 	daemonDiscordStateStaleAfter    = 45 * time.Second
 	// detectorShutdownTimeout bounds awaitDetectorShutdown's wait for the
@@ -616,22 +618,7 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 	}
 	uninstallAutostart := func() error {
 		state, err := manager.Uninstall(false)
-		if err != nil && state.ForeignTask {
-			// Setup saves start_at_login = false here, so say what is still true (#830).
-			ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
-			defer cancel()
-			left := "was not removed"
-			switch live := manager.StatusContext(ctx); {
-			case live.Unchecked:
-				left = "could not be checked, so it was left as it is"
-			case serviceWillRelaunch(live):
-				left = "is still on and was not removed"
-			case serviceRelaunchUnknown(live):
-				left = "may still be on and was not removed"
-			}
-			err = fmt.Errorf("start at login %s: %w", left, err)
-		}
-		return setupLeavesAutostart(state, err)
+		return setupLeavesAutostart(manager, state, err, true)
 	}
 	autostartInstalled := func() (bool, error) {
 		// A definition termp cannot verify still counts, so setup never calls it "already disabled" (#830).
@@ -658,17 +645,30 @@ func installSetupAutostart(manager setupServiceManager, path string, daemonRunni
 	if daemonRunning {
 		install = manager.InstallDefinition
 	}
-	return setupLeavesAutostart(install(path, false))
+	state, err := install(path, false)
+	return setupLeavesAutostart(manager, state, err, false)
 }
 
 // setupLeavesAutostart turns the service layer's refusal to touch a definition that
 // is not provably termp's own into setup's warning, so setup leaves that definition
 // alone and still saves the other choices (#830). The refusal comes before any change.
-func setupLeavesAutostart(state service.State, err error) error {
-	if err != nil && state.ForeignTask {
-		return tui.SetupSkipAutostartError{Err: err}
+func setupLeavesAutostart(manager setupServiceManager, state service.State, err error, removing bool) error {
+	if err == nil || !state.ForeignTask {
+		return err
 	}
-	return err
+	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+	defer cancel()
+	switch live := manager.StatusContext(ctx); {
+	case serviceStateUnknown(live):
+		// The refusal's --force advice cannot work until the service manager answers.
+		err = fmt.Errorf("autostart could not be checked, so it was left as it is: %s", state.Message)
+	case removing && serviceWillRelaunch(live):
+		// Setup saves start_at_login = false here, so say what is still true.
+		err = fmt.Errorf("start at login is still on and was not removed: %w", err)
+	case removing:
+		err = fmt.Errorf("start at login was not removed: %w", err)
+	}
+	return tui.SetupSkipAutostartError{Err: err}
 }
 
 func currentDaemonPID() int {
@@ -1831,8 +1831,8 @@ func printStopSuccess(pid int, state service.State) {
 	fmt.Printf("stopped (pid %d)\n", pid)
 	switch {
 	case !serviceMayRelaunch(state):
-	case state.Unchecked:
-		// Nothing is known to exist, so no command that removes it is offered (#830).
+	case state.ForeignTask && serviceStateUnknown(state):
+		// No command that removes it is offered: none can work until the service manager answers (#830).
 		fmt.Println("Autostart could not be checked, so the daemon may start again if autostart is on; run \"termp autostart status\" to see why.")
 	case state.ForeignTask:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")
@@ -1865,6 +1865,11 @@ func serviceRelaunchUnknown(state service.State) bool {
 	case "false", "disabled", "inactive":
 		return false
 	}
+	return serviceStateUnknown(state)
+}
+
+// serviceStateUnknown reports that the service manager gave no answer.
+func serviceStateUnknown(state service.State) bool {
 	return strings.ToLower(strings.TrimSpace(state.Loaded)) == "unknown"
 }
 
@@ -1912,7 +1917,9 @@ func status(args []string) error {
 	running := daemonPID > 0
 
 	reg, registryErr := registry.NewWithCustom(cfg.CustomTools...)
+	autostart := newAutostartManager()
 	probes := runStatusProbes(statusCtx, statusProbeFuncs{
+		definition:    autostart.DefinitionState,
 		daemonRunning: running,
 		daemonPID:     daemonPID,
 		discordState: func(now time.Time) (daemonDiscordState, bool) {
@@ -1921,9 +1928,7 @@ func status(args []string) error {
 		discord: func(ctx context.Context) error {
 			return presence.StatusProbe(ctx, presence.DefaultAppID)
 		},
-		service: func(ctx context.Context) service.State {
-			return service.NewManager().StatusContext(ctx)
-		},
+		service: autostart.StatusContext,
 		tool: func(ctx context.Context) (detector.Detection, error) {
 			if registryErr != nil {
 				return detector.Detection{}, registryErr
@@ -2036,6 +2041,7 @@ func statusPublicationHealth(daemonPID int, state daemonDiscordState, stateOK bo
 }
 
 type statusProbeFuncs struct {
+	definition    func() service.State // optional: what is known of autostart without the service manager
 	daemonRunning bool
 	daemonPID     int
 	discordState  func(time.Time) (daemonDiscordState, bool)
@@ -2068,6 +2074,12 @@ func runStatusProbes(ctx context.Context, probes statusProbeFuncs) statusProbeRe
 			Message:   "status probe timed out",
 		},
 		detectedTool: "unknown (probe timed out)",
+	}
+	if probes.definition != nil {
+		// What the definition file says stays true when the service manager does not
+		// answer in time; only its live state is unknown then (#830).
+		results.service = probes.definition()
+		results.service.Message = strings.TrimPrefix(results.service.Message+"; status probe timed out", "; ")
 	}
 	resultCh := make(chan statusStageResult, 3)
 	now := probes.now

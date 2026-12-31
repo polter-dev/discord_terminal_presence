@@ -33,6 +33,15 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true}, err
 	}
+	if unit, err := BuildSystemdUnit(exe); err == nil && !force && !status.Installed {
+		// Drop-ins left beside a missing unit apply to the one written here, and it
+		// would be enabled without being provably termp's own (#830).
+		if dropIns := (linuxService{executable: exe}).unverifiedDropIns(path, unit); len(dropIns) > 0 {
+			status.ForeignTask = true
+			status.Message = fmt.Sprintf("systemd unit %s would not be provably termp's own %s: %s", path, dropInReason, strings.Join(dropIns, ", "))
+			return status, fmt.Errorf("%s; remove them, or run `termp autostart install --force` to install it all the same", status.Message)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return State{Supported: true, Path: path}, err
 	}
@@ -206,8 +215,8 @@ func (s linuxService) Status() State {
 	return s.status(context.Background(), false)
 }
 
-// status asks systemd about a unit that is not provably termp's own only when live is set.
-func (s linuxService) status(ctx context.Context, live bool) State {
+// definition is what the unit file and its drop-ins say; systemd is not asked.
+func (s linuxService) definition() State {
 	path, err := systemdUnitPath()
 	if err != nil {
 		return State{Supported: true, Loaded: "unknown", Enabled: "unknown"}
@@ -218,11 +227,19 @@ func (s linuxService) status(ctx context.Context, live bool) State {
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
 	}
-	if state.ForeignTask && !live {
+	return state
+}
+
+// status asks systemd about a unit that is not provably termp's own only when live is set.
+func (s linuxService) status(ctx context.Context, live bool) State {
+	state := s.definition()
+	switch {
+	case state.Path == "":
+	case state.ForeignTask && !live:
 		state.Loaded, state.Enabled = "false", "false"
-		return state
+	default:
+		state.Enabled, state.Loaded = s.activationState(ctx)
 	}
-	state.Enabled, state.Loaded = s.activationState(ctx)
 	return state
 }
 
@@ -242,10 +259,7 @@ func (s linuxService) unverified(path string) string {
 		return fmt.Sprintf("systemd unit %s belongs to a different installation: targets %q, running executable is %q", path, target, s.executable)
 	}
 	if dropIns := s.unverifiedDropIns(path, definition); len(dropIns) > 0 {
-		return fmt.Sprintf(
-			"systemd unit %s ownership could not be verified because of drop-in files that may change what it runs: %s%s",
-			path, strings.Join(dropIns, ", "), dropInAdvice,
-		)
+		return fmt.Sprintf("systemd unit %s ownership could not be verified %s: %s", path, dropInReason, strings.Join(dropIns, ", "))
 	}
 	return ""
 }
@@ -268,14 +282,14 @@ func systemctlState(out []byte, documented ...string) string {
 	return "unknown"
 }
 
-// dropInAdvice ends the status message, because install --force leaves drop-ins in place.
-const dropInAdvice = "; remove them or run `termp autostart uninstall --force`"
+const dropInReason = "because of drop-in files that may change what it runs"
 
-// linuxRefusal explains a refused action. For drop-ins the message already says what
-// works; taking the unit over would leave them in place.
+// linuxRefusal explains a refused action. For drop-ins it names what works, because
+// taking the unit over would leave them in place. The advice is not part of the status
+// message, which is also shown when systemd cannot be reached.
 func linuxRefusal(status State) error {
-	if strings.HasSuffix(status.Message, dropInAdvice) {
-		return errors.New(status.Message)
+	if strings.Contains(status.Message, dropInReason) {
+		return errors.New(status.Message + "; remove them or run `termp autostart uninstall --force`")
 	}
 	return foreignTaskError(status.Message)
 }

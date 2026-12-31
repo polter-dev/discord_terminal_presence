@@ -1,272 +1,288 @@
 ## windows: termp's own task, enabled
 status
     Supported yes / Installed yes / Loaded yes / Enabled yes / Task \Terminal Presence\termp
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 stop
     stopped (pid 1234) / Autostart is on — run "termp autostart disable" to pause it (or "termp autostart uninstall" to remove autostart, not the binary). / (accepts a relaunch by autostart: true)
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart install
     done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
-    runs: /Create, /Run; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
 autostart install --force
     done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
-    runs: /Create, /Run; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
 autostart uninstall
     removed autostart: \Terminal Presence\termp (binary was not removed)
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 autostart uninstall --force
     removed autostart: \Terminal Presence\termp (binary was not removed)
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 autostart enable
     enabled: autostart active
-    runs: /ENABLE, /Run; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Change /ENABLE, /Run, /Query /NH, /Query /XML; definition: unchanged
 autostart disable
     disabled: autostart paused (re-enable with: termp autostart enable)
-    runs: /DISABLE, /End; definition: rewritten
+    calls: /Query /NH, /Query /XML, /Change /DISABLE, /End, /Query /NH, /Query /XML; definition: rewritten
 setup, start at login off -> off
     Autostart: removed / config: saved with start_at_login = false
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 setup, start at login on -> off
     Autostart: removed / config: saved with start_at_login = false
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 setup, start at login off -> on
     Autostart: installed / config: saved with start_at_login = true
-    runs: /Create, /Run; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login on -> on
     Autostart: installed / config: saved with start_at_login = true
-    runs: /Create, /Run; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
 uninstall --all
     Stopped daemon (pid 4242). / removed autostart: \Terminal Presence\termp (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: \Terminal Presence\termp (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 
 ## windows: no task
 status
     Supported yes / Installed no / Loaded no / Enabled no / Task \Terminal Presence\termp
-    runs: nothing; definition: unchanged
+    calls: /Query /NH; definition: unchanged
 stop
     stopped (pid 1234) / (accepts a relaunch by autostart: false)
-    runs: nothing; definition: unchanged
+    calls: /Query /NH; definition: unchanged
 autostart install
     done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
-    runs: /Create, /Run; definition: created
+    calls: /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: created
 autostart install --force
     done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
-    runs: /Create, /Run; definition: created
+    calls: /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: created
 autostart uninstall
     autostart not installed (nothing to remove)
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH; definition: unchanged
 autostart uninstall --force
     autostart not installed (nothing to remove)
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH; definition: unchanged
 autostart enable
     autostart not installed; run: termp autostart install
-    runs: nothing; definition: unchanged
+    calls: /Query /NH; definition: unchanged
 autostart disable
     autostart not installed (nothing to disable); run: termp autostart install
-    runs: nothing; definition: unchanged
+    calls: /Query /NH; definition: unchanged
 setup, start at login off -> off
     Autostart: already disabled / config: saved with start_at_login = false
-    runs: nothing; definition: unchanged
+    calls: /Query /NH; definition: unchanged
 setup, start at login on -> off
     Autostart: already disabled / config: saved with start_at_login = false
-    runs: nothing; definition: unchanged
+    calls: /Query /NH; definition: unchanged
 setup, start at login off -> on
     Autostart: installed / config: saved with start_at_login = true
-    runs: /Create, /Run; definition: created
+    calls: /Query /NH, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: created
 setup, start at login on -> on
     Autostart: installed / config: saved with start_at_login = true
-    runs: /Create, /Run; definition: created
+    calls: /Query /NH, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: created
 uninstall --all
     Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH, /Query /NH; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH; definition: unchanged
 
 ## windows: task of another install (Scoop copy), enabled
 status
     Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded yes / Enabled yes / Task \Terminal Presence\termp / Message scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 stop
     stopped (pid 1234) / Autostart is set up in a way termp cannot verify, so the daemon may start again; run "termp autostart status" to see why, or "termp autostart uninstall --force" to remove it. / (accepts a relaunch by autostart: true)
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart install
     error: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart install --force
     done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
-    runs: /Create, /Run; definition: rewritten
+    calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: rewritten
 autostart uninstall
     error: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 autostart uninstall --force
     removed autostart: \Terminal Presence\termp (binary was not removed)
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 autostart enable
     error: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart disable
     error: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 setup, start at login off -> off
     Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login on -> off
     Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login off -> on
     Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login on -> on
     Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 uninstall --all
     (daemon left running) / (config kept) / error: scheduled task \Terminal Presence\termp belongs to a different installation: targets "C:\\Users\\dev\\scoop\\apps\\termp\\current\\termpw.exe", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: \Terminal Presence\termp (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 
 ## windows: task exists, schtasks returns invalid XML
 status
     Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded unknown / Enabled unknown / Task \Terminal Presence\termp / Message scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 stop
-    stopped (pid 1234) / Autostart is set up in a way termp cannot verify, so the daemon may start again; run "termp autostart status" to see why, or "termp autostart uninstall --force" to remove it. / (accepts a relaunch by autostart: true)
-    runs: nothing; definition: unchanged
+    stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart install
     error: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart install --force
     done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
-    runs: /Create, /Run; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
 autostart uninstall
     error: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 autostart uninstall --force
     removed autostart: \Terminal Presence\termp (binary was not removed)
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 autostart enable
     error: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart disable
     error: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 setup, start at login off -> off
-    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login may still be on and was not removed: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login on -> off
-    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login may still be on and was not removed: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login off -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login on -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 uninstall --all
     (daemon left running) / (config kept) / error: scheduled task \Terminal Presence\termp ownership could not be verified because schtasks returned invalid XML: XML syntax error on line 1: unexpected EOF; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: \Terminal Presence\termp (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 
 ## windows: schtasks cannot run, no task exists
 status
     Supported yes / Installed unknown / Loaded unknown / Enabled unknown / Task \Terminal Presence\termp / Message scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%:
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH; definition: unchanged
 stop
     stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH; definition: unchanged
 autostart install
     error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH; definition: unchanged
 autostart install --force
     error: schtasks create failed: exec: "schtasks": executable file not found in %PATH%:
-    runs: /Create; definition: unchanged
+    calls: /Query /NH, /Query /NH, /Query /XML, /Create; definition: unchanged
 autostart uninstall
     error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH, /Query /NH, /Query /NH; definition: unchanged
 autostart uninstall --force
     error: schtasks end failed: exec: "schtasks": executable file not found in %PATH%:
-    runs: /End; definition: unchanged
+    calls: /Query /NH, /Query /NH, /Query /NH, /Query /NH, /End; definition: unchanged
 autostart enable
     error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH; definition: unchanged
 autostart disable
     error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH; definition: unchanged
 setup, start at login off -> off
-    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%:
+    calls: /Query /NH, /Query /NH, /Query /NH, /Query /NH, /Query /NH, /Query /NH; definition: unchanged
 setup, start at login on -> off
-    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%:
+    calls: /Query /NH, /Query /NH, /Query /NH, /Query /NH, /Query /NH, /Query /NH; definition: unchanged
 setup, start at login off -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%:
+    calls: /Query /NH, /Query /NH, /Query /NH, /Query /NH, /Query /NH, /Query /NH; definition: unchanged
 setup, start at login on -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%:
+    calls: /Query /NH, /Query /NH, /Query /NH, /Query /NH, /Query /NH, /Query /NH; definition: unchanged
 uninstall --all
     (daemon left running) / (config kept) / error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exec: "schtasks": executable file not found in %PATH%: ; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /NH, /Query /NH, /Query /NH; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / (config kept) / error: schtasks end failed: exec: "schtasks": executable file not found in %PATH%:
-    runs: /End; definition: unchanged
+    calls: /Query /NH, /Query /NH, /Query /NH, /Query /NH, /End; definition: unchanged
 
 ## windows: termp's own task, the /XML query is refused
 status
     Supported yes / Installed unknown / Loaded unknown / Enabled unknown / Task \Terminal Presence\termp / Message scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 stop
     stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart install
     error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart install --force
     done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
-    runs: /Create, /Run; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /XML, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
 autostart uninstall
     error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 autostart uninstall --force
     removed autostart: \Terminal Presence\termp (binary was not removed)
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 autostart enable
     error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 autostart disable
     error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML; definition: unchanged
 setup, start at login off -> off
-    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login on -> off
-    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login off -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login on -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 uninstall --all
     (daemon left running) / (config kept) / error: scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: exit status 1: ERROR: Access is denied.; re-run autostart install or uninstall with --force to take it over
-    runs: nothing; definition: unchanged
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML; definition: unchanged
 uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: \Terminal Presence\termp (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
-    runs: /End, /Delete; definition: removed
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: removed
 
-## windows: termp's own task, the query runs out of time
+## windows: termp's own task, schtasks does not answer in time
 status
-    Supported yes / Installed unknown / Loaded unknown / Enabled unknown / Task \Terminal Presence\termp / Message scheduled task \Terminal Presence\termp ownership could not be verified because the schtasks query failed: context deadline exceeded
-    runs: nothing; definition: unchanged
+    Supported yes / Installed unknown / Loaded unknown / Enabled unknown / Task \Terminal Presence\termp / Message status probe timed out
+    calls: /Query /NH; definition: unchanged
 stop
     stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
-    runs: nothing; definition: unchanged
+    calls: /Query /NH; definition: unchanged
+
+## windows: no task, schtasks does not answer in time
+status
+    Supported yes / Installed unknown / Loaded unknown / Enabled unknown / Task \Terminal Presence\termp / Message status probe timed out
+    calls: /Query /NH; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
+    calls: /Query /NH; definition: unchanged
+
+## windows: task of another install, schtasks does not answer in time
+status
+    Supported yes / Installed unknown / Loaded unknown / Enabled unknown / Task \Terminal Presence\termp / Message status probe timed out
+    calls: /Query /NH; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
+    calls: /Query /NH; definition: unchanged
 

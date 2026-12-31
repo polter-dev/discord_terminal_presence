@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/polter-dev/discord_terminal_presence/internal/completioninstall"
 	"github.com/polter-dev/discord_terminal_presence/internal/config"
+	"github.com/polter-dev/discord_terminal_presence/internal/detector"
 	"github.com/polter-dev/discord_terminal_presence/internal/service"
 	"github.com/polter-dev/discord_terminal_presence/internal/tui"
 	updatepkg "github.com/polter-dev/discord_terminal_presence/internal/update"
@@ -32,7 +34,13 @@ import (
 type matrixRunner struct {
 	answer func(call string) (string, error)
 	calls  []string
-	hang   bool // a bounded query waits for its deadline, as on a machine that is too slow
+	hang   bool // a bounded query gets no answer before its deadline, as on a machine that is too slow
+	// late, when set, holds a hung query until it is closed: the real runner returns
+	// only after its child is killed, which is later than `termp status` waits.
+	late chan struct{}
+	// mu guards calls and gaveUp, which the status probe's goroutine shares with the test.
+	mu     sync.Mutex
+	gaveUp bool // the command has returned; what its abandoned probe does next is not its doing
 }
 
 func (r *matrixRunner) Run(name string, args ...string) ([]byte, error) {
@@ -44,24 +52,35 @@ func (r *matrixRunner) Run(name string, args ...string) ([]byte, error) {
 
 func (r *matrixRunner) RunContext(ctx context.Context, name string, args ...string) ([]byte, error) {
 	if r.hang {
+		r.mu.Lock()
+		if !r.gaveUp {
+			r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+		}
+		r.mu.Unlock()
 		<-ctx.Done()
+		if r.late != nil {
+			<-r.late
+		}
 		return nil, ctx.Err()
 	}
 	return r.Run(name, args...)
 }
 
-// changes names the calls that are not status queries.
-func (r *matrixRunner) changes() string {
+// summary names the service-manager calls in order: all of them, or only those
+// that are not status queries.
+func (r *matrixRunner) summary(queries bool) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	var verbs []string
 	for _, call := range r.calls {
 		fields := strings.Fields(call)
+		query := fields[1] == "print" || fields[1] == "/Query" || strings.Contains(call, " is-enabled ") || strings.Contains(call, " is-active ")
 		switch {
-		case strings.HasPrefix(call, "launchctl print "), strings.HasPrefix(call, "schtasks /Query "),
-			strings.Contains(call, " is-enabled "), strings.Contains(call, " is-active "):
+		case query && !queries:
 		case fields[0] == "systemctl":
 			verbs = append(verbs, strings.TrimSuffix(strings.Join(fields[2:], " "), " "+service.ServiceName))
-		case fields[1] == "/Change":
-			verbs = append(verbs, fields[len(fields)-1])
+		case fields[1] == "/Change", fields[1] == "/Query" && strings.HasPrefix(fields[len(fields)-1], "/"):
+			verbs = append(verbs, fields[1]+" "+fields[len(fields)-1])
 		default:
 			verbs = append(verbs, fields[1])
 		}
@@ -90,10 +109,19 @@ type matrixEnv struct {
 type matrixState struct {
 	name        string
 	unverified  bool // not provably termp's own: nothing may change it without --force
-	unchecked   bool // the service manager could not be asked, so nothing is known to exist
+	unreachable bool // the service manager gives no answer, so no command that needs it can work
 	on          bool // the service manager reports it enabled and running
-	boundedOnly bool // only the commands whose query has a deadline are run
+	hangs       bool // no answer in time; only the commands whose query has a deadline are run
+	present     bool // with hangs: a definition exists, or only the service manager could tell
 	build       func(t *testing.T, env *matrixEnv)
+}
+
+// matrixHung is build with a service manager that does not answer in time.
+func matrixHung(build func(*testing.T, *matrixEnv)) func(*testing.T, *matrixEnv) {
+	return func(t *testing.T, env *matrixEnv) {
+		build(t, env)
+		env.runner.hang = true
+	}
 }
 
 const matrixOtherUnixExe = "/opt/other/bin/termp"
@@ -159,8 +187,8 @@ func matrixPlist(target string) func(string) []byte {
 	}
 }
 
-// matrixLinux writes a unit (and drop-in) and scripts systemd.
-func matrixLinux(unit func(exe string) string, dropIn string, reachable bool) func(*testing.T, *matrixEnv) {
+// matrixLinux writes a unit (and a drop-in named override.conf, or dropInName) and scripts systemd.
+func matrixLinux(unit func(exe string) string, dropIn string, reachable bool, dropInName ...string) func(*testing.T, *matrixEnv) {
 	return func(t *testing.T, env *matrixEnv) {
 		path := filepath.Join(env.home, ".config", "systemd", "user", service.ServiceName)
 		installed := unit != nil
@@ -168,7 +196,7 @@ func matrixLinux(unit func(exe string) string, dropIn string, reachable bool) fu
 			matrixFile(t, path, []byte(unit(env.exe)))
 		}
 		if dropIn != "" {
-			matrixFile(t, filepath.Join(path+".d", "override.conf"), []byte(dropIn))
+			matrixFile(t, filepath.Join(path+".d", append(dropInName, "override.conf")[0]), []byte(dropIn))
 		}
 		env.definition = matrixReadFile(path)
 		enabled, active := installed, installed
@@ -221,6 +249,7 @@ func matrixUnit(target, extra string) func(string) string {
 const (
 	matrixHarmlessDropIn = "[Service]\nEnvironment=TERM=xterm\n"
 	matrixHook           = "[Service]\nExecStartPre=/usr/bin/logger termp starts\n"
+	matrixOtherCommand   = "[Service]\nExecStart=\nExecStart=/opt/other/bin/daemon\n"
 	matrixOtherWindows   = `C:\Users\dev\scoop\apps\termp\current\termpw.exe`
 )
 
@@ -279,6 +308,10 @@ func matrixStates(goos string) []matrixState {
 			{name: "plist of another install (two installs), job loaded", unverified: true, on: true, build: matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, "")},
 			{name: "damaged plist, job loaded", unverified: true, on: true, build: matrixDarwin(func(string) []byte { return []byte("not a plist") }, true, "")},
 			{name: "termp's own plist, launchd cannot be asked", build: matrixDarwin(matrixPlist(""), true, "Operation not permitted\n")},
+			{name: "plist of another install, launchd cannot be asked", unverified: true, unreachable: true, build: matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, "Operation not permitted\n")},
+			{name: "termp's own plist, launchd does not answer in time", unreachable: true, hangs: true, present: true, build: matrixHung(matrixDarwin(matrixPlist(""), true, ""))},
+			{name: "no plist, launchd does not answer in time", unreachable: true, hangs: true, build: matrixHung(matrixDarwin(nil, false, ""))},
+			{name: "plist of another install, launchd does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, ""))},
 		}
 	case "linux":
 		return []matrixState{
@@ -289,6 +322,13 @@ func matrixStates(goos string) []matrixState {
 			{name: "termp's own unit with an ExecStartPre= hook in the unit, enabled and active", unverified: true, on: true, build: matrixLinux(matrixUnit("", matrixHook), "", true)},
 			{name: "termp's own unit with an ExecStartPre= hook in a drop-in, enabled and active", unverified: true, on: true, build: matrixLinux(matrixUnit("", ""), matrixHook, true)},
 			{name: "termp's own unit, systemd cannot be reached", build: matrixLinux(matrixUnit("", ""), "", false)},
+			{name: "unit of another install, systemd cannot be reached", unverified: true, unreachable: true, build: matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", false)},
+			{name: "no unit, a drop-in that replaces the command is left", build: matrixLinux(nil, matrixOtherCommand, true)},
+			{name: "no unit, a harmless drop-in (Environment=) is left", build: matrixLinux(nil, matrixHarmlessDropIn, true)},
+			{name: "no unit, a drop-in systemd ignores (hidden name) is left", build: matrixLinux(nil, matrixOtherCommand, true, ".override.conf")},
+			{name: "termp's own unit, systemd does not answer in time", unreachable: true, hangs: true, present: true, build: matrixHung(matrixLinux(matrixUnit("", ""), "", true))},
+			{name: "no unit, systemd does not answer in time", unreachable: true, hangs: true, build: matrixHung(matrixLinux(nil, "", true))},
+			{name: "unit of another install, systemd does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", true))},
 		}
 	default:
 		return []matrixState{
@@ -296,12 +336,11 @@ func matrixStates(goos string) []matrixState {
 			{name: "no task", build: matrixWindows("", false, false, false)},
 			{name: "task of another install (Scoop copy), enabled", unverified: true, on: true, build: matrixWindows(matrixOtherWindows, false, false, false)},
 			{name: "task exists, schtasks returns invalid XML", unverified: true, build: matrixWindows("EXE", true, false, false)},
-			{name: "schtasks cannot run, no task exists", unverified: true, unchecked: true, build: matrixWindows("", false, true, false)},
-			{name: "termp's own task, the /XML query is refused", unverified: true, unchecked: true, build: matrixWindows("EXE", false, false, true)},
-			{name: "termp's own task, the query runs out of time", unverified: true, unchecked: true, boundedOnly: true, build: func(t *testing.T, env *matrixEnv) {
-				matrixWindows("EXE", false, false, false)(t, env)
-				env.runner.hang = true
-			}},
+			{name: "schtasks cannot run, no task exists", unverified: true, unreachable: true, build: matrixWindows("", false, true, false)},
+			{name: "termp's own task, the /XML query is refused", unverified: true, unreachable: true, build: matrixWindows("EXE", false, false, true)},
+			{name: "termp's own task, schtasks does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixWindows("EXE", false, false, false))},
+			{name: "no task, schtasks does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixWindows("", false, false, false))},
+			{name: "task of another install, schtasks does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixWindows(matrixOtherWindows, false, false, false))},
 		}
 	}
 }
@@ -335,10 +374,12 @@ func newMatrixEnv(t *testing.T, goos string, state matrixState) *matrixEnv {
 
 // matrixCell is what one command printed and did.
 type matrixCell struct {
-	text       string // the outcome, in one line
-	changes    string // service-manager calls other than status queries
-	definition string // unchanged, removed, rewritten, created
-	saved      bool   // setup only: the choice made beside start-at-login was saved
+	text           string // the outcome, in one line
+	calls          string // every service-manager call, in order
+	changes        string // those that are not status queries
+	definition     string // unchanged, removed, rewritten, created
+	saved          bool   // setup only: the choice made beside start-at-login was saved
+	leftUnverified bool   // it wrote a definition without --force that is then not provably termp's own
 }
 
 type matrixCommand struct {
@@ -480,26 +521,7 @@ func matrixCommands() []matrixCommand {
 	}
 	return []matrixCommand{
 		{name: "status", bounded: true, run: func(t *testing.T, env *matrixEnv, cell *matrixCell) {
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-			defer cancel()
-			state := env.manager.StatusContext(ctx)
-			_, section, _ := strings.Cut(formatStatus(statusInfo{
-				serviceSupported:  state.Supported,
-				serviceInstalled:  state.Installed,
-				serviceUnverified: state.ForeignTask,
-				serviceUnchecked:  state.Unchecked,
-				serviceLoaded:     state.Loaded,
-				serviceEnabled:    state.Enabled,
-				servicePath:       state.Path,
-				servicePathLabel:  autostartLocationLabel(env.goos),
-				serviceMessage:    state.Message,
-			}), "\nAutostart\n")
-			section, _, _ = strings.Cut(section, "\n\n")
-			var fields []string
-			for _, line := range strings.Split(section, "\n") {
-				fields = append(fields, strings.Join(strings.Fields(line), " "))
-			}
-			cell.text = strings.Join(fields, " / ")
+			cell.text = matrixStatus(t, env)
 		}},
 		{name: "stop", bounded: true, run: func(t *testing.T, env *matrixEnv, cell *matrixCell) {
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -538,6 +560,41 @@ func matrixCommands() []matrixCommand {
 	}
 }
 
+// matrixStatus runs the real `termp status` and keeps its Autostart section.
+func matrixStatus(t *testing.T, env *matrixEnv) string {
+	t.Helper()
+	oldLister, oldTimeout := newOneShotLister, statusTimeout
+	newOneShotLister = func() detector.ProcessLister { return watchTestLister{} }
+	defer func() { newOneShotLister, statusTimeout = oldLister, oldTimeout }()
+	t.Setenv("DISCORD_IPC_PATH", filepath.Join(env.home, "no-discord"))
+	if env.runner.hang {
+		// The query returns only after status has stopped waiting for it.
+		env.runner.late, statusTimeout = make(chan struct{}), 100*time.Millisecond
+		defer func() {
+			env.runner.mu.Lock()
+			env.runner.gaveUp = true
+			env.runner.mu.Unlock()
+			close(env.runner.late)
+		}()
+	}
+	out, err := captureStdout(t, func() error { return status(nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(out, "\nAutostart\n")
+	section, _, _ = strings.Cut(section, "\n\n")
+	var fields []string
+	for _, line := range strings.Split(section, "\n") {
+		words := strings.Fields(line)
+		// status labels the location for the host it runs on; the cell is about env.goos.
+		if len(words) > 0 && words[0] == autostartLocationLabel(runtime.GOOS) {
+			words[0] = autostartLocationLabel(env.goos)
+		}
+		fields = append(fields, strings.Join(words, " "))
+	}
+	return strings.Join(fields, " / ")
+}
+
 // matrixRun runs one command in a fresh home and reports what it printed and did.
 func matrixRun(t *testing.T, goos string, state matrixState, command matrixCommand) matrixCell {
 	t.Helper()
@@ -545,7 +602,7 @@ func matrixRun(t *testing.T, goos string, state matrixState, command matrixComma
 	before := env.definition()
 	var cell matrixCell
 	command.run(t, env, &cell)
-	cell.changes = env.runner.changes()
+	cell.calls, cell.changes = env.runner.summary(true), env.runner.summary(false)
 	switch after := env.definition(); {
 	case after == before:
 		cell.definition = "unchanged"
@@ -555,6 +612,9 @@ func matrixRun(t *testing.T, goos string, state matrixState, command matrixComma
 		cell.definition = "created"
 	default:
 		cell.definition = "rewritten"
+	}
+	if !command.forced && (cell.definition == "created" || cell.definition == "rewritten") {
+		cell.leftUnverified = env.manager.Status().ForeignTask
 	}
 	launcher := filepath.Join(filepath.Dir(env.exe), "termpw.exe")
 	replacer := strings.NewReplacer(
@@ -577,13 +637,20 @@ func matrixBroken(state matrixState, command matrixCommand, cell matrixCell) str
 		return "stopped the daemon although the removal was refused"
 	case state.unverified && command.setup && !cell.saved:
 		return "lost the setup choice that has nothing to do with autostart"
+	case cell.leftUnverified:
+		return "wrote a definition without --force that is then not provably termp's own"
 	case state.on && command.name == "status" && (strings.Contains(cell.text, "Installed no") ||
 		strings.Contains(cell.text, "Loaded no") || strings.Contains(cell.text, "Enabled no")):
 		return "reports autostart as off while the service manager runs it"
 	case state.on && command.name == "stop" && !strings.HasSuffix(cell.text, "autostart: true)"):
 		return "does not expect the daemon to be started again"
-	case state.unchecked && command.name == "stop" && strings.Contains(cell.text, "--force"):
-		return "offers to remove an autostart that nobody has seen"
+	case state.unreachable && (command.name == "stop" || command.setup) && strings.Contains(cell.text, "--force"):
+		return "offers a command that cannot work while the service manager gives no answer"
+	case state.hangs && state.present && command.name == "status" && strings.Contains(cell.text, "Installed no"):
+		return "says not installed although the service manager never answered"
+	case state.hangs && state.unverified && command.name == "status" &&
+		!strings.Contains(cell.text, "different installation") && !strings.Contains(cell.text, "Installed unknown"):
+		return "lost what the definition file says because the service manager never answered"
 	}
 	return ""
 }
@@ -598,13 +665,13 @@ func TestAutostartMatrix(t *testing.T) {
 			for _, state := range matrixStates(goos) {
 				fmt.Fprintf(&transcript, "## %s: %s\n", goos, state.name)
 				for _, command := range matrixCommands() {
-					if state.boundedOnly && !command.bounded {
+					if state.hangs && !command.bounded {
 						continue
 					}
 					cell := matrixRun(t, goos, state, command)
-					fmt.Fprintf(&transcript, "%s\n    %s\n    runs: %s; definition: %s\n", command.name, cell.text, cell.changes, cell.definition)
+					fmt.Fprintf(&transcript, "%s\n    %s\n    calls: %s; definition: %s\n", command.name, cell.text, cell.calls, cell.definition)
 					if broken := matrixBroken(state, command, cell); broken != "" {
-						t.Errorf("%s, %s: %s\n    %s\n    runs: %s; definition: %s", state.name, command.name, broken, cell.text, cell.changes, cell.definition)
+						t.Errorf("%s, %s: %s\n    %s\n    calls: %s; definition: %s", state.name, command.name, broken, cell.text, cell.calls, cell.definition)
 					}
 				}
 				transcript.WriteByte('\n')

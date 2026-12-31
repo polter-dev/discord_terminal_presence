@@ -108,6 +108,8 @@ func (m hostileManager) Uninstall(bool) (service.State, error)       { return m.
 func (m hostileManager) Enable() (service.State, error)              { return m.state, m.err }
 func (m hostileManager) Disable() (service.State, error)             { return m.state, m.err }
 func (m hostileManager) Status() service.State                       { return m.state }
+func (m hostileManager) StatusContext(context.Context) service.State { return m.state }
+func (m hostileManager) DefinitionState() service.State              { return m.state }
 
 type fixedRelease struct {
 	result updatepkg.Result
@@ -273,7 +275,7 @@ func testHostileText(t *testing.T, hostile string) {
 	// The service manager.
 	state := service.State{Supported: true, Installed: true, Path: "/" + hostile, Message: hostile}
 	for _, manager := range []hostileManager{{state, nil}, {state, hostileErr}} {
-		for _, args := range [][]string{{"install", "--force"}, {"uninstall"}, {"disable"}, {"enable"}} {
+		for _, args := range [][]string{{"install", "--force"}, {"uninstall"}, {"disable"}, {"enable"}, {"status"}} {
 			check(fmt.Sprintf("service/%s/error=%t", args[0], manager.err != nil), func(*testing.T) {
 				newAutostartManager = func() autostartManager { return manager } // restored by withFakeAutostartManager
 			}, command(args...))

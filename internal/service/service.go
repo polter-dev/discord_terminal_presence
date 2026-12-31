@@ -335,6 +335,24 @@ func (m Manager) StatusContext(ctx context.Context) State {
 	return m.status(ctx, true)
 }
 
+// DefinitionState reports what can be read without asking the service manager, so
+// that it stays known when the manager does not answer. On macOS and Linux that is
+// the definition file: whether it exists, whether it is termp's own and why not,
+// with Loaded and Enabled "unknown". On Windows only Task Scheduler holds the
+// definition, so nothing is known (ForeignTask and Unchecked).
+func (m Manager) DefinitionState() State {
+	switch m.GOOS {
+	case "darwin":
+		return darwinService{runner: m.runner(), executable: m.Executable}.definition()
+	case "linux":
+		return linuxService{runner: m.runner(), executable: m.Executable}.definition()
+	case "windows":
+		return State{Supported: true, Path: TaskName, Loaded: "unknown", Enabled: "unknown", ForeignTask: true, Unchecked: true}
+	default:
+		return m.Status()
+	}
+}
+
 func (m Manager) status(ctx context.Context, live bool) State {
 	switch m.GOOS {
 	case "darwin":

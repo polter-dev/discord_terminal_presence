@@ -34,8 +34,10 @@ the install error names the affected service plus the native status command to c
 Only states known to have been active or enabled are restored during rollback, and
 reactivation failures are joined into the install error so incomplete rollback is visible
 (#527).
-`Status()` reports any foreign definition as not loaded and not enabled without asking the
-service manager, and callers rely on that. A forced takeover therefore probes the live state
+On macOS and Linux `Status()` reports any foreign definition as not loaded and not enabled
+without asking the service manager, and callers rely on that. (On Windows the definition
+lives in Task Scheduler, so `Status()` always queries it; it reports a foreign task as not
+loaded and not enabled all the same.) A forced takeover therefore probes the live state
 itself (`loadedState` on macOS, `activationState` on Linux, the same helpers `StatusContext`
 uses) before replacing the definition, as Windows already did, so rollback restores a foreign
 service that was running or enabled, leaves one that was off alone, and warns when the state
@@ -48,8 +50,15 @@ that cannot be read) with `Installed` still false and `ForeignTask` set. Before 
 a running, enabled unit, job or task as not loaded and not enabled on all three systems.
 `State.Unchecked` comes with `ForeignTask` when the service manager could not be asked at all
 (the Windows task queries failing or running out of time), so not even the existence of a
-definition is known; there `Loaded` and `Enabled` are "unknown". A refused action still runs
-no service-manager command, because it reads `Status()`.
+definition is known; there `Loaded` and `Enabled` are "unknown". On macOS and Linux a refused
+action still runs no service-manager command, because it reads `Status()`.
+`DefinitionState()` is the part that needs no service manager. On macOS and Linux it is what
+the definition file says (`definition()`, which `status` builds on): the path, whether a
+definition exists, whether it is termp's own and the reason when it is not, with `Loaded` and
+`Enabled` "unknown" (macOS without a plist: `Loaded` "false", as nothing can be loaded). On
+Windows nothing can be known without Task Scheduler, so it returns `ForeignTask` with
+`Unchecked`. `termp status` shows it when the service manager does not answer in time, and
+`termp uninstall --all` decides from it whether a removal would be refused (#830).
 macOS and Linux write a definition through `replaceDefinition` (`rollback.go`): a temporary
 directory beside it, then a rename. An in-place write truncated the file first, so a full disk
 left it empty, and the ownership check then refused a plain retry (#712 for the unit, #724 for
@@ -339,11 +348,22 @@ another kind of non-regular file (links are followed), makes ownership unknown; 
 unable to read what the user's systemd can. The
 refusal names each such file and says to remove it or run `termp autostart uninstall --force`,
 because `install --force` leaves drop-ins in place (`linuxRefusal`); every other Linux
-refusal has the wording macOS and Windows use. No action changes a drop-in; a forced
+refusal has the wording macOS and Windows use. That advice is added by `linuxRefusal` and is
+not part of `State.Message`, which is also shown when systemd cannot be reached and no
+`--force` command can work.
+A drop-in also counts when there is no unit: it would apply to the unit an install writes.
+An unforced `Install` or `InstallDefinition` therefore refuses, before it writes anything,
+when the drop-ins present would leave the new unit not provably termp's own; the error names
+the files and says to remove them or run `termp autostart install --force`, and the returned
+state has `ForeignTask` so setup skips with the same text. With `--force` the unit is written
+and the state's message names the drop-ins. `Status()` still reports no autostart there,
+because a drop-in without a unit starts nothing. No action changes a drop-in; a forced
 uninstall that leaves any behind names them in `State.Message`, which the CLI prints. An
 unforced one stays silent, as it was for an owned unit before #830.
 Drop-ins elsewhere
-(`/etc/systemd/user`, `/run`, `/usr/lib`, `~/.local/share/systemd/user`, `service.d/`) are not
+(`/etc/systemd/user`, `/run`, `/usr/lib`, `~/.local/share/systemd/user`, `service.d/`,
+`$XDG_RUNTIME_DIR/systemd/user/termp.service.d` from `systemctl edit --runtime`, and
+`~/.config/systemd/user.control` and its runtime twin from `systemctl set-property`) are not
 seen; `systemctl --user cat` would show them but needs a live user manager, and is not called.
 `TestSystemdReleasedUnitsStayOwned` holds every escaping the released template produced.
 The macOS launch agent runs `start --foreground --internal-daemon-log` and sends
