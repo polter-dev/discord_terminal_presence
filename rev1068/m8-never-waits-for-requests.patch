@@ -1,0 +1,15 @@
+diff --git a/cmd/termp/control_windows.go b/cmd/termp/control_windows.go
+index 809ca3b..4c68866 100644
+--- a/cmd/termp/control_windows.go
++++ b/cmd/termp/control_windows.go
+@@ -58,9 +58,7 @@ func startControlServer(ctx context.Context, pid int, handler controlHandler) (f
+ 		}
+ 	}()
+ 	return func() {
+-		if closeListener() {
+-			wg.Wait()
+-		}
++		closeListener()
+ 	}, nil
+ }
+ 

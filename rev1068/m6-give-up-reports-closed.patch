@@ -1,0 +1,13 @@
+diff --git a/cmd/termp/control_windows.go b/cmd/termp/control_windows.go
+index 809ca3b..5f1d071 100644
+--- a/cmd/termp/control_windows.go
++++ b/cmd/termp/control_windows.go
+@@ -78,7 +78,7 @@ func closeControlListener(listener net.Listener) bool {
+ 		case <-time.After(50 * time.Millisecond):
+ 		}
+ 	}
+-	return false
++	return true
+ }
+ 
+ func sendControlRequest(ctx context.Context, pid int, request controlRequest) (controlResponse, error) {

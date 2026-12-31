@@ -1,0 +1,32 @@
+diff --git a/cmd/termp/control_windows.go b/cmd/termp/control_windows.go
+index 809ca3b..30b17d2 100644
+--- a/cmd/termp/control_windows.go
++++ b/cmd/termp/control_windows.go
+@@ -8,7 +8,6 @@ import (
+ 	"net"
+ 	"strconv"
+ 	"sync"
+-	"time"
+ 
+ 	"github.com/Microsoft/go-winio"
+ 	"golang.org/x/sys/windows"
+@@ -68,17 +67,8 @@ func startControlServer(ctx context.Context, pid int, handler controlHandler) (f
+ // close that meets a connection being set up: the listener goes on and Close never returns
+ // (#1062). Another Close then ends it, and the lost one returns with it.
+ func closeControlListener(listener net.Listener) bool {
+-	const attempts = 40
+-	closed := make(chan error, attempts)
+-	for range attempts {
+-		go func() { closed <- listener.Close() }()
+-		select {
+-		case <-closed:
+-			return true
+-		case <-time.After(50 * time.Millisecond):
+-		}
+-	}
+-	return false
++	_ = listener.Close()
++	return true
+ }
+ 
+ func sendControlRequest(ctx context.Context, pid int, request controlRequest) (controlResponse, error) {

@@ -1,0 +1,13 @@
+diff --git a/cmd/termp/control_windows.go b/cmd/termp/control_windows.go
+index 809ca3b..ce65f76 100644
+--- a/cmd/termp/control_windows.go
++++ b/cmd/termp/control_windows.go
+@@ -75,7 +75,7 @@ func closeControlListener(listener net.Listener) bool {
+ 		select {
+ 		case <-closed:
+ 			return true
+-		case <-time.After(50 * time.Millisecond):
++		case <-time.After(250 * time.Millisecond):
+ 		}
+ 	}
+ 	return false

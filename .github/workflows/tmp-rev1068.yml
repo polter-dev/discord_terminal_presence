@@ -1,0 +1,122 @@
+name: tmp rev1068
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmp-rev1068-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repro:
+    name: repro ${{ matrix.side }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [main, head]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Use the control server of main
+        if: matrix.side == 'main'
+        run: |
+          git apply --ignore-whitespace rev1068/main.patch
+          rm cmd/termp/control_close_windows_test.go
+          git diff --stat
+      - name: Build
+        run: |
+          go vet ./cmd/termp
+          go test -c -o t.exe ./cmd/termp
+      - name: New test, 20 processes
+        run: |
+          cd cmd/termp
+          pass=0; fail=0
+          for n in $(seq 20); do
+            if out=$(../../t.exe -test.run '^TestWindowsControlServerStopReturns$' -test.v -test.timeout 60s 2>&1); then pass=$((pass+1)); else fail=$((fail+1)); fi
+            echo "$out" | grep -E 'did not return|^---|panic|windows_test.go' || true
+          done
+          echo "RESULT StopReturns ${{ matrix.side }}: $pass passed, $fail failed"
+      - name: Failed start through start(), 5 processes
+        run: |
+          cd cmd/termp
+          pass=0; fail=0
+          for n in 1 2 3 4 5; do
+            if out=$(../../t.exe -test.run '^TestRev1068FailedStartReturns$' -test.v -test.timeout 170s 2>&1); then pass=$((pass+1)); else fail=$((fail+1)); fi
+            echo "$out" | grep -E 'rev1068_windows|^---|panic:' || true
+          done
+          echo "RESULT FailedStart ${{ matrix.side }}: $pass passed, $fail failed"
+      - name: Request in progress is answered
+        if: always()
+        run: |
+          cd cmd/termp
+          ../../t.exe -test.run '^TestRev1068RequestInProgressIsAnswered$' -test.v -test.timeout 120s 2>&1 | grep -E 'rev1068_windows|^---|panic:|^PASS|^FAIL' | head -30
+      - name: Nothing left behind, and the other Windows control tests
+        if: matrix.side == 'head'
+        run: |
+          cd cmd/termp
+          ../../t.exe -test.run '^(TestRev1068NothingLeftBehind|TestCloseControlListenerGivesUp|TestWindowsControlPipeRoundTripValidatesServerProcess)$' -test.v -test.timeout 300s
+
+  daemonlog:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test ./cmd/termp -run '^TestDaemonLog' -count=30 -timeout 15m
+
+  mutation:
+    name: ${{ matrix.m }}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        m:
+          - m1-one-close-helper-kept
+          - m2-one-attempt-then-give-up
+          - m3-never-gives-up
+          - m4-interval-5s
+          - m5-interval-250ms
+          - m6-give-up-reports-closed
+          - m7-waits-even-after-give-up
+          - m8-never-waits-for-requests
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply
+        run: |
+          git apply --ignore-whitespace "rev1068/${{ matrix.m }}.patch"
+          git diff
+          go vet ./cmd/termp
+      - name: The tests of the pull request
+        timeout-minutes: 6
+        run: |
+          if go test ./cmd/termp -run '^(TestWindowsControl|TestCloseControlListener)' -v -count=1 -timeout 4m; then echo "RESULT ${{ matrix.m }}: SURVIVED"; else echo "RESULT ${{ matrix.m }}: KILLED"; fi
+      - name: The reviewer's request test
+        timeout-minutes: 4
+        run: |
+          go test ./cmd/termp -run '^TestRev1068RequestInProgressIsAnswered$' -v -count=1 -timeout 2m 2>&1 | head -20 || true
