@@ -512,12 +512,18 @@ detected or the featured tool's ID changes, whichever comes first.
   `arm` covers "already idle", because detections arrive only on change. The first
   detection is a baseline, not a change. Moments are handled on the
   `runPeriodicAutomaticUpdate` goroutine, so a restart cannot interrupt an install.
-- *Refused moments:* `approve` skips the restart while `auto_update` is off or the config is
-  unreadable, but keeps it armed. `run` calls `configReloaded` after every reload it accepts,
-  which is a new moment if the daemon is idle, so the restart follows the config fix with no
-  tool opening or closing (#824). With a tool open, a reload is no moment. Each reload causes
-  at most one attempt, and the first approval ends the loop that could make another. While
-  the file refuses, `termp status` prints no `Automatic` row.
+- *Stale moments (#867):* a buffered moment only says to look. `approve` asks `safeNow`
+  before and after the version check: no tool detected, or the featured tool changed less
+  than `restartChangeWindow` (2 s) ago. A tool change seen during an update refresh, which
+  can be a five-minute install, is stale when the refresh ends (`refreshDone`); being idle
+  is not. A refused moment keeps the restart armed for the next idle or changed tool.
+- *Refused moments:* `approve` skips the restart while `auto_update` is off or the config
+  is unreadable, also when that happens during the version check, but keeps it armed. `run`
+  calls `configReloaded` after every reload it accepts, which is a new moment if the daemon
+  is idle, so the restart follows the config fix with no tool opening or closing (#824).
+  With a tool open, a reload is no moment. Each reload causes at most one attempt of its
+  own, and the first approval ends the loop that could make another. While the file
+  refuses, `termp status` prints no `Automatic` row.
 - *Confirmation:* `checkNextDaemon` runs `<path> --version` after the install and again at
   the moment. It accepts the target or newer, because Homebrew can install a release
   published after the cached check. **Every future release must keep `termp --version`

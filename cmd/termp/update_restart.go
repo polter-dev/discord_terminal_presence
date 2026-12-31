@@ -25,6 +25,10 @@ import (
 // first time it runs. It never delays the run loop.
 const nextDaemonVersionTimeout = 30 * time.Second
 
+// restartChangeWindow is how long a change of featured tool counts as the start
+// of its session. It only has to cover the --version check.
+const restartChangeWindow = 2 * time.Second
+
 var errRestartForUpdate = errors.New("restarting to finish an update")
 
 // updateRestart holds an installed update until the daemon may move onto it:
@@ -32,12 +36,13 @@ var errRestartForUpdate = errors.New("restarting to finish an update")
 // A nil *updateRestart never restarts.
 type updateRestart struct {
 	stopRun context.CancelCauseFunc
-	moment  chan struct{}
+	moment  chan struct{} // says to look; safeNow decides (issue #867)
 
 	mu       sync.Mutex
-	target   string // installed release waiting for a restart, or ""
-	seen     bool   // whether any detection has arrived yet
-	featured string // featured tool ID, or "" when no tool is detected
+	target   string    // installed release waiting for a restart, or ""
+	seen     bool      // whether any detection has arrived yet
+	featured string    // featured tool ID, or "" when no tool is detected
+	changed  time.Time // when featured last changed, or zero once that is stale
 }
 
 // newUpdateRestart returns nil on Windows, which cannot replace a process in
@@ -62,6 +67,9 @@ func (r *updateRestart) observe(detection detector.Detection) {
 	defer r.mu.Unlock()
 	changed := r.seen && featured != r.featured
 	r.seen, r.featured = true, featured
+	if changed {
+		r.changed = time.Now()
+	}
 	if featured == "" || changed {
 		r.signalLocked()
 	}
@@ -89,6 +97,24 @@ func (r *updateRestart) configReloaded() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.signalIfIdleLocked()
+}
+
+// refreshDone makes a tool change seen during an update refresh stale, because
+// an install can take minutes. An idle daemon keeps its moment.
+func (r *updateRestart) refreshDone() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.changed = time.Time{}
+}
+
+// safeNow reports whether no tool is detected or the featured one just changed.
+func (r *updateRestart) safeNow() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.seen && (r.featured == "" || time.Since(r.changed) < restartChangeWindow)
 }
 
 func (r *updateRestart) signalIfIdleLocked() {
@@ -120,16 +146,27 @@ func (r *updateRestart) pending() string {
 	return r.target
 }
 
-// approve runs at a restart moment. It stops the run loop, and reports true,
-// only if auto_update is still on and the binary is still the installed release.
-// A restart the config refuses stays armed for the next moment.
+// approve runs at a restart moment, which may be an old one. It stops the run
+// loop, and reports true, only if the moment is still safe, auto_update is still
+// on and the binary is still the installed release. A restart refused by the
+// moment or the config stays armed for the next moment.
 func (r *updateRestart) approve(ctx context.Context, currentConfig func() (config.Config, error)) bool {
 	target := r.pending()
 	if target == "" {
 		return false
 	}
-	if cfg, err := currentConfig(); err != nil || !cfg.AutoUpdate {
-		debugf("restart for %s skipped: auto_update is not on", target)
+	allowed := func() bool {
+		if cfg, err := currentConfig(); err != nil || !cfg.AutoUpdate {
+			debugf("restart for %s skipped: auto_update is not on", target)
+			return false
+		}
+		if !r.safeNow() {
+			debugf("restart for %s skipped: a tool is in use", target)
+			return false
+		}
+		return true
+	}
+	if !allowed() {
 		return false
 	}
 	if _, err := checkNextDaemon(ctx, target); err != nil {
@@ -137,6 +174,9 @@ func (r *updateRestart) approve(ctx context.Context, currentConfig func() (confi
 			recordUnappliedUpdate(target, err, false)
 			r.arm("")
 		}
+		return false
+	}
+	if !allowed() { // the check can take seconds
 		return false
 	}
 	r.stopRun(errRestartForUpdate)

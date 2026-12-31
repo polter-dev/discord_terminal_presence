@@ -277,10 +277,128 @@ func TestIdleDaemonRestartsAfterAutomaticInstall(t *testing.T) {
 	}
 }
 
+// slowInstall installs v1.2.0, and during runs in the middle of it.
+type slowInstall struct {
+	during func()
+	fails  bool
+}
+
+func (s slowInstall) Run(context.Context, updatepkg.Command, io.Reader, io.Writer, io.Writer) error {
+	s.during()
+	if s.fails {
+		return errors.New("install failed")
+	}
+	nextDaemonVersion = func(context.Context) (string, error) { return "1.2.0", nil }
+	return nil
+}
+
+// A restart moment from the middle of an install is not acted on once a tool is
+// in use, and the next one still restarts, once (issue #867).
+func TestMomentDuringAnInstallIsNotUsedLater(t *testing.T) {
+	idle, claude, codex := detector.Detection{None: true}, detected("claude"), detected("codex")
+	for name, tt := range map[string]struct {
+		during []detector.Detection
+		reload bool // a config reload after the first of them
+		fails  bool
+		atOnce bool // the restart follows the install
+		next   detector.Detection
+	}{
+		"another tool opens, then closes":      {during: []detector.Detection{codex}, next: idle},
+		"another tool opens, then another":     {during: []detector.Detection{codex}, next: claude},
+		"closes and another opens":             {during: []detector.Detection{idle, codex}, next: idle},
+		"closes, reload, another opens":        {during: []detector.Detection{idle, codex}, reload: true, next: idle},
+		"another tool opens, install fails":    {during: []detector.Detection{codex}, fails: true, next: idle},
+		"closes and stays closed":              {during: []detector.Detection{idle}, atOnce: true},
+		"another opens and closes":             {during: []detector.Detection{codex, idle}, atOnce: true},
+		"closes and install fails, stays idle": {during: []detector.Detection{idle}, fails: true, atOnce: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateUpdateState(t, "1.1.0")
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			r := newUpdateRestart("linux")
+			restarted := make(chan struct{}, 2)
+			r.stopRun = func(error) { restarted <- struct{}{} }
+			r.observe(claude)
+			r.arm("v1.1.0")
+			runner := slowInstall{fails: tt.fails, during: func() {
+				for i, d := range tt.during {
+					r.observe(d)
+					if i == 0 && tt.reload {
+						r.configReloaded()
+					}
+				}
+			}}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				runPeriodicAutomaticUpdate(ctx, autoUpdateConfig(true), "1.0.0", &flagIgnoringChecker{latest: "v1.2.0"}, runner, time.Hour, r)
+			}()
+			if !tt.atOnce {
+				select {
+				case <-restarted:
+					t.Fatal("restarted while codex was in use")
+				case <-time.After(200 * time.Millisecond):
+				}
+				r.observe(tt.next)
+			}
+			waitForStop(t, done)
+			if ctx.Err() != nil || len(restarted) != 1 {
+				t.Fatalf("%d restarts, %v; want one", len(restarted), ctx.Err())
+			}
+		})
+	}
+}
+
+// What changes while `termp --version` runs counts too (issue #867).
+func TestRestartChecksAgainAfterTheVersionCheck(t *testing.T) {
+	idle := detector.Detection{None: true}
+	for name, tt := range map[string]struct {
+		during func(r *updateRestart, on *atomic.Bool)
+		want   bool
+	}{
+		"nothing":                {func(*updateRestart, *atomic.Bool) {}, true},
+		"auto_update turned off": {func(_ *updateRestart, on *atomic.Bool) { on.Store(false) }, false},
+		"a tool just opened":     {func(r *updateRestart, _ *atomic.Bool) { r.observe(detected("codex")) }, true},
+		"a tool opened earlier": {func(r *updateRestart, _ *atomic.Bool) {
+			r.observe(detected("codex"))
+			time.Sleep(2500 * time.Millisecond)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateUpdateState(t, "1.1.0")
+			var on atomic.Bool
+			on.Store(true)
+			currentConfig := func() (config.Config, error) { return autoUpdateConfig(on.Load())() }
+			r := newUpdateRestart("linux")
+			restarts := 0
+			r.stopRun = func(error) { restarts++ }
+			r.observe(idle)
+			r.arm("v1.1.0")
+			nextDaemonVersion = func(context.Context) (string, error) { tt.during(r, &on); return "1.1.0", nil }
+			if got := r.approve(context.Background(), currentConfig); got != tt.want || (restarts == 1) != tt.want {
+				t.Fatalf("approved = %t with %d restarts, want %t", got, restarts, tt.want)
+			}
+			if tt.want {
+				return
+			}
+			// Still armed for the next moment.
+			on.Store(true)
+			nextDaemonVersion = func(context.Context) (string, error) { return "1.1.0", nil }
+			hasMoment(r)
+			r.observe(idle)
+			if !hasMoment(r) || !r.approve(context.Background(), currentConfig) || restarts != 1 {
+				t.Fatalf("%d restarts at the next idle moment, want one", restarts)
+			}
+		})
+	}
+}
+
 func TestRestartNeedsAutoUpdateAtTheMoment(t *testing.T) {
 	isolateUpdateState(t, "1.1.0")
 	r := newUpdateRestart("linux")
 	r.stopRun = func(error) { t.Fatal("restarted with auto_update off") }
+	r.observe(detector.Detection{None: true})
 	r.arm("v1.1.0")
 	if r.approve(context.Background(), autoUpdateConfig(false)) {
 		t.Fatal("approved with auto_update off")
