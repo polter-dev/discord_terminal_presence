@@ -1,0 +1,77 @@
+name: tmp 1044 launchd
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: What launchd runs for padded keys and paths
+        shell: python3 {0}
+        run: |
+          import os, subprocess, time
+          uid = os.getuid()
+          root = os.path.expanduser("~/probe1044")
+          os.makedirs(root)
+          def script(name, marker):
+              p = f"{root}/{name}"
+              with open(p, "w") as f:
+                  f.write(f'#!/bin/sh\necho ran >> "$(dirname "$0")/$MARK.{marker}"\n')
+              os.chmod(p, 0o755)
+              return p
+          one, two = script("one", "ONE"), script("two", "TWO")
+          tool, padded = script("tool", "UNPADDED"), script("tool ", "PADDED")
+          def prog(key, p): return f"<key>{key}</key><string>{p}</string>"
+          def args(p, key="ProgramArguments"): return f"<key>{key}</key><array><string>{p}</string><string>x</string></array>"
+          cases = {
+              "padded-key-beside-arguments": prog(" Program ", one) + args(two),
+              "A-program-then-padded": prog("Program", one) + prog(" Program ", two),
+              "A-padded-then-program": prog(" Program ", two) + prog("Program", one),
+              "A-arguments-then-padded": args(one) + args(two, "ProgramArguments "),
+              "padded-program-both-exist": prog("Program", tool + " "),
+              "padded-argument-both-exist": args(tool + " "),
+              "padded-program-missing": prog("Program", one + " "),
+              "padded-argument-missing": args(one + " "),
+              "only-padded-key": prog(" Program ", one),
+              "duplicate-two-last": prog("Program", one) + prog("Program", two),
+              "duplicate-one-last": prog("Program", two) + prog("Program", one),
+              "D-white-space-then-program": prog("Program", "  ") + prog("Program", one),
+              "D-white-space-argument-then-program": args("  ") + prog("Program", one),
+              "only-white-space-program": prog("Program", "  "),
+              "white-space-program-last": prog("Program", one) + prog("Program", "  "),
+              "after-plist-end": prog("Program", one) + "@@",
+          }
+          def run(*a):
+              return subprocess.run(a, capture_output=True, text=True, timeout=30)
+          for name, body in cases.items():
+              label = "dev.probe1044." + name
+              tail = ""
+              if body.endswith("@@"):
+                  body, tail = body[:-2], prog("Program", two)
+              path = f"{root}/{label}.plist"
+              with open(path, "w") as f:
+                  f.write('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+                          + prog("Label", label) + body
+                          + f"<key>EnvironmentVariables</key><dict><key>MARK</key><string>{name}</string></dict>"
+                          + "<key>RunAtLoad</key><true/></dict></plist>" + tail + "\n")
+              b = run("launchctl", "bootstrap", f"gui/{uid}", path)
+              marks = []
+              for _ in range(20):
+                  time.sleep(0.25)
+                  marks = sorted(x for x in os.listdir(root) if x.startswith(name + "."))
+                  if marks: break
+              p = run("launchctl", "print", f"gui/{uid}/{label}")
+              keep = [repr(l.strip()) for l in p.stdout.replace(root, "ROOT").split("\n")
+                      if l.strip().startswith(("program =", "last exit", "runs =", "state ="))]
+              print(f"== {name}: bootstrap rc={b.returncode} {(b.stdout + b.stderr).strip()!r}; MARKERS={marks}; print rc={p.returncode}")
+              for l in keep: print("    ", l)
+              o = run("launchctl", "bootout", f"gui/{uid}/{label}")
+              print("     bootout rc", o.returncode, flush=True)
+              os.remove(path)
+          left = run("launchctl", "list").stdout
+          print("left loaded:", [l for l in left.split("\n") if "probe1044" in l])
+          for f in os.listdir(root): os.remove(f"{root}/{f}")
+          os.rmdir(root)
+          print("removed:", not os.path.exists(root))
