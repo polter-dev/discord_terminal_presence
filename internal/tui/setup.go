@@ -28,9 +28,10 @@ type SetupInstalledFunc func() (bool, error)
 // SetupExeFunc resolves the executable path used for autostart.
 type SetupExeFunc func() (string, error)
 
-// SetupSkipAutostartError, returned by a SetupExeFunc, makes setup skip autostart
-// and still save the config, reporting Err as a warning instead of failing, as for
-// a binary `termp autostart install` would refuse (#664).
+// SetupSkipAutostartError makes setup skip autostart and still save the config,
+// reporting Err as a warning instead of failing. A SetupExeFunc returns it for a
+// binary `termp autostart install` would refuse (#664); a SetupInstallFunc or
+// SetupUninstallFunc returns it when it refused before changing anything (#830).
 type SetupSkipAutostartError struct{ Err error }
 
 func (e SetupSkipAutostartError) Error() string { return e.Err.Error() }
@@ -625,6 +626,14 @@ func applySetup(original, desired config.Config, save SetupSaveFunc, install Set
 		autostart = "removed"
 		if uninstall != nil {
 			reconcileErr = uninstall()
+		}
+	}
+	var skip SetupSkipAutostartError
+	if errors.As(reconcileErr, &skip) {
+		warning, reconcileErr = skip.Error(), nil
+		autostart = "skipped (the reason is printed when setup exits)"
+		if uninstallRequired {
+			autostart = "left unchanged and may still be on (the reason is printed when setup exits)"
 		}
 	}
 	if reconcileErr == nil {

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
 type darwinService struct {
@@ -189,68 +191,56 @@ func (s darwinService) Enable() (State, error) {
 }
 
 func (s darwinService) Status() State {
-	return s.StatusContext(context.Background())
+	return s.status(context.Background(), false)
 }
 
-func (s darwinService) StatusContext(ctx context.Context) State {
+// definition is what the plist says; launchd is not asked. Without a plist there
+// is nothing to ask about, so Loaded is "false" then.
+func (s darwinService) definition() State {
 	path, err := launchAgentPath()
 	if err != nil {
 		return State{Supported: true, Loaded: "unknown", Enabled: "unknown"}
 	}
 	state := State{Supported: true, Path: path, Loaded: "unknown", Enabled: "n/a"}
 	if _, err := os.Stat(path); err == nil {
-		state.Installed = true
-		definition, readErr := os.ReadFile(path)
-		if readErr != nil {
-			state.Installed = false
-			state.Loaded = "false"
-			state.Enabled = "false"
-			state.ForeignTask = true
-			state.Message = fmt.Sprintf(
-				"launchd plist %s ownership could not be verified because the definition could not be read: %v",
-				path, readErr,
-			)
-			return state
-		}
-		target, parseErr := launchAgentExecutable(definition)
-		switch {
-		case parseErr != nil:
-			state.Installed = false
-			state.Loaded = "false"
-			state.Enabled = "false"
-			state.ForeignTask = true
-			state.Message = fmt.Sprintf(
-				"launchd plist %s ownership could not be verified because it could not be parsed: %v",
-				path, parseErr,
-			)
-			return state
-		case s.executable == "":
-			state.Installed = false
-			state.Loaded = "false"
-			state.Enabled = "false"
-			state.ForeignTask = true
-			state.Message = fmt.Sprintf(
-				"launchd plist %s ownership could not be verified because the running termp executable could not be resolved",
-				path,
-			)
-			return state
-		case isForeignUnixExecutable(target, s.executable):
-			state.Installed = false
-			state.Loaded = "false"
-			state.Enabled = "false"
-			state.ForeignTask = true
-			state.Message = fmt.Sprintf(
-				"launchd plist %s belongs to a different installation: targets %q, running executable is %q",
-				path, target, s.executable,
-			)
-			return state
-		}
+		state.Message = s.unverified(path)
+		state.ForeignTask = state.Message != ""
+		state.Installed = !state.ForeignTask
 	} else if os.IsNotExist(err) {
 		state.Loaded = "false"
-		return state
 	}
-	state.Loaded = s.loadedState(ctx)
 	return state
+}
+
+// status asks launchd about a plist that is not provably termp's own only when live is set.
+func (s darwinService) status(ctx context.Context, live bool) State {
+	state := s.definition()
+	switch {
+	case state.Path == "" || state.Loaded == "false":
+	case state.ForeignTask && !live:
+		state.Loaded, state.Enabled = "false", "false"
+	default:
+		state.Loaded = s.loadedState(ctx)
+	}
+	return state
+}
+
+// unverified says why the plist at path is not provably termp's own, or "" when it is.
+func (s darwinService) unverified(path string) string {
+	definition, err := usage.ReadStateFile(path) // never waits on a pipe: status reads this before its time limit
+	if err != nil {
+		return fmt.Sprintf("launchd plist %s ownership could not be verified because the definition could not be read: %v", path, err)
+	}
+	target, err := launchAgentExecutable(definition)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("launchd plist %s ownership could not be verified because it could not be parsed: %v", path, err)
+	case s.executable == "":
+		return fmt.Sprintf("launchd plist %s ownership could not be verified because the running termp executable could not be resolved", path)
+	case isForeignUnixExecutable(target, s.executable):
+		return fmt.Sprintf("launchd plist %s belongs to a different installation: targets %q, running executable is %q", path, target, s.executable)
+	}
+	return ""
 }
 
 func (s darwinService) loadedState(ctx context.Context) string {

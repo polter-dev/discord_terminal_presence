@@ -73,6 +73,8 @@ func (m *fakeSetupServiceManager) Status() service.State {
 	return service.State{Supported: true, Installed: m.installed}
 }
 
+func (m *fakeSetupServiceManager) StatusContext(context.Context) service.State { return m.Status() }
+
 func TestNewSetupModelWiresServiceUninstall(t *testing.T) {
 	cfg := config.Default()
 	cfg.StartAtLogin = true

@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+	"unicode/utf8"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
 type linuxService struct {
@@ -22,7 +26,7 @@ func (s linuxService) Install(exe string, force bool) (State, error) {
 func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	status := s.Status()
 	if status.ForeignTask && !force {
-		return status, foreignTaskError(status.Message)
+		return status, linuxRefusal(status)
 	}
 	if status.ForeignTask {
 		// Status reports a foreign unit as disabled and inactive; rollback needs the live state.
@@ -31,6 +35,19 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	path, err := systemdUnitPath()
 	if err != nil {
 		return State{Supported: true}, err
+	}
+	// Only for a unit known to be absent: where the unit cannot be looked at, the steps
+	// below fail with the true reason.
+	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) && !force {
+		// Drop-ins left beside a missing unit apply to the one written here, and it
+		// would be enabled without being provably termp's own (#830).
+		if unit, err := BuildSystemdUnit(exe); err == nil {
+			if dropIns := (linuxService{executable: exe}).unverifiedDropIns(path, unit); len(dropIns) > 0 {
+				status.ForeignTask = true
+				status.Message = fmt.Sprintf("systemd unit %s would not be provably termp's own %s: %s", path, dropInReason, strings.Join(dropIns, ", "))
+				return status, fmt.Errorf("%s; remove them, or run `termp autostart install --force` to install it all the same", status.Message)
+			}
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return State{Supported: true, Path: path}, err
@@ -118,7 +135,7 @@ func (s linuxService) rollbackInstall(path string, previous definitionSnapshot, 
 func (s linuxService) Uninstall(force bool) (State, error) {
 	status := s.Status()
 	if status.ForeignTask && !force {
-		return status, foreignTaskError(status.Message)
+		return status, linuxRefusal(status)
 	}
 	path, err := systemdUnitPath()
 	if err != nil {
@@ -138,7 +155,12 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	if out, err := s.runner.Run("systemctl", "--user", "daemon-reload"); err != nil {
 		return State{Supported: true, Path: path}, fmt.Errorf("systemctl daemon-reload failed after removing %s; retry `systemctl --user daemon-reload`: %w: %s", path, err, strings.TrimSpace(string(out)))
 	}
-	return s.Status(), nil
+	state := s.Status()
+	// Only after a forced removal: the drop-ins may be why it needed --force.
+	if dropIns, _ := systemdDropIns(path); status.ForeignTask && len(dropIns) > 0 {
+		state.Message = fmt.Sprintf("drop-in files were left in place and will apply again if autostart is reinstalled: %s", strings.Join(dropIns, ", "))
+	}
+	return state, nil
 }
 
 func isBenignSystemctlDisableError(out []byte) bool {
@@ -159,7 +181,7 @@ func isBenignSystemctlDisableError(out []byte) bool {
 func (s linuxService) Disable() (State, error) {
 	status := s.Status()
 	if status.ForeignTask {
-		return status, foreignTaskError(status.Message)
+		return status, linuxRefusal(status)
 	}
 	path, err := systemdUnitPath()
 	if err != nil {
@@ -179,7 +201,7 @@ func (s linuxService) Disable() (State, error) {
 func (s linuxService) Enable() (State, error) {
 	status := s.Status()
 	if status.ForeignTask {
-		return status, foreignTaskError(status.Message)
+		return status, linuxRefusal(status)
 	}
 	path, err := systemdUnitPath()
 	if err != nil {
@@ -197,67 +219,56 @@ func (s linuxService) Enable() (State, error) {
 }
 
 func (s linuxService) Status() State {
-	return s.StatusContext(context.Background())
+	return s.status(context.Background(), false)
 }
 
-func (s linuxService) StatusContext(ctx context.Context) State {
+// definition is what the unit file and its drop-ins say; systemd is not asked.
+func (s linuxService) definition() State {
 	path, err := systemdUnitPath()
 	if err != nil {
 		return State{Supported: true, Loaded: "unknown", Enabled: "unknown"}
 	}
 	state := State{Supported: true, Path: path, Loaded: "unknown", Enabled: "unknown"}
 	if _, err := os.Stat(path); err == nil {
-		state.Installed = true
-		definition, readErr := os.ReadFile(path)
-		if readErr != nil {
-			state.Installed = false
-			state.Loaded = "false"
-			state.Enabled = "false"
-			state.ForeignTask = true
-			state.Message = fmt.Sprintf(
-				"systemd unit %s ownership could not be verified because the definition could not be read: %v",
-				path, readErr,
-			)
-			return state
-		}
-		target, parseErr := systemdUnitExecutable(definition)
-		switch {
-		case parseErr != nil:
-			state.Installed = false
-			state.Loaded = "false"
-			state.Enabled = "false"
-			state.ForeignTask = true
-			state.Message = fmt.Sprintf(
-				"systemd unit %s ownership could not be verified because it could not be parsed: %v",
-				path, parseErr,
-			)
-			return state
-		case s.executable == "":
-			state.Installed = false
-			state.Loaded = "false"
-			state.Enabled = "false"
-			state.ForeignTask = true
-			state.Message = fmt.Sprintf(
-				"systemd unit %s ownership could not be verified because the running termp executable could not be resolved",
-				path,
-			)
-			return state
-		case isForeignUnixExecutable(target, s.executable):
-			state.Installed = false
-			state.Loaded = "false"
-			state.Enabled = "false"
-			state.ForeignTask = true
-			state.Message = fmt.Sprintf(
-				"systemd unit %s belongs to a different installation: targets %q, running executable is %q",
-				path, target, s.executable,
-			)
-			return state
-		}
-	} else if os.IsNotExist(err) {
-		state.Installed = false
+		state.Message = s.unverified(path)
+		state.ForeignTask = state.Message != ""
+		state.Installed = !state.ForeignTask
 	}
-	state.Enabled, state.Loaded = s.activationState(ctx)
 	return state
+}
+
+// status asks systemd about a unit that is not provably termp's own only when live is set.
+func (s linuxService) status(ctx context.Context, live bool) State {
+	state := s.definition()
+	switch {
+	case state.Path == "":
+	case state.ForeignTask && !live:
+		state.Loaded, state.Enabled = "false", "false"
+	default:
+		state.Enabled, state.Loaded = s.activationState(ctx)
+	}
+	return state
+}
+
+// unverified says why the unit at path is not provably termp's own, or "" when it is.
+func (s linuxService) unverified(path string) string {
+	definition, err := usage.ReadStateFile(path) // never waits on a pipe: status reads this before its time limit
+	if err != nil {
+		return fmt.Sprintf("systemd unit %s ownership could not be verified because the definition could not be read: %v", path, err)
+	}
+	target, err := systemdUnitExecutable(definition)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("systemd unit %s ownership could not be verified: %v", path, err)
+	case s.executable == "":
+		return fmt.Sprintf("systemd unit %s ownership could not be verified because the running termp executable could not be resolved", path)
+	case isForeignUnixExecutable(target, s.executable):
+		return fmt.Sprintf("systemd unit %s belongs to a different installation: targets %q, running executable is %q", path, target, s.executable)
+	}
+	if dropIns := s.unverifiedDropIns(path, definition); len(dropIns) > 0 {
+		return fmt.Sprintf("systemd unit %s ownership could not be verified %s: %s", path, dropInReason, strings.Join(dropIns, ", "))
+	}
+	return ""
 }
 
 func (s linuxService) activationState(ctx context.Context) (enabled, active string) {
@@ -278,47 +289,250 @@ func systemctlState(out []byte, documented ...string) string {
 	return "unknown"
 }
 
+const dropInReason = "because of drop-in files that may change what it runs"
+
+// linuxRefusal explains a refused action. For drop-ins it names what works, because
+// taking the unit over would leave them in place. The advice is not part of the status
+// message, which is also shown when systemd cannot be reached.
+func linuxRefusal(status State) error {
+	if strings.Contains(status.Message, dropInReason) {
+		return errors.New(status.Message + "; remove them or run `termp autostart uninstall --force`")
+	}
+	return foreignTaskError(status.Message)
+}
+
+// systemdDropIns lists the .conf files beside the unit that systemd loads, in the
+// order it applies them, by file name. It leaves out what systemd ignores (v255):
+// conf_files_list never lists a hidden name, and unit_load_dropin gets nothing from
+// a folder, a dangling link or a link to /dev/null, which masks a drop-in.
+// shortcut: overrides in other systemd folders are not seen, read `systemctl --user cat` if they matter
+func systemdDropIns(unitPath string) ([]string, error) {
+	folder := unitPath + ".d"
+	entries, err := os.ReadDir(folder)
+	// A file in the folder's place, or above it, holds no drop-ins; systemd cannot open it either.
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		return nil, err
+	}
+	null, _ := os.Stat(os.DevNull)
+	var paths []string
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".conf") || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		path := filepath.Join(folder, entry.Name())
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) || err == nil && (info.IsDir() || os.SameFile(info, null)) {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+// unverifiedDropIns returns the drop-ins that keep a unit of termp's own from
+// provably running only termp, or nothing when the unit stays termp's own.
+func (s linuxService) unverifiedDropIns(unitPath string, unit []byte) []string {
+	runsTermp := func(files ...[]byte) bool {
+		target, err := systemdExecutable(files...)
+		return err == nil && !isForeignUnixExecutable(target, s.executable)
+	}
+	paths, err := systemdDropIns(unitPath)
+	if err != nil {
+		return []string{unitPath + ".d"}
+	}
+	files := [][]byte{unit}
+	var suspects []string
+	unread := false
+	for _, path := range paths {
+		content, err := readSystemdDropIn(path)
+		if err != nil {
+			unread = true
+			suspects = append(suspects, path)
+			continue
+		}
+		files = append(files, content)
+		if !runsTermp(unit, content) {
+			suspects = append(suspects, path)
+		}
+	}
+	if !unread && runsTermp(files...) {
+		return nil // a later drop-in may undo an earlier one
+	}
+	return suspects
+}
+
+func readSystemdDropIn(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	// Reading a device or pipe could block.
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("unsupported drop-in %s", path)
+	}
+	return os.ReadFile(path)
+}
+
 func systemdUnitExecutable(unit []byte) (string, error) {
+	return systemdExecutable(unit)
+}
+
+// systemdExecutable returns the executable of the only command systemd would run
+// for a unit file followed by its drop-ins. It fails on anything it does not model,
+// so that a unit is never taken for termp's own by guesswork (#830).
+func systemdExecutable(files ...[]byte) (string, error) {
+	if len(files[0]) == 0 {
+		return "", fmt.Errorf("the empty file masks the unit")
+	}
+	var commands []string
+	for i, file := range files {
+		var err error
+		if commands, err = systemdCommands(file, commands, i > 0); err != nil {
+			return "", err
+		}
+	}
+	if len(commands) == 0 {
+		return "", fmt.Errorf("systemd unit has no ExecStart executable")
+	}
+	if len(commands) > 1 {
+		return "", fmt.Errorf("it runs %d ExecStart commands", len(commands))
+	}
+	return commands[0], nil
+}
+
+// systemdCommands applies one file's ExecStart lines to the executables of the commands
+// so far. systemd stops reading a file at a line it refuses (config_parse, v255). For
+// the unit file that refuses the whole unit. For a drop-in the lines above stay in
+// force and the lines below never apply, so there no ExecStart= is read below a line
+// systemd may refuse.
+func systemdCommands(file []byte, commands []string, dropIn bool) ([]string, error) {
+	lines, err := systemdLogicalLines(string(file))
+	if err != nil {
+		return nil, err
+	}
 	section := ""
-	lines := strings.Split(strings.ReplaceAll(string(unit), "\r\n", "\n"), "\n")
-	for _, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+	mayHaveStopped := false // at a setting above, whose value systemd may refuse
+	for _, line := range lines {
+		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		if section != "Service" {
+		if strings.HasPrefix(line, "[") {
+			// parse_line refuses a header without its "]" or with a character that fails string_is_safe.
+			if !strings.HasSuffix(line, "]") || strings.ContainsFunc(line, systemdUnsafe) {
+				return nil, fmt.Errorf("invalid section header %q", line)
+			}
+			section = line[1 : len(line)-1]
 			continue
 		}
 		key, value, found := strings.Cut(line, "=")
-		if !found || strings.TrimSpace(key) != "ExecStart" || strings.TrimSpace(value) == "" {
-			continue
+		if !found || strings.HasPrefix(line, ".include") {
+			return nil, fmt.Errorf("unsupported line %q", line)
 		}
-		executable, err := systemdFirstWord(strings.TrimSpace(value))
-		if err != nil {
-			return "", fmt.Errorf("parse systemd ExecStart: %w", err)
+		key, value = strings.Trim(key, " \t"), strings.Trim(value, " \t")
+		switch {
+		case key == "", section != "Unit" && section != "Service" && section != "Install":
+			// systemd ignores a line without a key, before any section, or in a section a service does not have.
+		case section == "Service" && key == "ExecStart":
+			if dropIn && mayHaveStopped {
+				return nil, fmt.Errorf("it sets ExecStart= below a setting at which systemd may stop reading the file")
+			}
+			if value == "" {
+				commands = nil
+				continue
+			}
+			executable, err := systemdCommandExecutable(value, dropIn)
+			if err != nil {
+				return nil, fmt.Errorf("parse systemd ExecStart: %w", err)
+			}
+			commands = append(commands, executable)
+		case section == "Service" && strings.HasPrefix(key, "Exec") && value != "":
+			return nil, fmt.Errorf("it sets %s=, which termp does not write", key)
+		default:
+			mayHaveStopped = true
 		}
-		for len(executable) > 0 && strings.ContainsRune("-@:+!|", rune(executable[0])) {
-			executable = executable[1:]
-		}
-		return decodeSystemdPercentEscapes(executable)
 	}
-	return "", fmt.Errorf("systemd unit has no ExecStart executable")
+	return commands, nil
 }
 
-func systemdFirstWord(value string) (string, error) {
+// systemdUnsafe reports a character that systemd's string_is_safe refuses.
+func systemdUnsafe(r rune) bool {
+	return r < ' ' || r == 0x7f || strings.ContainsRune("\"'\\", r)
+}
+
+// systemdCommandExecutable reads one ExecStart= value to its end and returns its
+// executable. A command line it cannot follow is one systemd may refuse. For a drop-in
+// (sure) it must also be one config_parse_exec is certain to take: no prefix, and an
+// absolute path that passes its checks. The unit file is spared that, because termp
+// has released units whose quoted path systemd refuses; such a unit never starts.
+func systemdCommandExecutable(value string, sure bool) (string, error) {
+	first, rest, err := systemdFirstWord(value)
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimLeft(first, "-@:+!")
+	executable, err := decodeSystemdPercentEscapes(path)
+	if err != nil {
+		return "", err
+	}
+	if sure && (path != first || !strings.HasPrefix(executable, "/") || strings.HasSuffix(executable, "/") ||
+		len(executable) >= 4096 || strings.ContainsFunc(executable, systemdUnsafe) ||
+		slices.ContainsFunc(strings.Split(executable, "/"), func(name string) bool { return len(name) > 255 })) {
+		return "", fmt.Errorf("systemd may refuse the command %q", first)
+	}
+	for rest = strings.TrimLeft(rest, " \t"); rest != ""; rest = strings.TrimLeft(rest, " \t") {
+		if rest[0] == ';' && (len(rest) == 1 || rest[1] == ' ' || rest[1] == '\t') {
+			return "", fmt.Errorf("it runs several commands on one ExecStart line")
+		}
+		var word string
+		if word, rest, err = systemdFirstWord(rest); err != nil {
+			return "", err
+		}
+		if _, err := decodeSystemdPercentEscapes(word); err != nil {
+			return "", err
+		}
+	}
+	return executable, nil
+}
+
+const systemdLineLimit = 1 << 20 // LONG_LINE_MAX
+
+// systemdLogicalLines drops comments and joins continued lines the way systemd's
+// config_parse does: a comment inside a continuation is skipped, and a comment is
+// never continued itself.
+func systemdLogicalLines(unit string) ([]string, error) {
+	unit = strings.ReplaceAll(unit, "\r\n", "\n")
+	if strings.ContainsAny(unit, "\r\x00\ufeff") || !utf8.ValidString(unit) {
+		return nil, fmt.Errorf("unsupported characters")
+	}
+	var lines []string
+	pending := ""
+	for _, raw := range strings.Split(unit, "\n") {
+		if len(pending)+len(raw) >= systemdLineLimit {
+			return nil, fmt.Errorf("line too long")
+		}
+		if text := strings.TrimLeft(raw, " \t"); strings.HasPrefix(text, "#") || strings.HasPrefix(text, ";") {
+			continue
+		}
+		line := pending + raw
+		if backslashes := len(line) - len(strings.TrimRight(line, `\`)); backslashes%2 == 1 {
+			pending = line[:len(line)-1] + " "
+			continue
+		}
+		pending = ""
+		lines = append(lines, strings.Trim(line, " \t"))
+	}
+	return append(lines, strings.Trim(pending, " \t")), nil
+}
+
+// systemdFirstWord splits value, which has no surrounding whitespace, after its first word.
+func systemdFirstWord(value string) (first, rest string, err error) {
 	var word strings.Builder
 	var quote byte
-	for index := 0; index < len(value); index++ {
+	index := 0
+	for ; index < len(value); index++ {
 		character := value[index]
 		if quote == 0 && (character == ' ' || character == '\t') {
-			if word.Len() > 0 {
-				return word.String(), nil
-			}
-			continue
+			break
 		}
 		if character == '\'' || character == '"' {
 			if quote == 0 {
@@ -333,10 +547,10 @@ func systemdFirstWord(value string) (string, error) {
 		if character == '\\' {
 			index++
 			if index >= len(value) {
-				return "", fmt.Errorf("trailing backslash")
+				return "", "", fmt.Errorf("trailing backslash")
 			}
 			if !strings.ContainsRune(`\'"`, rune(value[index])) {
-				return "", fmt.Errorf("unsupported escape sequence \\%c", value[index])
+				return "", "", fmt.Errorf("unsupported escape sequence \\%c", value[index])
 			}
 			word.WriteByte(value[index])
 			continue
@@ -344,12 +558,12 @@ func systemdFirstWord(value string) (string, error) {
 		word.WriteByte(character)
 	}
 	if quote != 0 {
-		return "", fmt.Errorf("unterminated quote")
+		return "", "", fmt.Errorf("unterminated quote")
 	}
 	if word.Len() == 0 {
-		return "", fmt.Errorf("empty command")
+		return "", "", fmt.Errorf("empty command")
 	}
-	return word.String(), nil
+	return word.String(), value[index:], nil
 }
 
 func decodeSystemdPercentEscapes(value string) (string, error) {

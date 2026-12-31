@@ -2996,15 +2996,15 @@ func TestWindowsTaskExistsTreatsTargetedCommandExitAsAbsent(t *testing.T) {
 // fail-closed outcome as any other unverifiable definition (#556): it must
 // not read as an owned, installed task. This test previously asserted the
 // opposite (Installed=true, ForeignTask left false), which was exactly the
-// bug #556 fixed.
+// bug #556 fixed. Nor may it read as off: nothing was learned about the task (#830).
 func TestWindowsStatusContextTreatsTimeoutAsUnverifiedOwnership(t *testing.T) {
 	runner := &blockingContextRunner{}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 
 	state := (Manager{GOOS: "windows", Runner: runner}).StatusContext(ctx)
-	if state.Installed || !state.ForeignTask || state.Loaded != "false" || state.Enabled != "false" {
-		t.Fatalf("StatusContext() = %+v, want unverified ownership after timeout", state)
+	if state.Installed || !state.ForeignTask || !state.Unchecked || state.Loaded != "unknown" || state.Enabled != "unknown" {
+		t.Fatalf("StatusContext() = %+v, want unverified ownership and an unknown state after timeout", state)
 	}
 	if !strings.Contains(state.Message, context.DeadlineExceeded.Error()) {
 		t.Fatalf("StatusContext().Message = %q, want deadline error", state.Message)

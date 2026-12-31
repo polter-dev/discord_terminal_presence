@@ -34,12 +34,31 @@ the install error names the affected service plus the native status command to c
 Only states known to have been active or enabled are restored during rollback, and
 reactivation failures are joined into the install error so incomplete rollback is visible
 (#527).
-`Status()` reports any foreign definition as not loaded and not enabled without asking the
-service manager, and callers rely on that. A forced takeover therefore probes the live state
+On macOS and Linux `Status()` reports any foreign definition as not loaded and not enabled
+without asking the service manager, and callers rely on that. (On Windows the definition
+lives in Task Scheduler, so `Status()` always queries it; it reports a foreign task as not
+loaded and not enabled all the same.) A forced takeover therefore probes the live state
 itself (`loadedState` on macOS, `activationState` on Linux, the same helpers `StatusContext`
 uses) before replacing the definition, as Windows already did, so rollback restores a foreign
 service that was running or enabled, leaves one that was off alone, and warns when the state
 is unknown (#700).
+`Status()` is what the actions decide from; it is not what a person is shown. `StatusContext`
+(used by `termp status`, `termp stop` and setup's warning) shares the code through
+`status(ctx, live)` and, for a definition that is not provably termp's own, reports the live
+`Loaded`/`Enabled` (`loadedState`, `activationState`, the task XML's `Enabled`; "unknown" when
+that cannot be read) with `Installed` still false and `ForeignTask` set. Before #830 it showed
+a running, enabled unit, job or task as not loaded and not enabled on all three systems.
+`State.Unchecked` comes with `ForeignTask` when the service manager could not be asked at all
+(the Windows task queries failing or running out of time), so not even the existence of a
+definition is known; there `Loaded` and `Enabled` are "unknown". On macOS and Linux a refused
+action still runs no service-manager command, because it reads `Status()`.
+`DefinitionState()` is the part that needs no service manager. On macOS and Linux it is what
+the definition file says (`definition()`, which `status` builds on): the path, whether a
+definition exists, whether it is termp's own and the reason when it is not, with `Loaded` and
+`Enabled` "unknown" (macOS without a plist: `Loaded` "false", as nothing can be loaded). On
+Windows nothing can be known without Task Scheduler, so it returns `ForeignTask` with
+`Unchecked`. `termp status` shows it when the service manager does not answer in time, and
+`termp uninstall --all` decides from it whether a removal would be refused (#830).
 macOS and Linux write a definition through `replaceDefinition` (`rollback.go`): a temporary
 directory beside it, then a rename. An in-place write truncated the file first, so a full disk
 left it empty, and the ownership check then refused a plain retry (#712 for the unit, #724 for
@@ -303,6 +322,81 @@ sets `ForeignTask`; the previous separate `status.Message != ""` check in
 `Disable`/`Enable` was the source of the asymmetry where indeterminate state
 blocked turning presence off while still permitting the task to be deleted or
 rewritten unforced.
+On Linux the target is the only command systemd would run, not the first `ExecStart=` line
+(#830). `systemdExecutable` follows systemd's own parser for: trailing-backslash
+continuation (an odd count), `#` and `;` comments including inside a continuation, exact
+section names (only `[Service]` counts, and it may repeat), an empty `ExecStart=` that resets
+the list, the `@ - : + !` prefixes, quotes, and the `\\`, `\'`, `\"` and `%%` escapes. Everything
+else means unknown ownership and needs `--force`: no command or more than one left (including
+` ; ` on one line), other escapes and `%` specifiers in any word, an unclosed quote, a line
+without `=`, `.include`, a section header without its `]` or with a character systemd's
+`string_is_safe` refuses (a quote, a backslash, a control character), a bare carriage return,
+NUL, byte-order mark or invalid UTF-8, a line of 1 MiB or more, an empty unit file (it masks
+the unit), and any other non-empty `Exec*=` setting (a user's `ExecStartPre=` hook would be
+lost in a rewrite). Every non-empty `ExecStart=` is read to its end when it is met
+(`systemdCommandExecutable`), also one that a later reset removes. The systemd 256 `|` shell
+prefix is not stripped, so such a target is foreign. Other `[Service]` settings, `RootDirectory=`
+included, do not affect ownership.
+systemd stops reading a file at a line it refuses (`config_parse` returns at the first error;
+checked against the v255 source). For the unit file that refuses the whole unit and nothing
+runs. For a drop-in `unit_load_dropin` ignores the error, so the lines above stay in force and
+the lines below never apply: a drop-in that restores termp's command below such a line restores
+nothing. `systemdCommands` therefore reads past a line only when systemd is sure to ignore it,
+or when stopping there could not change the command. What it still skips: blank lines and
+comments (systemd drops them before parsing); a line with `=` and no key, and any line before
+the first header or under a header other than exactly `[Unit]`, `[Service]` or `[Install]`
+(systemd ignores those for a service); every other setting in the unit file; and a setting in
+a drop-in with no `ExecStart=` below it in that file. In a drop-in, an `ExecStart=` line below
+any `[Unit]`, `[Service]` or `[Install]` setting means unknown ownership, because systemd
+refuses some values outright (`WorkingDirectory=`, `User=`, `Group=` and others return
+`-ENOEXEC`) and termp does not model them; and a non-empty `ExecStart=` must be one
+`config_parse_exec` is sure to take: no prefix, an absolute path of valid length that does not
+end in `/` and has no character `string_is_safe` refuses. The unit file is spared that last
+check because termp has released units whose quoted path holds a quote or backslash; systemd
+refuses such a unit, so it never starts. The cost: a drop-in that sets something above its own
+`ExecStart=` lines needs `--force` even when those lines only repeat termp's command.
+The unit file must be termp's own by itself. Then the `.conf` files in `termp.service.d/`
+beside it are applied through the same reading, in file-name order as systemd does, each with
+its own sections and continuations. The unit stays owned, with no `--force` needed, when termp
+is still the only command: `Environment=`, `Restart=`, a `[Unit]`-only, empty or comment-only
+file is harmless. So is every entry systemd itself does not load (checked against the
+systemd v255 source): a hidden name (`conf_files_list_strv` lists through `FOREACH_DIRENT`,
+which skips `hidden_or_backup_file`), a folder and a dangling link (`unit_load_dropin` ignores
+the failed `config_parse`, which returns 0 for `ENOENT`), and a link to `/dev/null`, the
+documented way to mask a drop-in (`systemd.unit(5)`). `systemdDropIns` leaves those out. A
+drop-in that changes the command or sets another `Exec*=`, and one that is unreadable or
+another kind of non-regular file (links are followed), makes ownership unknown; termp may be
+unable to read what the user's systemd can. The
+refusal names each such file and says to remove it or run `termp autostart uninstall --force`,
+because `install --force` leaves drop-ins in place (`linuxRefusal`); every other Linux
+refusal has the wording macOS and Windows use. That advice is added by `linuxRefusal` and is
+not part of `State.Message`, which is also shown when systemd cannot be reached and no
+`--force` command can work.
+A `termp.service.d` that is a file, or lies below one, holds no drop-ins (`ENOTDIR` is read
+like a missing folder, as #886 decided for definitions; systemd cannot open it either).
+A drop-in also counts when there is no unit: it would apply to the unit an install writes.
+An unforced `Install` or `InstallDefinition` therefore refuses, before it writes anything,
+when the unit is known to be absent (`os.Stat` says it does not exist; where the unit path
+cannot be looked at, the install fails as before with the real error, see
+`TestSystemdInstallBlamesNoDropInsForABrokenFolder`) and
+the drop-ins present would leave the new unit not provably termp's own; the error names
+the files and says to remove them or run `termp autostart install --force`, and the returned
+state has `ForeignTask` so setup skips with the same text. With `--force` the unit is written
+and the state's message names the drop-ins. `Status()` still reports no autostart there,
+because a drop-in without a unit starts nothing. No action changes a drop-in; a forced
+uninstall that leaves any behind names them in `State.Message`, which the CLI prints. An
+unforced one stays silent, as it was for an owned unit before #830.
+Drop-ins elsewhere
+(`/etc/systemd/user`, `/run`, `/usr/lib`, `~/.local/share/systemd/user`, `service.d/`,
+`$XDG_RUNTIME_DIR/systemd/user/termp.service.d` from `systemctl edit --runtime`, and
+`~/.config/systemd/user.control` and its runtime twin from `systemctl set-property`) are not
+seen; `systemctl --user cat` would show them but needs a live user manager, and is not called.
+`TestSystemdReleasedUnitsStayOwned` holds every escaping the released template produced.
+`definition()` reads the unit and the launchd plist through `usage.ReadStateFile` (a
+non-blocking open, a regular file of at most 1 MiB), because `termp status` calls it before
+its time limit starts: a named pipe in the definition's place reads as present and not
+verified instead of holding `status` forever (#830), and an unforced install refuses it.
+`snapshotDefinition`, which a forced install reaches, still waits on a pipe, as before #830.
 The macOS launch agent runs `start --foreground --internal-daemon-log` and sends
 launchd-managed stdout/stderr to `/dev/null`; the daemon opens and rotates
 `~/Library/Logs/termp.log` itself, preventing launchd from retaining a renamed inode.

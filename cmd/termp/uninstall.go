@@ -28,6 +28,7 @@ type uninstallRemovalTarget struct {
 }
 
 type uninstallAllDeps struct {
+	autostartRefusal func() error // optional
 	stopDaemon       func() (int, bool, error)
 	removeAutostart  func(bool, bool) error
 	removeCompletion func(completioninstall.HomeDirFunc) ([]string, error)
@@ -45,6 +46,7 @@ type uninstallAllDeps struct {
 
 func uninstallAll(force, yes bool) error {
 	deps := uninstallAllDeps{
+		autostartRefusal: autostartRemovalRefusal,
 		stopDaemon:       stopRunningDaemon,
 		removeAutostart:  uninstallAutostart,
 		removeCompletion: completioninstall.UninstallAll,
@@ -94,6 +96,12 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 		}
 	}
 
+	// A removal that would be refused is refused here, before anything is stopped (#830).
+	if !force && deps.autostartRefusal != nil {
+		if err := deps.autostartRefusal(); err != nil {
+			return err
+		}
+	}
 	stoppedPID, stopped, err := deps.stopDaemon()
 	if err != nil {
 		return fmt.Errorf("stop daemon before uninstalling: %w", err)

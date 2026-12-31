@@ -48,10 +48,12 @@ var (
 	builtFromSource bool
 )
 
+// statusTimeout is a variable only so that a test can let it run out.
+var statusTimeout = 2500 * time.Millisecond
+
 const (
 	stopTimeout                     = 5 * time.Second
 	stopPollInterval                = 50 * time.Millisecond
-	statusTimeout                   = 2500 * time.Millisecond
 	daemonDiscordStateWriteInterval = 15 * time.Second
 	daemonDiscordStateStaleAfter    = 45 * time.Second
 	// detectorShutdownTimeout bounds awaitDetectorShutdown's wait for the
@@ -592,6 +594,7 @@ type setupServiceManager interface {
 	InstallDefinition(string, bool) (service.State, error)
 	Uninstall(bool) (service.State, error)
 	Status() service.State
+	StatusContext(context.Context) service.State
 }
 
 func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServiceManager, exe tui.SetupExeFunc) tui.SetupModel {
@@ -614,11 +617,13 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 		return installSetupAutostart(manager, path, currentDaemonPID() > 0)
 	}
 	uninstallAutostart := func() error {
-		_, err := manager.Uninstall(false)
-		return err
+		state, err := manager.Uninstall(false)
+		return setupLeavesAutostart(manager, state, err, true)
 	}
 	autostartInstalled := func() (bool, error) {
-		return manager.Status().Installed, nil
+		// A definition termp cannot verify still counts, so setup never calls it "already disabled" (#830).
+		state := manager.Status()
+		return state.Installed || state.ForeignTask, nil
 	}
 	model := tui.NewSetupModel(cfg, save, installAutostart, uninstallAutostart, validatedExe, autostartInstalled)
 	shell := completioninstall.DetectShell(os.Getenv("SHELL"))
@@ -640,8 +645,30 @@ func installSetupAutostart(manager setupServiceManager, path string, daemonRunni
 	if daemonRunning {
 		install = manager.InstallDefinition
 	}
-	_, err := install(path, false)
-	return err
+	state, err := install(path, false)
+	return setupLeavesAutostart(manager, state, err, false)
+}
+
+// setupLeavesAutostart turns the service layer's refusal to touch a definition that
+// is not provably termp's own into setup's warning, so setup leaves that definition
+// alone and still saves the other choices (#830). The refusal comes before any change.
+func setupLeavesAutostart(manager setupServiceManager, state service.State, err error, removing bool) error {
+	if err == nil || !state.ForeignTask {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+	defer cancel()
+	switch live := manager.StatusContext(ctx); {
+	case serviceStateUnknown(live):
+		// The refusal's --force advice may fail too while the service manager gives no answer.
+		err = fmt.Errorf("autostart could not be checked, so it was left as it is: %s", state.Message)
+	case removing && serviceWillRelaunch(live):
+		// Setup saves start_at_login = false here, so say what is still true.
+		err = fmt.Errorf("start at login is still on and was not removed: %w", err)
+	case removing:
+		err = fmt.Errorf("start at login was not removed: %w", err)
+	}
+	return tui.SetupSkipAutostartError{Err: err}
 }
 
 func currentDaemonPID() int {
@@ -1802,11 +1829,16 @@ var commandSignalTermpProcessAtPath = signalTermpProcessAtPath
 
 func printStopSuccess(pid int, state service.State) {
 	fmt.Printf("stopped (pid %d)\n", pid)
-	if serviceWillRelaunch(state) {
+	switch {
+	case !serviceMayRelaunch(state):
+	case state.ForeignTask && serviceStateUnknown(state):
+		// No command that removes it is offered: it may fail too while the service manager gives no answer (#830).
+		fmt.Println("Autostart could not be checked, so the daemon may start again if autostart is on; run \"termp autostart status\" to see why.")
+	case state.ForeignTask:
+		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")
+	case serviceWillRelaunch(state):
 		fmt.Println("Autostart is on — run \"termp autostart disable\" to pause it (or \"termp autostart uninstall\" to remove autostart, not the binary).")
-		return
-	}
-	if serviceRelaunchUnknown(state) {
+	default:
 		fmt.Println("Autostart is installed but its state could not be read, so the daemon may start again; run \"termp autostart disable\" to be sure it stays stopped.")
 	}
 }
@@ -1814,7 +1846,8 @@ func printStopSuccess(pid int, state service.State) {
 // serviceMayRelaunch reports whether autostart could bring the daemon back,
 // including the case where the bounded service-manager probe never returned a
 // definite answer. It is the tolerance used while stopping, so an indeterminate
-// probe does not turn an observed relaunch into a bookkeeping error.
+// probe does not turn an observed relaunch into a bookkeeping error. A definition
+// that is not verified as termp's own brings the daemon back just the same (#830).
 func serviceMayRelaunch(state service.State) bool {
 	return serviceWillRelaunch(state) || serviceRelaunchUnknown(state)
 }
@@ -1825,18 +1858,23 @@ func serviceMayRelaunch(state service.State) bool {
 // was bounded. An explicitly disabled or uninstalled service is still a definite
 // "will not relaunch", so only the installed, not-disabled case is uncertain.
 func serviceRelaunchUnknown(state service.State) bool {
-	if !state.Installed || serviceWillRelaunch(state) {
+	if !state.Installed && !state.ForeignTask || serviceWillRelaunch(state) {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(state.Enabled)) {
 	case "false", "disabled", "inactive":
 		return false
 	}
+	return serviceStateUnknown(state)
+}
+
+// serviceStateUnknown reports that the service manager gave no answer.
+func serviceStateUnknown(state service.State) bool {
 	return strings.ToLower(strings.TrimSpace(state.Loaded)) == "unknown"
 }
 
 func serviceWillRelaunch(state service.State) bool {
-	if !state.Installed {
+	if !state.Installed && !state.ForeignTask {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(state.Enabled)) {
@@ -1879,7 +1917,9 @@ func status(args []string) error {
 	running := daemonPID > 0
 
 	reg, registryErr := registry.NewWithCustom(cfg.CustomTools...)
+	autostart := newAutostartManager()
 	probes := runStatusProbes(statusCtx, statusProbeFuncs{
+		definition:    autostart.DefinitionState,
 		daemonRunning: running,
 		daemonPID:     daemonPID,
 		discordState: func(now time.Time) (daemonDiscordState, bool) {
@@ -1888,9 +1928,7 @@ func status(args []string) error {
 		discord: func(ctx context.Context) error {
 			return presence.StatusProbe(ctx, presence.DefaultAppID)
 		},
-		service: func(ctx context.Context) service.State {
-			return service.NewManager().StatusContext(ctx)
-		},
+		service: autostart.StatusContext,
 		tool: func(ctx context.Context) (detector.Detection, error) {
 			if registryErr != nil {
 				return detector.Detection{}, registryErr
@@ -1919,6 +1957,8 @@ func status(args []string) error {
 		publicationAt:       publicationAt,
 		serviceSupported:    serviceState.Supported,
 		serviceInstalled:    serviceState.Installed,
+		serviceUnverified:   serviceState.ForeignTask,
+		serviceUnchecked:    serviceState.Unchecked,
 		serviceLoaded:       serviceState.Loaded,
 		serviceEnabled:      serviceState.Enabled,
 		servicePath:         serviceState.Path,
@@ -2001,6 +2041,7 @@ func statusPublicationHealth(daemonPID int, state daemonDiscordState, stateOK bo
 }
 
 type statusProbeFuncs struct {
+	definition    func() service.State // optional: what is known of autostart without the service manager
 	daemonRunning bool
 	daemonPID     int
 	discordState  func(time.Time) (daemonDiscordState, bool)
@@ -2033,6 +2074,12 @@ func runStatusProbes(ctx context.Context, probes statusProbeFuncs) statusProbeRe
 			Message:   "status probe timed out",
 		},
 		detectedTool: "unknown (probe timed out)",
+	}
+	if probes.definition != nil {
+		// What the definition file says stays true when the service manager does not
+		// answer in time; only its live state is unknown then (#830).
+		results.service = probes.definition()
+		results.service.Message = strings.TrimPrefix(results.service.Message+"; status probe timed out", "; ")
 	}
 	resultCh := make(chan statusStageResult, 3)
 	now := probes.now
@@ -2388,6 +2435,8 @@ type statusInfo struct {
 	publicationAt       time.Time
 	serviceSupported    bool
 	serviceInstalled    bool
+	serviceUnverified   bool // a definition exists that is not provably termp's own
+	serviceUnchecked    bool // the service manager could not be asked
 	serviceLoaded       string
 	serviceEnabled      string
 	servicePath         string
@@ -2403,9 +2452,17 @@ type statusInfo struct {
 }
 
 func formatStatus(info statusInfo) string {
+	installed := yesNo(info.serviceInstalled)
+	switch {
+	case info.serviceUnchecked:
+		installed = "unknown"
+	case info.serviceUnverified:
+		// Never "no" for a definition that may be starting termp at login (#830).
+		installed = "yes, but not verified as this installation's (termp leaves it alone without --force)"
+	}
 	autostart := []outputField{
 		{label: "Supported", value: yesNo(info.serviceSupported)},
-		{label: "Installed", value: yesNo(info.serviceInstalled)},
+		{label: "Installed", value: installed},
 		{label: "Loaded", value: humanizeState(info.serviceLoaded)},
 		{label: "Enabled", value: humanizeState(info.serviceEnabled)},
 	}

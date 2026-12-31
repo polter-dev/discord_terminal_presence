@@ -1,0 +1,508 @@
+## linux: termp's own unit, enabled and active
+status
+    Supported yes / Installed yes / Loaded active / Enabled enabled / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is on — run "termp autostart disable" to pause it (or "termp autostart uninstall" to remove autostart, not the binary). / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+autostart install --force
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+autostart uninstall
+    removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed)
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+autostart uninstall --force
+    removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed)
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+autostart enable
+    enabled: autostart active
+    calls: is-enabled, is-active, enable --now, is-enabled, is-active; definition: unchanged
+autostart disable
+    disabled: autostart paused (re-enable with: termp autostart enable)
+    calls: is-enabled, is-active, disable --now, is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: removed / config: saved with start_at_login = false
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+setup, start at login on -> off
+    Autostart: removed / config: saved with start_at_login = false
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+
+## linux: no unit
+status
+    Supported yes / Installed no / Loaded inactive / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+autostart install --force
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+
+## linux: termp's own unit with a harmless drop-in (Environment=)
+status
+    Supported yes / Installed yes / Loaded active / Enabled enabled / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is on — run "termp autostart disable" to pause it (or "termp autostart uninstall" to remove autostart, not the binary). / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+autostart install --force
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+autostart uninstall
+    removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed)
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+autostart uninstall --force
+    removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed)
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+autostart enable
+    enabled: autostart active
+    calls: is-enabled, is-active, enable --now, is-enabled, is-active; definition: unchanged
+autostart disable
+    disabled: autostart paused (re-enable with: termp autostart enable)
+    calls: is-enabled, is-active, disable --now, is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: removed / config: saved with start_at_login = false
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+setup, start at login on -> off
+    Autostart: removed / config: saved with start_at_login = false
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+
+## linux: unit of another install, enabled and active
+status
+    Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded active / Enabled enabled / Path ~/.config/systemd/user/termp.service / Message systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is set up in a way termp cannot verify, so the daemon may start again; run "termp autostart status" to see why, or "termp autostart uninstall --force" to remove it. / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart install --force
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: rewritten
+autostart uninstall
+    error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart uninstall --force
+    removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed)
+    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+autostart enable
+    error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart disable
+    error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: is-enabled, is-active; definition: unchanged
+uninstall --all
+    (daemon left running) / (config kept) / error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+
+## linux: termp's own unit with an ExecStartPre= hook in the unit, enabled and active
+status
+    Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded active / Enabled enabled / Path ~/.config/systemd/user/termp.service / Message systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is set up in a way termp cannot verify, so the daemon may start again; run "termp autostart status" to see why, or "termp autostart uninstall --force" to remove it. / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart install --force
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: rewritten
+autostart uninstall
+    error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart uninstall --force
+    removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed)
+    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+autostart enable
+    error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart disable
+    error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: is-enabled, is-active; definition: unchanged
+uninstall --all
+    (daemon left running) / (config kept) / error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified: it sets ExecStartPre=, which termp does not write; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+
+## linux: termp's own unit with an ExecStartPre= hook in a drop-in, enabled and active
+status
+    Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded active / Enabled enabled / Path ~/.config/systemd/user/termp.service / Message systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is set up in a way termp cannot verify, so the daemon may start again; run "termp autostart status" to see why, or "termp autostart uninstall --force" to remove it. / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: nothing; definition: unchanged
+autostart install --force
+    done / Warning: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf
+    calls: is-enabled, is-active, daemon-reload, enable --now; definition: unchanged
+autostart uninstall
+    error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: nothing; definition: unchanged
+autostart uninstall --force
+    removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Warning: drop-in files were left in place and will apply again if autostart is reinstalled: HOME/.config/systemd/user/termp.service.d/override.conf
+    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+autostart enable
+    error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: nothing; definition: unchanged
+autostart disable
+    error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: nothing; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: is-enabled, is-active; definition: unchanged
+uninstall --all
+    (daemon left running) / (config kept) / error: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them or run `termp autostart uninstall --force`
+    calls: nothing; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / removed autostart: HOME/.config/systemd/user/termp.service (binary was not removed) / Warning: drop-in files were left in place and will apply again if autostart is reinstalled: HOME/.config/systemd/user/termp.service.d/override.conf / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: disable --now, daemon-reload, is-enabled, is-active; definition: removed
+
+## linux: termp's own unit, systemd cannot be reached
+status
+    Supported yes / Installed yes / Loaded unknown / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is installed but its state could not be read, so the daemon may start again; run "termp autostart disable" to be sure it stays stopped. / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+autostart install --force
+    error: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+autostart uninstall
+    error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+autostart uninstall --force
+    error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+autostart enable
+    error: systemctl enable failed: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, enable --now; definition: unchanged
+autostart disable
+    error: systemctl disable failed: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, disable --now; definition: unchanged
+setup, start at login off -> off
+    setup failed: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found / config: saved, then put back (the other choice is lost)
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+setup, start at login on -> off
+    setup failed: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found / config: saved, then put back (the other choice is lost)
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+setup, start at login off -> on
+    setup failed: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found / config: saved, then put back (the other choice is lost)
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+setup, start at login on -> on
+    setup failed: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found / config: saved, then put back (the other choice is lost)
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / (config kept) / error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+
+## linux: unit of another install, systemd cannot be reached
+status
+    Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded unknown / Enabled unknown / Path ~/.config/systemd/user/termp.service / Message systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart install --force
+    error: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+autostart uninstall
+    error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart uninstall --force
+    error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
+    calls: disable --now; definition: unchanged
+autostart enable
+    error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+autostart disable
+    error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"
+    calls: is-enabled, is-active; definition: unchanged
+uninstall --all
+    (daemon left running) / (config kept) / error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; re-run autostart install or uninstall with --force to take it over
+    calls: nothing; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
+    calls: disable --now; definition: unchanged
+
+## linux: no unit, a drop-in that replaces the command is left
+status
+    Supported yes / Installed no / Loaded inactive / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: systemd unit HOME/.config/systemd/user/termp.service would not be provably termp's own because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them, or run `termp autostart install --force` to install it all the same
+    calls: is-enabled, is-active; definition: unchanged
+autostart install --force
+    done / Warning: systemd unit HOME/.config/systemd/user/termp.service ownership could not be verified because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf
+    calls: is-enabled, is-active, daemon-reload, enable --now; definition: created
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: systemd unit HOME/.config/systemd/user/termp.service would not be provably termp's own because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them, or run `termp autostart install --force` to install it all the same
+    calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: systemd unit HOME/.config/systemd/user/termp.service would not be provably termp's own because of drop-in files that may change what it runs: HOME/.config/systemd/user/termp.service.d/override.conf; remove them, or run `termp autostart install --force` to install it all the same
+    calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+
+## linux: no unit, a harmless drop-in (Environment=) is left
+status
+    Supported yes / Installed no / Loaded inactive / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+autostart install --force
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+
+## linux: no unit, a drop-in systemd ignores (hidden name) is left
+status
+    Supported yes / Installed no / Loaded inactive / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+autostart install --force
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: created
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+
+## linux: termp's own unit, systemd does not answer in time
+status
+    Supported yes / Installed yes / Loaded unknown / Enabled unknown / Path ~/.config/systemd/user/termp.service / Message status probe timed out
+    calls: is-enabled; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is installed but its state could not be read, so the daemon may start again; run "termp autostart disable" to be sure it stays stopped. / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+
+## linux: no unit, systemd does not answer in time
+status
+    Supported yes / Installed no / Loaded unknown / Enabled unknown / Path ~/.config/systemd/user/termp.service / Message status probe timed out
+    calls: is-enabled; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: is-enabled, is-active; definition: unchanged
+
+## linux: unit of another install, systemd does not answer in time
+status
+    Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded unknown / Enabled unknown / Path ~/.config/systemd/user/termp.service / Message systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", running executable is "EXE"; status probe timed out
+    calls: is-enabled; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+
