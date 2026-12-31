@@ -44,8 +44,7 @@ func TestDescribeStampedBuildIsNotUpdated(t *testing.T) {
 				if attempt, ok := updatepkg.ReadAutomaticUpdateAttempt(statePath); ok {
 					t.Errorf("automatic update recorded %+v; a dev build records nothing", attempt)
 				}
-				// Scoop's fixed "skipped" row does not depend on the version.
-				if got := automaticUpdateStatus(statePath, true, current, goos, method, runningDaemonEvidence{}, time.Now()); got != "" && method != updatepkg.InstallScoop {
+				if got := automaticUpdateStatus(statePath, true, current, goos, method, runningDaemonEvidence{}, time.Now()); got != "" {
 					t.Errorf("status row = %q, want none", got)
 				}
 

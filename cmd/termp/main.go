@@ -2580,6 +2580,9 @@ func automaticUpdateStatus(path string, enabled bool, current, goos string, meth
 		target = []string{attempt.Target}
 	}
 	if err := automaticUpdatePlatformPreflight(goos, method, target...); err != nil {
+		if updatepkg.IsDevelopmentVersion(current) {
+			return "" // `termp update` refuses it, so the advice cannot work (issue #957)
+		}
 		if ok && attempt.Skipped && attempt.Error == err.Error() {
 			return automaticUpdateFailure(path, current)
 		}
