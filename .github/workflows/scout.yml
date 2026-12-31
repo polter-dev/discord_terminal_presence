@@ -1,0 +1,65 @@
+name: Scout npm upgrade (throwaway)
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  scout:
+    name: Scout (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      SCOUT_T: ${{ github.workspace }}/../scout-t
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        timeout-minutes: 6
+        run: |
+          mkdir -p "$SCOUT_T"
+          go build -o "$SCOUT_T/termp" ./cmd/termp
+          go build -o "$SCOUT_T/sleeper" ./scout/sleeper
+          go test -c -o "$SCOUT_T/sampler" ./internal/detector
+          uname -a; node --version; npm --version
+          for t in yarn pnpm bun; do command -v $t || echo "no $t"; done
+      - name: Stand-ins
+        if: always()
+        timeout-minutes: 3
+        run: python3 -u scout/scout.py standin amp
+      - name: Amp, npm
+        if: always()
+        timeout-minutes: 4
+        run: python3 -u scout/scout.py npm amp @ampcode/cli
+      - name: Kilo, npm
+        if: always()
+        timeout-minutes: 4
+        run: python3 -u scout/scout.py npm kilo @kilocode/cli
+      - name: Grok, npm
+        if: always()
+        timeout-minutes: 4
+        run: python3 -u scout/scout.py npm grok @xai-official/grok
+      - name: Codex, npm (control, matched by name)
+        if: always()
+        timeout-minutes: 4
+        run: python3 -u scout/scout.py npm codex @openai/codex
+      - name: Gemini, npm (control, node script)
+        if: always()
+        timeout-minutes: 4
+        run: python3 -u scout/scout.py npm gemini @google/gemini-cli
+      - name: Amp, yarn
+        if: always()
+        timeout-minutes: 4
+        run: if command -v yarn; then python3 -u scout/scout.py yarn amp @ampcode/cli; fi
+      - name: Amp, its own updater
+        if: always()
+        timeout-minutes: 5
+        run: python3 -u scout/scout.py self amp @ampcode/cli
