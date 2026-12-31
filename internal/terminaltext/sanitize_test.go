@@ -1,6 +1,7 @@
 package terminaltext
 
 import (
+	"math/rand"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -181,6 +182,72 @@ func FuzzSanitizeUnterminatedSequencePreservesPayload(f *testing.F) {
 			t.Fatalf("Sanitize(unterminated OSC + %q) = %q, want payload filtered to %q", payload, got, want.String())
 		}
 	})
+}
+
+// TestSanitizeKeepsTextAfterUntrustedPart pins #908: whatever a quoted value holds, the
+// words termp wrote after it survive.
+func TestSanitizeKeepsTextAfterUntrustedPart(t *testing.T) {
+	const reason = ": buttons[0].label must not be empty"
+	for _, tt := range []struct{ name, key, want string }{
+		{"the key from the issue", "\x1b\x1b\x07P", "tools." + reason},
+		{"DCS", "\x1b\x07Pq", "tools.q" + reason},
+		{"OSC", "\x1b\x07]0;x", "tools.0;x" + reason},
+		{"SOS", "\x1b\x07Xq", "tools.q" + reason},
+		{"PM", "\x1b\x07^q", "tools.q" + reason},
+		{"APC", "\x1b\x07_q", "tools.q" + reason},
+		{"DEL inside the introducer", "\x1b\x7f]q", "tools.q" + reason},
+		{"introducer joined by a removed sequence", "\x1b\x1b]x\x07]q", "tools.q" + reason},
+		{"C1 byte exposed by a truncated rune", "\xc3\u2764q", "tools.\ufffd\ufffdq" + reason},
+		{"empty DCS with its terminator", "\x1b\x07P\x1b\\", "tools." + reason},
+		{"DCS with BEL, which does not end it", "\x1b\x07Pq\x07r", "tools.qr" + reason},
+		// Terminated sequences: the same before and after #908.
+		{"OSC terminated by BEL", "\x1b\x07]0;x\x07", "tools." + reason},
+		{"DCS terminated by ST, with BEL in it", "\x1b\x7fPq\x07r\x9c", "tools." + reason},
+		{"APC terminated by ESC backslash", "\x1b\x07_q\x1b\\", "tools." + reason},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			input := "tools." + tt.key + reason
+			if got := Sanitize(input); got != tt.want {
+				t.Errorf("Sanitize(%q) = %q, want %q", input, got, tt.want)
+			}
+			if got := SanitizeSingleLine(input); got != tt.want {
+				t.Errorf("SanitizeSingleLine(%q) = %q, want %q", input, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestSanitizeHostileInput checks both promises on generated input: nothing a terminal
+// acts on is left, and only a non-string sequence's few bytes (at most ": b" here) can be
+// lost from the text after the untrusted part.
+func TestSanitizeHostileInput(t *testing.T) {
+	atoms := []string{
+		"\x1b", "\x1b", "\x1b[", "\x1b]", "\x1bP", "\x1bX", "\x1b^", "\x1b_", "\x1b\\", "\x1bc",
+		"\x90", "\x98", "\x9b", "\x9c", "\x9d", "\x9e", "\x9f", "\u0090", "\u009b", "\u009c", "\u009d",
+		"P", "]", "X", "^", "_", "[", "\\", "31m", "0;t", " ", "a",
+		"\x00", "\x07", "\x18", "\x1a", "\x7f", "\r", "\n", "\x1e",
+		"\xc3", "\xe2", "\xf0", "\xff", "\u202e", "\u200b", "\U000e0041", "\u00e9", "\u2764", "\U0001f680",
+	}
+	random := rand.New(rand.NewSource(908))
+	for range 300_000 {
+		var untrusted strings.Builder
+		for range 1 + random.Intn(10) {
+			if random.Intn(8) == 0 {
+				untrusted.WriteByte(byte(random.Intn(256)))
+			} else {
+				untrusted.WriteString(atoms[random.Intn(len(atoms))])
+			}
+		}
+		input := "tools." + untrusted.String() + ": buttons[0].label must not be empty"
+		for _, got := range []string{Sanitize(input), SanitizeSingleLine(input)} {
+			if !utf8.ValidString(got) || strings.ContainsFunc(got, IsControlOrBidi) {
+				t.Fatalf("sanitized %q = %q, which is not plain text", input, got)
+			}
+			if !strings.HasPrefix(got, "tools.") || !strings.HasSuffix(got, "uttons[0].label must not be empty") {
+				t.Fatalf("sanitized %q = %q, which lost the text around the untrusted part", input, got)
+			}
+		}
+	}
 }
 
 func TestSanitizeSingleLine(t *testing.T) {

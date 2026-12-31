@@ -1234,6 +1234,26 @@ func TestFormatStatusGroupedAlignedAndComplete(t *testing.T) {
 	}
 }
 
+// TestStatusKeepsTheReasonAfterAHostileToolKey is the case of #908, through the real loader.
+func TestStatusKeepsTheReasonAfterAHostileToolKey(t *testing.T) {
+	path := filepath.Join(withTermpConfigHome(t), "termp", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const body = `[tools."\u001b\u001b\u0007P"]` + "\nbuttons = [{ label = \"\", url = \"https://example.com\" }]\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, loadErr := config.Load()
+	if loadErr == nil {
+		t.Fatal("config.Load() accepted an empty button label")
+	}
+	got := formatStatus(statusInfo{configPath: path, configError: loadErr})
+	if want := "  Error     tools.: buttons[0].label must not be empty\n"; !strings.Contains(got, want) {
+		t.Fatalf("formatStatus() = %q, want the line %q", got, want)
+	}
+}
+
 func TestFormatStatusReportsInvalidConfigDisablesPresence(t *testing.T) {
 	got := formatStatus(statusInfo{
 		configPath:  "/tmp/config.toml",
