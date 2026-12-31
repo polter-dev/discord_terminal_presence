@@ -68,6 +68,19 @@ func folderLeftBehind(path string, err error) State {
 		Message: fmt.Sprintf("%v, so the folder was left in place; move or remove it yourself", err)}
 }
 
+// blockedBy names what is in the place of a folder above path, or returns "" when nothing is.
+// An install fails until it is gone, so enable and disable say this instead of advising one (#913).
+func blockedBy(path string) string {
+	for folder := filepath.Dir(path); folder != path; path, folder = folder, filepath.Dir(folder) {
+		if info, err := os.Stat(folder); err == nil && !info.IsDir() {
+			return folder + " is not a folder; move or remove it to set autostart up"
+		} else if err == nil {
+			break
+		}
+	}
+	return ""
+}
+
 func restoreDefinition(path string, snapshot definitionSnapshot) error {
 	if !snapshot.exists {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

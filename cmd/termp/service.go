@@ -302,7 +302,15 @@ func disable(args []string) error {
 		fmt.Printf("stopped daemon (pid %d)\n", stoppedPID)
 	}
 	if state.Orphaned {
+		if state.Message != "" {
+			fmt.Printf("disabled: unloaded the launchd job, whose plist was already gone; %s\n", terminaltext.SanitizeSingleLine(state.Message))
+			return nil
+		}
 		fmt.Println("disabled: unloaded the launchd job, whose plist was already gone (set autostart up again with: termp autostart install)")
+		return nil
+	}
+	if !state.Installed && state.Message != "" {
+		fmt.Printf("autostart not installed (nothing to disable): %s\n", terminaltext.SanitizeSingleLine(state.Message))
 		return nil
 	}
 	if !state.Installed {
@@ -330,7 +338,11 @@ func enable(args []string) error {
 		return err
 	}
 	if state.Orphaned {
-		fmt.Printf("autostart not enabled: %s\n", state.Message)
+		fmt.Printf("autostart not enabled: %s\n", terminaltext.SanitizeSingleLine(state.Message))
+		return nil
+	}
+	if !state.Installed && state.Message != "" {
+		fmt.Printf("autostart not installed: %s\n", terminaltext.SanitizeSingleLine(state.Message))
 		return nil
 	}
 	if !state.Installed {
