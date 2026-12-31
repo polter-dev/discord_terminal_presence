@@ -143,9 +143,14 @@ differently must get different keys. `TestNoMatchKeyDecidesTheMatch` checks the 
 about 53,000 generated identities, including whitespace-only arguments and Bun flags with an attached
 value, and fails if any input leaves the key. If the matcher starts to read something new, add it
 to the key and to that generator.
-The memo outlives the scan, so a truncated field in a key must not share memory with the
-full command line: `BoundIdentityField` copies it (#730). `identity_retention_test.go`
-measures this with real processes on macOS and Linux. The full `Argv` and the joined
+The memo outlives the scan, so a field in a key must not share memory with the full command
+line. `BoundIdentityField` copies a field it truncates (#730) but returns a short one as it is.
+On macOS the `Name` of a process whose kernel name has 15 bytes or more is a slice of the whole
+`argv[0]`, so `newNoMatchKey` copies `Name` (#832). No other field in the key is cut from a longer
+string: `Argv0`, `Exe` and each `Argv` entry are separate strings. Copying in
+`BoundIdentityField` instead would add about 4,000 allocations to a scan of 500 processes, not 500.
+`identity_retention_test.go` measures both cases with real processes on macOS and Linux
+(gopsutil already copies the name on Linux). The full `Argv` and the joined
 command line live only for the scan. Do not shorten `Argv` to save memory: the matcher
 tests whether any later entry is non-empty (`splitProcessTitle`).
 

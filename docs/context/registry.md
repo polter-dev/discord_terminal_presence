@@ -22,7 +22,8 @@ regex work is bounded to the shared 4096-byte process-identity cap, including ar
 wrapper classification, the promoted interpreter entrypoint, and the subcommand (#603).
 The bound retains the exact prefix without splitting a UTF-8 rune, and copies it, because a
 plain slice would keep the whole argument in memory while the detector's no-match memo holds
-the prefix (#730); the detector delegates
+the prefix (#730). A value within the bound is returned uncopied, so a caller that keeps a short
+slice of a longer string must copy it itself (#832). The detector delegates
 its eager field bounding to the same helper while preserving raw structured `Argv` for
 other consumers. Python and PyPy wrappers accept tightly anchored numeric version suffixes
 such as `python3.12`, with a trailing `t` for free-threaded builds (`python3.14t`, #692);

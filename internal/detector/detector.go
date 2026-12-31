@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/registry"
@@ -288,7 +289,8 @@ type noMatchKey struct {
 }
 
 func newNoMatchKey(proc Process) noMatchKey {
-	key := noMatchKey{name: proc.Name, exe: proc.Exe, argv0: proc.Argv0, cmdline: proc.Cmdline}
+	// The key outlives the scan, and on macOS a long Name is a slice of the full argv[0] (#832).
+	key := noMatchKey{name: strings.Clone(proc.Name), exe: proc.Exe, argv0: proc.Argv0, cmdline: proc.Cmdline}
 	key.argc = min(len(proc.Argv), len(key.argv))
 	key.hasArguments = registry.HasArguments(proc.Argv)
 	for i := range key.argc {
