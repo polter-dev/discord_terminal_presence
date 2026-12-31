@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
 // CacheLifetime is how long a recorded check suppresses the next release
@@ -652,7 +654,7 @@ func readCache(path string) (cacheEntry, bool) {
 	if path == "" {
 		return cacheEntry{}, false
 	}
-	data, err := os.ReadFile(path)
+	data, err := usage.ReadStateFile(path)
 	if err != nil {
 		return cacheEntry{}, false
 	}

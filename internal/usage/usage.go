@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -19,9 +20,16 @@ const (
 	appStateDir      = "termp"
 	defaultStateFile = "usage.json"
 	maxEntries       = 1024
-	maxStateFileSize = 1 << 20
 	retentionPeriod  = 90 * 24 * time.Hour
 )
+
+// MaxStateFileSize bounds every state, cache and PID file that termp reads. The
+// PID file and discord.json hold an executable path, which on Windows can take
+// about 192 KiB of JSON (32,767 characters of up to six bytes).
+const MaxStateFileSize = 1 << 20
+
+// ErrStateFileTooLarge reports a file above MaxStateFileSize.
+var ErrStateFileTooLarge = fmt.Errorf("state file exceeds %d bytes", MaxStateFileSize)
 
 // Entry records local-only usage for one known tool.
 type Entry struct {
@@ -301,18 +309,38 @@ func (s *Store) enforceCapLocked() {
 	}
 }
 
-func readFileOnce(path string) ([]byte, error) {
-	file, err := os.Open(path)
+// ReadStateFile reads a small file without ever blocking: anything but a
+// regular file of at most MaxStateFileSize bytes is an error.
+func ReadStateFile(path string) ([]byte, error) {
+	// Opening a named pipe waits for a writer without O_NONBLOCK, which Windows ignores.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxStateFileSize+1))
+	return ReadOpenStateFile(file)
+}
+
+// ReadOpenStateFile is ReadStateFile for a file the caller opened, with
+// O_NONBLOCK, and checked itself.
+func ReadOpenStateFile(file *os.File) ([]byte, error) {
+	info, err := file.Stat()
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxStateFileSize {
-		return nil, fmt.Errorf("usage state file exceeds %d bytes", maxStateFileSize)
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", file.Name())
+	}
+	if info.Size() > MaxStateFileSize {
+		return nil, ErrStateFileTooLarge
+	}
+	// The file can grow after the size check.
+	data, err := io.ReadAll(io.LimitReader(file, MaxStateFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > MaxStateFileSize {
+		return nil, ErrStateFileTooLarge
 	}
 	return data, nil
 }

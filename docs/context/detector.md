@@ -193,9 +193,9 @@ detector continues with its in-memory store, preserving scan and elapsed-timer s
 `RunReadOnly` loads and consumes the episode store without incremental or shutdown saves;
 live CLI watch uses it so only the daemon persists `presence.json`.
 
-`LoadEpisodeStore` bounds the file the same way `internal/usage.Load` does (#567):
-`maxEpisodeStateFileSize` (1 MiB, `io.LimitReader`) and `maxEpisodeEntries` (1024, dropping
-the least recently active episodes first by `LastAtime`/`PresentSince` on load only, since
+`LoadEpisodeStore` bounds the file the same way `internal/usage.Load` does (#567): it reads
+through `usage.ReadStateFile` (1 MiB, never blocks on a named pipe, #733) and applies
+`maxEpisodeEntries` (1024, dropping the least recently active episodes first by `LastAtime`/`PresentSince` on load only, since
 runtime `Observe` growth is already bounded by the real running-process count). A missing
 file returns an empty store with a nil error; a corrupt, oversize, or otherwise unreadable
 file also returns an empty store but with a non-nil error now (previously nil, identical to
@@ -206,8 +206,8 @@ got the matching fix: a JSON-corrupt file now returns its unmarshal error instea
 error, and `cmd/termp/main.go`'s daemon startup (`usagepkg.Load` call site, `saveUsage`)
 disables `usage.Save` for the run when the load failed.
 
-**Depends on / used by:** Depends on `internal/registry` and gopsutil; produces snapshots
-for the daemon, status, presence mapping, watch, and usage recording.
+**Depends on / used by:** Depends on `internal/registry`, `usage.ReadStateFile` and
+gopsutil; produces snapshots for the daemon, status, presence mapping, watch, and usage recording.
 
 Windows classic-console inspection runs `AttachConsole` in a short-lived child so it
 cannot disturb the daemon's console handlers. That probe uses `CREATE_NO_WINDOW` and the

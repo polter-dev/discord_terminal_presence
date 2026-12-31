@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
 // TestLoadEpisodeStoreRejectsOversizedFile reproduces the second half of
@@ -16,7 +18,7 @@ import (
 // heap. This asserts the same bound usage.go already enforces.
 func TestLoadEpisodeStoreRejectsOversizedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "presence.json")
-	if err := os.WriteFile(path, make([]byte, maxEpisodeStateFileSize+1), 0o644); err != nil {
+	if err := os.WriteFile(path, make([]byte, usage.MaxStateFileSize+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -31,7 +31,7 @@ func replaceFile(from, to string) error {
 func readFile(path string) ([]byte, error) {
 	deadline := time.Now().Add(replaceRetryTimeout)
 	for {
-		data, err := readFileOnce(path)
+		data, err := ReadStateFile(path)
 		if err == nil {
 			return data, nil
 		}

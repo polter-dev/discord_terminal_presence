@@ -24,7 +24,8 @@ func publishPIDFile(pendingPath, path string) error {
 }
 
 func openPIDFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	// O_NONBLOCK: a named pipe must fail the regular-file check, not block the open.
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }
 
 func lockPIDFile(file *os.File) error {

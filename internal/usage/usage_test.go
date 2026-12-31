@@ -339,7 +339,7 @@ func TestRecordSaturatesCounter(t *testing.T) {
 
 func TestLoadRejectsOversizedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.json")
-	if err := os.WriteFile(path, make([]byte, maxStateFileSize+1), 0o644); err != nil {
+	if err := os.WriteFile(path, make([]byte, MaxStateFileSize+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
