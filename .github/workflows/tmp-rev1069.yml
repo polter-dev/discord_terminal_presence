@@ -1,0 +1,104 @@
+name: tmp review 1069
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify ${{ matrix.mutation }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mutation: [none, plain-query, snapshot-as-queried]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Mutate, build, run only the new part of the script
+        shell: pwsh
+        run: |
+          ./.github/scripts/rev1069-mutate.ps1 '${{ matrix.mutation }}'
+          $null = New-Item -ItemType Directory dist, stage
+          go build -o stage/termp.exe ./cmd/termp
+          go build -ldflags=-H=windowsgui -o stage/termpw.exe ./cmd/termpw
+          Compress-Archive stage/* dist/termp_0_windows_amd64.zip
+          $file = '.github/scripts/windows-autostart-verify.ps1'
+          $text = Get-Content $file -Raw
+          $new = $text.Replace("'Test-DetachedStart', 'Test-ShippedLayout', 'Test-NonAsciiInstall', 'Test-Scoop'", "'Test-NonAsciiInstall'")
+          if ($new -ceq $text) { throw 'part list not found' }
+          Set-Content $file $new
+          & "./$file" -Dist dist
+
+  probes:
+    name: probes
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Probes of the wrapper
+        if: ${{ !cancelled() }}
+        run: |
+          chcp.com 437
+          go test ./internal/service -run '^TestRev' -v -count=1 -timeout 8m
+      - name: Timeout test, unchanged
+        if: ${{ !cancelled() }}
+        run: go test ./internal/service -run '^TestUTF8CommandTimesOutWithItsProgram$' -v -count=3 -timeout 4m
+      - name: Timeout test, cmd killed without its program
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          ./.github/scripts/rev1069-mutate.ps1 cmd-only-kill
+          go test ./internal/service -run '^TestUTF8CommandTimesOutWithItsProgram$' -v -count=1 -timeout 4m
+          Write-Host "MUTANT exit $LASTEXITCODE"
+          git checkout internal/service/runner_windows.go
+          exit 0
+      - name: Time of the commands, main against head
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/scripts/rev1069-time.ps1
+
+  cost:
+    name: package cost
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Per test time, main against head
+        shell: pwsh
+        run: |
+          git worktree add --detach ../basetree f8055ebb7063e83caf243732c756506457599cdf
+          Remove-Item internal/service/rev1069_windows_test.go
+          $trees = [ordered]@{ base = (Resolve-Path ../basetree).Path; head = (Get-Location).Path }
+          foreach ($name in $trees.Keys) { Push-Location $trees[$name]; go test -c -o "$env:RUNNER_TEMP/$name.test.exe" ./internal/service; Pop-Location }
+          foreach ($round in 1, 2, 3) {
+            foreach ($name in $trees.Keys) {
+              Push-Location "$($trees[$name])/internal/service"
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $out = & "$env:RUNNER_TEMP/$name.test.exe" '-test.v' '-test.timeout=5m'
+              $code = $LASTEXITCODE
+              Write-Host "ROUND $round $name exit $code total $($sw.Elapsed.TotalSeconds)s"
+              $out | Select-String '^--- (PASS|FAIL): (\S+) \((\d+\.\d+)s\)' | ForEach-Object { [pscustomobject]@{ T = [double]$_.Matches[0].Groups[3].Value; N = $_.Matches[0].Groups[2].Value } } |
+                Sort-Object T -Descending | Select-Object -First 12 | ForEach-Object { Write-Host "   $($_.T) $($_.N)" }
+              Pop-Location
+            }
+          }
