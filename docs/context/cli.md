@@ -1015,11 +1015,26 @@ first case is not a tautology and that these tests would have caught the pre-#61
 caches, so a bare `exec.Command("go", "build", ...)` in this package downloads every module
 again and fails offline. Build termp through `buildTermp`, or give the `go` command
 `hostEnviron`, the environment `TestMain` saves before it redirects anything. Only the `go`
-command gets it: a termp binary run with it would reach the developer's real state. Go's
+command gets it, and the read-only `git` commands `go build -buildvcs=true` starts itself: a
+termp binary run with it would reach the developer's real state.
+`TestChildGoCommandsUseHostEnviron` rejects a literal `go` command without it. Go's
 cache variables are not exported from `TestMain`, because `GOPATH` also feeds install-method
 detection. `TestPIDFilePathStaysInsideTestTree` compares against the root `TestMain`
 recorded, not the environment, and now also covers the update cache, the daemon log, the
 completion files and `LOCALAPPDATA`.
+
+**Git, Discord and leftover folders (#875).** `TestGoInstalledCopyIsOfferedUpdates` runs its
+own `git` with the redirected environment and drops every inherited `GIT_` variable, for
+`git` and for `go`: inside a git hook, `GIT_DIR` sent its commit and its `v1.0.0` tag to the
+developer's repository. `TestMain` sets `DISCORD_IPC_PATH` to a path in its tree that does
+not exist, so no test can find a running client. With an override set the dialer tries
+nothing else: not the temp folders and `/tmp` on Unix, not `\\.\pipe\discord-ipc-0` to `9` on
+Windows. `TMPDIR` is left alone, because the override already covers the search. A test that
+builds a child environment from scratch must set `DISCORD_IPC_PATH` itself if the child can
+reach Discord. `TestMain` also exports its tree as `TERMP_TEST_ROOT`, and a test binary
+started by a test creates its own tree inside it: helpers that are killed, panic or call
+`os.Exit` skip their cleanup, and each full run on macOS used to leave five
+`termp-test-cache*` folders. A top-level run that is killed or times out still leaves one.
 
 Redirecting the home directory in a test takes two variables, not one.
 `os.UserHomeDir()` reads `%USERPROFILE%` on windows, `$home` on plan9, and `$HOME`
