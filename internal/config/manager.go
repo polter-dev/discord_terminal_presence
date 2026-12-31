@@ -475,10 +475,13 @@ func addDir(watcher *fsnotify.Watcher, dir string) error {
 		}
 	}
 	err := watcher.Add(dir)
-	if errors.Is(err, syscall.ELOOP) {
-		// An entry that is a link loop (#984) stops the library on macOS only after it started to
-		// watch dir, whose events are enough to notice a repaired config. dir itself may be one too.
-		_, err = os.Stat(dir)
+	for _, entry := range []error{syscall.ELOOP, syscall.ENOTDIR, syscall.ENAMETOOLONG, fs.ErrNotExist} {
+		if errors.Is(err, entry) {
+			// On macOS a link in dir that cannot be opened, or an entry that vanished, stops the library
+			// (#984, #1013), but only after it started to watch dir, which is enough. Adding dir once more
+			// tells: that does nothing if dir is watched, and fails if the error is about dir itself.
+			return watcher.Add(dir)
+		}
 	}
 	return err
 }
