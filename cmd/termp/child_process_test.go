@@ -254,6 +254,9 @@ func TestDaemonLogKillResultIsReported(t *testing.T) {
 				if command.WaitDelay != childWaitDelay {
 					t.Errorf("WaitDelay = %v, want %v: a pipe held open would look like a child that will not die", command.WaitDelay, childWaitDelay)
 				}
+				if command.Args[1] != "-test.timeout=1m0s" {
+					t.Errorf("first argument = %q, want the limit as the child's own test timeout", command.Args[1])
+				}
 				pid <- command.Process.Pid
 				_, _ = io.WriteString(command.Stdout, "last output\n")
 				if tt.sent {
