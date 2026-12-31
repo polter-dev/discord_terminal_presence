@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
 type fakeSource struct {
@@ -943,7 +945,7 @@ func TestConcurrentCacheWritersPreserveAutomaticUpdateAttempt(t *testing.T) {
 
 	go func() {
 		<-start
-		errs <- writeCache(path, cacheEntry{CheckedAt: attemptedAt.Add(time.Hour), Latest: strings.Repeat("v1.3.0", 1<<20)})
+		errs <- writeCache(path, cacheEntry{CheckedAt: attemptedAt.Add(time.Hour), Latest: strings.Repeat("v1.3.0", 1<<17)})
 	}()
 	go func() {
 		<-start
@@ -1384,5 +1386,18 @@ func TestDefaultCachePathUsesXDGDefault(t *testing.T) {
 	}
 	if got := DefaultCachePath(); got != want {
 		t.Fatalf("DefaultCachePath() = %q, want %q", got, want)
+	}
+}
+
+func TestReadCacheRejectsOversizedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update-check.json")
+	data := append([]byte(`{"latest_version":"v1.2.0"}`), bytes.Repeat([]byte(" "), usage.MaxStateFileSize)...)
+	for size, want := range map[int]bool{usage.MaxStateFileSize: true, usage.MaxStateFileSize + 1: false} {
+		if err := os.WriteFile(path, data[:size], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := readCache(path); ok != want {
+			t.Errorf("readCache() of %d bytes = %t, want %t", size, ok, want)
+		}
 	}
 }

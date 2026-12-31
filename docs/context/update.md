@@ -96,6 +96,9 @@ volume holding both `gobin` and `GOBIN` would misclassify the binary in one as a
 install of the other and reintroduce #520 (#530). Other resolution uncertainty is
 generic.
 
+The cache is read with `usage.ReadStateFile`: a named pipe, a folder or a file over 1 MiB is
+"no cache", like malformed data (#733).
+
 Automatic attempt state shares the update cache and records time, target, error, and a
 distinct skipped flag. All cache read-modify-write transactions share a cross-process lock,
 so check-cache writes preserve concurrent automatic-attempt records. Status reports

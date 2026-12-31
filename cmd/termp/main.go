@@ -2257,7 +2257,7 @@ func readFreshDaemonDiscordState(path string, now time.Time, staleAfter time.Dur
 }
 
 func readDaemonDiscordState(path string) (daemonDiscordState, bool) {
-	data, err := os.ReadFile(path)
+	data, err := usagepkg.ReadStateFile(path)
 	if err != nil {
 		return daemonDiscordState{}, false
 	}
@@ -3022,7 +3022,10 @@ func readPIDRecordFromFile(file *os.File) (int, os.FileInfo, error) {
 }
 
 func readPIDIdentityFromFile(file *os.File) (daemonPIDRecord, os.FileInfo, error) {
-	data, err := io.ReadAll(file)
+	data, err := usagepkg.ReadOpenStateFile(file)
+	if errors.Is(err, usagepkg.ErrStateFileTooLarge) {
+		return daemonPIDRecord{}, nil, fmt.Errorf("%w: %v", errPIDRecordUnparseable, err)
+	}
 	if err != nil {
 		return daemonPIDRecord{}, nil, err
 	}

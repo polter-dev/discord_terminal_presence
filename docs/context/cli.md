@@ -168,6 +168,12 @@ unreadable PID file; daemon is not running" and exits 0 instead of `log.Fatal`-i
 JSON error and leaving the file wedged until a manual delete; `stopRunningDaemon` (used by
 autostart disable and full uninstall) treats it the same as "wasn't running" (issue #491).
 
+`openPIDFile` opens with `O_NONBLOCK` on Unix, so a named pipe reaches the regular-file check
+and is refused like a folder instead of blocking `start`, `stop` and `status`. A PID file over
+1 MiB is unparseable, whatever it holds, and an oversized or non-regular `discord.json` is no
+state (#733). Both limits are `usage.MaxStateFileSize`; the longest Windows path takes about
+192 KiB of JSON.
+
 Plain legacy PID records remain readable for stale-file cleanup, but a true legacy
 record without a process start time never authorizes signaling. New records explicitly
 mark an unavailable start time and fall back to executable identity so a live daemon is

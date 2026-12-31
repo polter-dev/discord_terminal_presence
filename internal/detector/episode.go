@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/usage"
 )
 
 const (
@@ -20,13 +21,11 @@ const (
 	episodeAtimeSavePeriod = time.Minute
 	episodeTempMaxAge      = time.Hour
 
-	// maxEpisodeEntries and maxEpisodeStateFileSize mirror the sibling
-	// internal/usage bounds (#567): a 55 MB presence.json loaded fine before
-	// this and cost 202 MiB of heap. Episode count is naturally bounded by
-	// the number of currently running owned+matched processes during normal
-	// operation, so capping only applies to what a load pulls in from disk.
-	maxEpisodeEntries       = 1024
-	maxEpisodeStateFileSize = 1 << 20
+	// maxEpisodeEntries mirrors the sibling internal/usage bound (#567).
+	// Episode count is naturally bounded by the number of currently running
+	// owned+matched processes during normal operation, so capping only
+	// applies to what a load pulls in from disk.
+	maxEpisodeEntries = 1024
 )
 
 type episodePathResolver struct {
@@ -285,7 +284,7 @@ func (s *EpisodeStore) EndAbsent(eligible map[string]struct{}) bool {
 // caller must not treat a non-nil error as license to save the returned
 // empty store back over the real file (#567).
 func LoadEpisodeStore(path string) (*EpisodeStore, error) {
-	data, err := readBoundedEpisodeFile(path)
+	data, err := usage.ReadStateFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return NewEpisodeStore(), nil
 	}
@@ -303,22 +302,6 @@ func LoadEpisodeStore(path string) (*EpisodeStore, error) {
 	}
 	store.enforceCap()
 	return store, nil
-}
-
-func readBoundedEpisodeFile(path string) ([]byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxEpisodeStateFileSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxEpisodeStateFileSize {
-		return nil, fmt.Errorf("presence state file exceeds %d bytes", maxEpisodeStateFileSize)
-	}
-	return data, nil
 }
 
 // enforceCap keeps at most maxEpisodeEntries, dropping the least recently
