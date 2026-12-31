@@ -245,3 +245,174 @@ jobs:
           sleep 15
           is_off "after 15 s"
           exit "$failed"
+
+  main-code:
+    # Real launchctl against a disposable runner: the #646 rollback checks for #619.
+    name: TMP check 6 on main code
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Main product code
+        run: |
+          git checkout origin/main -- cmd internal
+          git status --short
+
+      - name: Require a gui launchd domain
+        run: |
+          launchctl print "gui/$(id -u)" >domain.out
+          head -n 20 domain.out
+
+      - name: Build termp into ~/.local/bin
+        # Install refuses a binary inside the source tree or a temp directory.
+        run: |
+          go build -o "$HOME/.local/bin/termp" ./cmd/termp
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install autostart
+        run: |
+          termp autostart install
+          launchctl print "gui/$(id -u)/dev.termp.daemon"
+
+      - name: "Check 6: a job whose plist was deleted by hand can be turned off (#1012)"
+        timeout-minutes: 7
+        run: |
+          plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"
+          job="gui/$(id -u)/dev.termp.daemon"
+          exe="$HOME/.local/bin/termp"
+          failed=0
+          bad() { echo "::error::$case: $*"; failed=1; }
+          # termp as a user runs it, but killed after 20 seconds.
+          bounded() {
+            echo "\$ termp $*"
+            termp "$@" >termp.out 2>&1 </dev/null &
+            pid=$!
+            for _ in $(seq 100); do
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 0.2
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+              bad "termp $* did not return in 20 s"
+              kill -9 "$pid"
+            fi
+            status=0
+            wait "$pid" || status=$?
+            sed 's/^/  | /' termp.out
+            echo "  exit $status"
+            return "$status"
+          }
+          job_pid() { launchctl print "$job" 2>/dev/null | awk '$1 == "pid" {print $3; exit}'; }
+          daemons() { ps -axo pid=,command= | awk -v e="$exe" '$2 == e && $3 == "start" {printf "%s ", $1}'; }
+          is_off() {
+            if launchctl print "$job" >/dev/null 2>&1; then bad "$1: the job is still loaded"; fi
+            if [ -n "$(daemons)" ]; then bad "$1: a daemon runs: $(daemons)"; fi
+          }
+          deleted() { # a job that has run for $1 seconds, then its plist is deleted
+            if launchctl print "$job" >/dev/null 2>&1; then launchctl bootout "$job" || true; sleep 2; fi
+            rm -f "$plist"
+            termp autostart install >install.out 2>&1 || bad "install failed: $(cat install.out)"
+            sleep "$1"
+            [ -n "$(daemons)" ] || bad "no daemon runs after install"
+            rm "$plist"
+          }
+          # launchd restarts a daemon that ran for over 10 seconds at once, a younger one later.
+          for case in "autostart uninstall" "autostart uninstall --force" "autostart disable" "uninstall" "uninstall --all --yes"; do
+            echo "--- $case ---"
+            deleted 11
+            bounded autostart status || bad "status failed"
+            grep -Eq '^ *Installed +no$' termp.out || bad "status does not say Installed no"
+            grep -Eq '^ *Loaded +yes$' termp.out || bad "status does not say Loaded yes"
+            bounded $case || bad "it failed"
+            is_off "at once"
+            sleep 15
+            is_off "after 15 s"
+          done
+
+          case="autostart install"
+          echo "--- $case ---"
+          deleted 11
+          old=$(job_pid)
+          bounded autostart install || bad "it failed"
+          sleep 2
+          new=$(job_pid)
+          echo "  daemon $old, then $new"
+          if [ -z "$new" ] || [ "$old" = "$new" ]; then bad "the old job still runs"; fi
+          [ -e "$plist" ] || bad "no plist was written"
+
+          case="autostart uninstall, repeated"
+          echo "--- $case ---"
+          for _ in $(seq 20); do
+            deleted 2
+            bounded autostart uninstall || bad "it failed"
+            is_off "at once"
+          done
+          sleep 15
+          is_off "after 15 s"
+          exit "$failed"
+
+  measure:
+    # Real launchctl against a disposable runner: the #646 rollback checks for #619.
+    name: TMP measure unload forms
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Require a gui launchd domain
+        run: |
+          launchctl print "gui/$(id -u)" >domain.out
+          head -n 20 domain.out
+
+      - name: Build termp into ~/.local/bin
+        # Install refuses a binary inside the source tree or a temp directory.
+        run: |
+          go build -o "$HOME/.local/bin/termp" ./cmd/termp
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install autostart
+        run: |
+          termp autostart install
+          launchctl print "gui/$(id -u)/dev.termp.daemon"
+
+      - name: Measure
+        timeout-minutes: 25
+        run: |
+          set +e
+          exe="$HOME/.local/bin/termp"; plist="$HOME/Library/LaunchAgents/dev.termp.daemon.plist"; job="gui/$(id -u)/dev.termp.daemon"
+          for d in gui/12345 gui/0 "gui/$(id -u)"; do echo "== print $d/dev.termp.nothing"; launchctl print "$d/dev.termp.nothing"; echo "exit $?"; done
+          cp "$exe" plist.bin
+          sed -i '' 's|cause := s.unloadUnreadable("")|_, cause := s.runner.Run("launchctl", "bootout", "gui/"+currentUID()+"/"+Label)|' internal/service/darwin.go
+          git diff --stat
+          go build -o label.bin ./cmd/termp || exit 1
+          mkdir -p "$HOME/shim"
+          printf '#!/bin/sh\n/bin/launchctl "$@" >"$HOME/lc.one" 2>&1; s=$?\necho "$1=$s" >>"$HOME/lc.log"\ncat "$HOME/lc.one"; exit $s\n' >"$HOME/shim/launchctl"
+          chmod +x "$HOME/shim/launchctl"; export PATH="$HOME/shim:$PATH"
+          daemons() { ps -axo pid=,command= | awk -v e="$exe" '$2 == e && $3 == "start" {printf "%s ", $1}'; }
+          now() { perl -MTime::HiRes=time -e 'printf "%.0f", time*1000'; }
+          run() { # form uptime n
+            for i in $(seq $3); do
+              if /bin/launchctl print "$job" >/dev/null 2>&1; then /bin/launchctl bootout "$job"; sleep 2; fi
+              rm -f "$plist"; "$exe" autostart install >/dev/null 2>&1 || echo INSTALLFAIL
+              sleep $2; before=$(daemons); rm "$plist"; : >"$HOME/lc.log"
+              t0=$(now); "$exe" autostart uninstall >out 2>&1; s=$?; t1=$(now)
+              left=$(daemons); loaded=no; /bin/launchctl print "$job" >/dev/null 2>&1 && loaded=yes
+              echo "$1 up=$2 #$i exit=$s ms=$((t1-t0)) before=$before after=$left loaded=$loaded calls=$(tr '\n' ' ' <"$HOME/lc.log") $([ $s = 0 ] || cat out)"
+            done
+          }
+          for form in plist label; do rm "$exe"; cp $form.bin "$exe"; run $form 1 60; run $form 11 20; done
+          exit 0
