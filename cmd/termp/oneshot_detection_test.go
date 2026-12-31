@@ -48,6 +48,7 @@ func TestOneShotDetectionSkipsDisabledTools(t *testing.T) {
 		t.Errorf("watch --once card does not feature htop:\n%s", card)
 	}
 
+	withoutAutostart(t)
 	out, err := captureStdout(t, func() error { return status(nil) })
 	if err != nil {
 		t.Fatal(err)

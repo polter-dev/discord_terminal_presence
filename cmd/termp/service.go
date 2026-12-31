@@ -244,6 +244,10 @@ func uninstallAutostart(force, stopAfter bool) error {
 			fmt.Printf("stopped daemon (pid %d)\n", stoppedPID)
 		}
 	}
+	if state.Orphaned {
+		fmt.Println("removed autostart: unloaded the launchd job, whose plist was already gone (binary was not removed)")
+		return nil
+	}
 	if !wasInstalled {
 		fmt.Println("autostart not installed (nothing to remove)")
 		return nil
@@ -297,6 +301,10 @@ func disable(args []string) error {
 	if stopped {
 		fmt.Printf("stopped daemon (pid %d)\n", stoppedPID)
 	}
+	if state.Orphaned {
+		fmt.Println("disabled: unloaded the launchd job, whose plist was already gone (set autostart up again with: termp autostart install)")
+		return nil
+	}
 	if !state.Installed {
 		fmt.Println("autostart not installed (nothing to disable); run: termp autostart install")
 		return nil
@@ -320,6 +328,10 @@ func enable(args []string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if state.Orphaned {
+		fmt.Printf("autostart not enabled: %s\n", state.Message)
+		return nil
 	}
 	if !state.Installed {
 		fmt.Println("autostart not installed; run: termp autostart install")

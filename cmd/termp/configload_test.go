@@ -130,6 +130,7 @@ func TestStatusLoadsConfigExactlyOnce(t *testing.T) {
 	}
 	t.Cleanup(func() { readOnlyConfigLoader = restore })
 
+	withoutAutostart(t)
 	if _, err := captureStdout(t, func() error { return status(nil) }); err != nil {
 		t.Fatal(err)
 	}

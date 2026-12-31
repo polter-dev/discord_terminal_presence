@@ -3,7 +3,9 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -25,7 +27,6 @@ func TestStopBoundsHungLaunchctlStatusProbe(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	t.Setenv("XDG_STATE_HOME", stateDir)
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	markerPath := filepath.Join(root, "launchctl-called")
 	t.Setenv("TERMP_FAKE_LAUNCHCTL_CALLED", markerPath)
@@ -34,6 +35,12 @@ func TestStopBoundsHungLaunchctlStatusProbe(t *testing.T) {
 	if err := os.WriteFile(launchctlPath, []byte(launchctl), 0o755); err != nil {
 		t.Fatal(err)
 	}
+
+	refuse := service.ExecCommand
+	service.ExecCommand = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, launchctlPath, args...)
+	}
+	t.Cleanup(func() { service.ExecCommand = refuse })
 
 	exe, err := service.ResolveExecutable()
 	if err != nil {

@@ -11,13 +11,21 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/usage"
+)
+
+// How long launchd may take to end a job without a plist.
+var (
+	orphanUnloadPolls = 25
+	orphanUnloadPoll  = 200 * time.Millisecond
 )
 
 type darwinService struct {
 	runner     Runner
 	executable string
+	uid        string
 }
 
 func (s darwinService) Install(exe string, force bool) (State, error) {
@@ -49,6 +57,12 @@ func (s darwinService) install(exe string, launch, force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true, Path: path}, fmt.Errorf("snapshot launch agent definition: %w", err)
 	}
+	replacesOrphan := launch && !previous.exists && s.orphanState(context.Background()) == "true"
+	if replacesOrphan {
+		if err := s.unloadOrphan(); err != nil {
+			return State{Supported: true, Path: path}, fmt.Errorf("cannot install launch agent before unloading the existing job: %w", err)
+		}
+	}
 	if launch {
 		if err := s.unload(path); err != nil {
 			return State{Supported: true, Path: path}, fmt.Errorf("cannot replace launch agent before unloading the existing job: %w", err)
@@ -66,7 +80,11 @@ func (s darwinService) install(exe string, launch, force bool) (State, error) {
 			return s.installFailure(path, previous, status.Loaded, err, false)
 		}
 	}
-	return s.Status(), nil
+	state := s.Status()
+	if replacesOrphan && state.Loaded != "true" {
+		return s.installFailure(path, previous, status.Loaded, errors.New("launchd did not load the new job"), false)
+	}
+	return state, nil
 }
 
 // installFailure rolls back a failed install and says in the error whether
@@ -114,7 +132,7 @@ func (s darwinService) rollbackInstall(path string, previous definitionSnapshot,
 		rollbackErrs = append(rollbackErrs, fmt.Errorf(
 			"the previous autostart activation state for %s could not be determined and may need checking; run `launchctl print gui/%s/%s` to check it",
 			Label,
-			currentUID(),
+			s.domainUID(),
 			Label,
 		))
 	}
@@ -137,7 +155,7 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 		return State{Supported: true}, err
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return status, nil
+		return s.removeOrphan(status)
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
@@ -166,7 +184,7 @@ func (s darwinService) Disable() (State, error) {
 		return State{Supported: true}, err
 	}
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return status, nil
+		return s.removeOrphan(status)
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
@@ -186,7 +204,7 @@ func (s darwinService) Enable() (State, error) {
 		return State{Supported: true}, err
 	}
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return status, nil
+		return s.status(context.Background(), true), nil
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
@@ -200,8 +218,8 @@ func (s darwinService) Status() State {
 	return s.status(context.Background(), false)
 }
 
-// definition is what the plist says; launchd is not asked. Without a plist there
-// is nothing to ask about, so Loaded is "false" then.
+// definition is what the plist says; launchd is not asked. It may still run the job of a
+// plist that is gone, so Loaded is "unknown" without one too (#1012).
 func (s darwinService) definition() State {
 	path, err := launchAgentPath()
 	if err != nil {
@@ -212,21 +230,29 @@ func (s darwinService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
-	} else if os.IsNotExist(err) {
-		state.Loaded = "false"
 	}
 	return state
 }
 
-// status asks launchd about a plist that is not provably termp's own only when live is set.
+// status asks launchd about a plist that is gone or not provably termp's own only when live is set.
 func (s darwinService) status(ctx context.Context, live bool) State {
 	state := s.definition()
+	_, err := os.Stat(state.Path)
+	missing := os.IsNotExist(err)
 	switch {
-	case state.Path == "" || state.Loaded == "false":
+	case state.Path == "":
+	case missing && !live:
+		state.Loaded = "false"
 	case state.ForeignTask && !live:
 		state.Loaded, state.Enabled = "false", "false"
+	case missing:
+		state.Loaded = s.orphanState(ctx)
 	default:
 		state.Loaded = s.loadedState(ctx)
+	}
+	if missing && state.Loaded == "true" {
+		state.Orphaned = true
+		state.Message = "the launchd plist is gone, but launchd still has its job loaded and restarts the daemon; run `termp autostart uninstall` to remove the job, or `termp autostart install` to set autostart up again"
 	}
 	return state
 }
@@ -249,20 +275,47 @@ func (s darwinService) unverified(path string) string {
 	return ""
 }
 
+// domainUID is the uid in launchd's gui/<uid>.
+func (s darwinService) domainUID() string {
+	if s.uid != "" {
+		return s.uid
+	}
+	return currentUID()
+}
+
 func (s darwinService) loadedState(ctx context.Context) string {
-	out, err := runStatusCommand(ctx, s.runner, "launchctl", "print", "gui/"+currentUID()+"/"+Label)
+	state, _ := s.askLaunchd(ctx)
+	return state
+}
+
+// orphanState is loadedState without a plist. Over ssh with nobody logged in there is no gui
+// domain, and so no job in it either; any other failure stays "unknown" (#1012).
+func (s darwinService) orphanState(ctx context.Context) string {
+	state, out := s.askLaunchd(ctx)
+	if state == "unknown" && containsAnyFold(string(out), "could not find domain") {
+		return "false"
+	}
+	// Only for root: gui/0 cannot hold the job (exit 125), so sudo acts as if no job is loaded (#1027).
+	if state == "unknown" && s.domainUID() == "0" && containsAnyFold(string(out), "125: domain does not support specified action") {
+		return "false"
+	}
+	return state
+}
+
+func (s darwinService) askLaunchd(ctx context.Context) (string, []byte) {
+	out, err := runStatusCommand(ctx, s.runner, "launchctl", "print", "gui/"+s.domainUID()+"/"+Label)
 	switch {
 	case err == nil:
-		return "true"
+		return "true", out
 	case isLaunchctlServiceNotFoundError(out):
-		return "false"
+		return "false", out
 	default:
-		return "unknown"
+		return "unknown", out
 	}
 }
 
 func (s darwinService) load(path string) error {
-	domain := "gui/" + currentUID()
+	domain := "gui/" + s.domainUID()
 	if out, err := s.runner.Run("launchctl", "bootstrap", domain, path); err == nil {
 		_ = out
 		return nil
@@ -278,7 +331,7 @@ func (s darwinService) load(path string) error {
 }
 
 func (s darwinService) unload(path string) error {
-	domain := "gui/" + currentUID()
+	domain := "gui/" + s.domainUID()
 	bootoutOut, bootoutErr := s.runner.Run("launchctl", "bootout", domain, path)
 	if bootoutErr == nil || isBenignLaunchctlUnloadError(bootoutOut) {
 		return nil
@@ -299,9 +352,50 @@ func (s darwinService) unload(path string) error {
 	return nil
 }
 
+// removeOrphan turns off a job that launchd still has although its plist is gone (#1012). It
+// needs no --force: the label is termp's own, and no definition is lost.
+func (s darwinService) removeOrphan(status State) (State, error) {
+	status.Loaded = s.orphanState(context.Background())
+	if status.Loaded == "false" {
+		return status, nil
+	}
+	if err := s.unloadOrphan(); err != nil {
+		return status, err
+	}
+	status.Loaded, status.Orphaned = "false", true
+	return status, nil
+}
+
+// unloadOrphan believes only launchd: `launchctl unload` exits 0 with the job still loaded.
+func (s darwinService) unloadOrphan() error {
+	cause := s.unloadUnreadable("")
+	loaded := s.orphanState(context.Background())
+	for try := 0; loaded == "true" && try < orphanUnloadPolls; try++ {
+		time.Sleep(orphanUnloadPoll) // a job may take a moment to end
+		loaded = s.orphanState(context.Background())
+	}
+	if loaded == "false" {
+		return nil
+	}
+	state := "is still loaded"
+	if loaded != "true" {
+		state = "may still be loaded (launchd did not say)"
+	}
+	advice := fmt.Sprintf("run `launchctl bootout gui/%s/%s`, then run this command again", s.domainUID(), Label)
+	if s.domainUID() == "0" {
+		advice = "run this command again" // under sudo the job is not in gui/0
+	}
+	err := fmt.Errorf("the launchd job %s %s although its plist is gone, so the daemon may start again; %s", Label, state, advice)
+	if cause != nil {
+		err = fmt.Errorf("%w: %w", err, cause)
+	}
+	return err
+}
+
 // unloadUnreadable unloads the job when launchctl cannot be given the plist at its path: it
-// waits on a pipe forever (#939). launchctl finds the job by the label, so any plist with it
-// will do. `bootout <domain>/<label>` needs none, but returns before the daemon has ended.
+// waits on a pipe forever (#939), and fails without the file (#1012). launchctl finds the job by
+// the label, so any plist with it will do. `bootout <domain>/<label>` needs none, but the stop
+// after it failed in 12 of 80 runs; the cause is not confirmed.
 func (s darwinService) unloadUnreadable(string) error {
 	content, err := BuildLaunchAgentPlist(s.executable)
 	if err != nil {

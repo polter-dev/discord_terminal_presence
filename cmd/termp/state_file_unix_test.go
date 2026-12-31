@@ -73,6 +73,7 @@ func TestDaemonFilesRefuseNamedPipe(t *testing.T) {
 }
 
 func TestStatusReturnsWithNamedPipeAtStateFile(t *testing.T) {
+	withoutAutostart(t)
 	oldLister, oldLoader := newOneShotLister, readOnlyConfigLoader
 	t.Cleanup(func() { newOneShotLister, readOnlyConfigLoader = oldLister, oldLoader })
 	newOneShotLister = func() detector.ProcessLister { return watchTestLister{} }
