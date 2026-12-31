@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -1421,22 +1422,30 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 		lastUsageSave = now
 	}
 
-	// Translate detector events into config-resolved activities. Display-only
-	// reloads re-apply the current detection immediately; detector reloads scan
-	// again with the new matching and selection settings.
+	// Translate detector events into config-resolved activities. A reload applies
+	// to the current detection immediately; detector reloads also scan again with
+	// the new matching and selection settings.
 	activities := make(chan *presence.Activity)
 	translatorDone := make(chan struct{})
 	go func() {
 		defer close(translatorDone)
 		defer close(activities)
 		var (
-			last           detector.Detection
-			haveLast       bool
+			last     detector.Detection
+			haveLast bool
+			sent     *presence.Activity
+			// from holds the detection of sent and of what Discord shows.
+			from           = map[*presence.Activity]detector.Detection{}
 			haveGoodConfig = initialConfigErr == nil
 		)
-		send := func(a *presence.Activity) bool {
+		send := func(a *presence.Activity, detection detector.Detection) bool {
 			select {
 			case activities <- a:
+				// The writer has a now, so it starts no write of an older one. A nil
+				// makes it clear whatever is shown, so nothing is kept after one.
+				shown := writer.Shown()
+				maps.DeleteFunc(from, func(b *presence.Activity, _ detector.Detection) bool { return a == nil || b != shown })
+				from[a], sent = detection, a
 				return true
 			case <-ctx.Done():
 				return false
@@ -1448,10 +1457,8 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 				if !ok {
 					return
 				}
-				if !applied.config.Enabled {
-					// Buffered before the reload that turned presence off (#879).
-					detection = detector.Detection{None: true}
-				}
+				// It may have been buffered before the last reload (#879, #981).
+				detection = detection.Under(applied.registry, applied.detectorConfig)
 				last, haveLast = detection, true
 				restart.observe(detection)
 				if detection.None {
@@ -1461,7 +1468,7 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 					recordUsage(usageStore, detection, time.Now())
 					saveUsage(false)
 				}
-				if !send(buildActivity(applied.config, detection, fallbackMessage)) {
+				if !send(buildActivity(applied.config, detection, fallbackMessage), detection) {
 					return
 				}
 			case reload := <-manager.Reloads():
@@ -1475,6 +1482,27 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 					logConfigReloadFailure(err)
 					statePublishers.config(err, haveGoodConfig)
 					continue
+				}
+				if haveLast {
+					// The writer must not publish what this config forbids while the
+					// detector finishes its scan (#981).
+					allowed := last.Under(next.registry, next.detectorConfig)
+					activity := buildActivity(next.config, allowed, fallbackMessage)
+					if (!change.detector || !reflect.DeepEqual(activity, sent)) && !send(activity, allowed) {
+						return
+					}
+					// Discord can still show an older tool. It stays until the next
+					// allowed write, unless this config forbids that tool. Then it is
+					// cleared now, which also drops the activity handed over above. The
+					// scan of a detector reload brings the next one. A display-only
+					// reload scans nothing: a known limit, see docs/context/cli.md.
+					if shown := writer.Shown(); shown != nil && activity != nil {
+						was, noPin := from[shown], next.detectorConfig
+						noPin.Pin = ""
+						if was.Under(next.registry, noPin).Tool.ID != was.Tool.ID && !send(nil, detector.Detection{None: true}) {
+							return
+						}
+					}
 				}
 				if change.detector {
 					if err := det.Reconfigure(ctx, next.registry, next.detectorConfig); err != nil {
@@ -1500,11 +1528,6 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 				}
 				debugf("config reloaded")
 				restart.configReloaded()
-				if haveLast && !change.detector {
-					if !send(buildActivity(applied.config, last, fallbackMessage)) {
-						return
-					}
-				}
 			case watchErr := <-manager.WatchErrors():
 				logConfigWatchFailure(watchErr)
 			case <-ctx.Done():

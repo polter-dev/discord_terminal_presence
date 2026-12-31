@@ -1,0 +1,312 @@
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/polter-dev/discord_terminal_presence/internal/detector"
+)
+
+// reloadHook writes the log to world and calls reloaded while the daemon loop
+// is still writing "config reloaded".
+type reloadHook struct {
+	world    *fakeDaemonWorld
+	reloaded func()
+}
+
+func (h reloadHook) Write(p []byte) (int, error) {
+	n, err := h.world.Write(p)
+	if strings.Contains(string(p), "config reloaded") {
+		h.reloaded()
+	}
+	return n, err
+}
+
+// TestReloadTightensBeforeItIsLogged connects to Discord at the moment "config
+// reloaded" is logged, with the detector's next scan held open: what the new
+// config hides must not be sent any more (#981).
+func TestReloadTightensBeforeItIsLogged(t *testing.T) {
+	const on = `enabled = true
+scan_interval = "1h"
+pin = "acme"
+details_format = "Using {tool}"
+[display]
+tool_name = true
+elapsed_timer = true
+small_image = true
+collection = true
+buttons = true
+[privacy]
+show_directory = true
+directory_basename_only = false
+[cta]
+enabled = true
+[tools.acme]
+enabled = true
+[tools.codex-cli]
+enabled = true
+[[custom_tools]]
+id = "acme"
+display_name = "Acme"
+match = { name = "acme" }
+image_key = "acme"
+`
+	off := strings.Replace(on, "enabled = true", "enabled = false", 1)
+	const editor = `[[custom_tools]]
+id = "editor"
+display_name = "Editor"
+match = { name = "acme" }
+image_key = "editor"
+priority = 1000
+`
+	const acme, codex = `"Name":"Acme"`, `"Name":"Codex CLI"`
+	for _, tc := range []struct {
+		name, old, new string
+		hidden         string // was shown before the reload
+		// scans: the reload has a next scan to hold. Without one the loop is held.
+		scans bool
+		// sent is part of the only activity sent. Without one, presence is cleared.
+		cleared bool
+		sent    string
+	}{
+		{"featured tool disabled", "[tools.acme]\nenabled = true", "[tools.acme]\nenabled = false", acme, true, false, codex},
+		{"featured tool removed", on[strings.Index(on, "[[custom"):], "", acme, true, false, codex},
+		{"featured tool excluded", `image_key = "acme"`, "image_key = \"acme\"\nexclude = \"acme\"", acme, true, false, codex},
+		{"featured tool matched by another entry", "[[custom_tools]]", editor + "[[custom_tools]]", acme, true, false, codex},
+		{"featured tool renamed", `display_name = "Acme"`, `display_name = "Editor"`, acme, true, false, `"Name":"Editor"`},
+		{"pin moved", `pin = "acme"`, `pin = "codex-cli"`, acme, true, false, codex},
+		{"pin moved to a tool with tool_name off", on, strings.NewReplacer(`pin = "acme"`, `pin = "codex-cli"`, "[tools.codex-cli]", "[tools.codex-cli]\ntool_name = false").Replace(on), "Codex", true, false, `"Name":"Terminal Presence"`},
+		{"pin moved and featured tool disabled", on, strings.NewReplacer(`pin = "acme"`, `pin = "codex-cli"`, "[tools.acme]\nenabled = true", "[tools.acme]\nenabled = false").Replace(on), "Acme", true, false, codex},
+		{"presence off", on, off, acme, false, true, ""},
+		{"other tool disabled", "[tools.codex-cli]\nenabled = true", "[tools.codex-cli]\nenabled = false", "Codex", true, false, acme},
+		{"other tool_name off", "[tools.codex-cli]", "[tools.codex-cli]\ntool_name = false", "Codex", false, false, acme},
+		{"tool_name off", "tool_name = true", "tool_name = false", acme, false, false, `"Name":"Terminal Presence"`},
+		{"tool_name off with a new scan interval", "\"1h\"\npin = \"acme\"\ndetails_format = \"Using {tool}\"\n[display]\ntool_name = true", "\"2h\"\npin = \"acme\"\n[display]\ntool_name = false", acme, true, false, `"Name":"Terminal Presence"`},
+		{"elapsed_timer off", "elapsed_timer = true", "elapsed_timer = false", `"StartTimestamp":"`, false, false, acme},
+		{"small_image off", "small_image = true", "small_image = false", `"Text":"Codex CLI"`, false, false, acme},
+		{"collection off", "collection = true", "collection = false", "With Codex CLI", false, false, acme},
+		{"buttons off", "buttons = true", "buttons = false", "What is this?", false, false, acme},
+		{"cta off", "[cta]\nenabled = true", "[cta]\nenabled = false", "What is this?", false, false, acme},
+		{"show_directory off", "show_directory = true", "show_directory = false", "secret", false, false, acme},
+		{"directory_allowlist set", "show_directory = true", "show_directory = true\ndirectory_allowlist = ['~/none']", "secret", false, false, acme},
+		{"directory_basename_only on", "basename_only = false", "basename_only = true", "client", false, false, "secret"},
+		{"nothing shown changes", `"1h"`, "\"2h\"\nidle_clear_timeout = \"30m\"", "", true, false, acme},
+		{"unrelated custom tool added", "[[custom_tools]]", strings.Replace(editor, `"acme"`, `"other"`, 1) + "[[custom_tools]]", "", true, false, acme},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := &fakeDaemonWorld{gate: make(chan struct{}), connect: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(world.connect) })
+			finishScans := sync.OnceFunc(func() { close(world.gate) })
+			for i, name := range []string{"acme", "codex"} {
+				world.processes = append(world.processes, detector.Process{
+					Pid: int32(101 + i), Name: name, Cwd: filepath.Join(t.TempDir(), "client", "secret"),
+					CreateTime: time.Now().Add(-time.Minute), Owned: true,
+					TTY: detector.TTYInfo{State: detector.TTYResolved, Path: "/dev/ttys001"},
+				})
+			}
+			// Every reload that scans makes exactly one scan, without debounce.
+			manager, configPath, stop := startRunLoop(t, world, off, nil)
+			t.Cleanup(func() { release(); finishScans() }) // the loop waits for both to stop
+			reloadConfig(t, manager, configPath, on)
+			world.gate <- struct{}{}
+			eventually(t, "the connect attempt", func() bool { return strings.Contains(world.log(), "presence connect attempt") })
+
+			sent := func() (sent []string) {
+				world.mu.Lock()
+				defer world.mu.Unlock()
+				for _, activity := range world.published {
+					text, err := json.Marshal(activity)
+					if err != nil {
+						t.Error(err)
+					}
+					sent = append(sent, string(text))
+				}
+				return sent
+			}
+			log.SetOutput(reloadHook{world, func() {
+				release()
+				if tc.scans {
+					return
+				}
+				// Hold the loop until something is sent. A clear gives no sign from
+				// in here, so the old activity gets this long to appear.
+				for deadline := time.Now().Add(200 * time.Millisecond); len(sent()) == 0 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				}
+			}})
+			if strings.Count(on, tc.old) != 1 {
+				t.Fatalf("precondition: %q is not in the config once", tc.old)
+			}
+			started := savedAnchors(t)
+			start := len(world.log())
+			reloadConfig(t, manager, configPath, strings.Replace(on, tc.old, tc.new, 1))
+			eventually(t, "the writer to act", func() bool {
+				logged := world.log()[start:]
+				return strings.Contains(logged, "presence clear") || strings.Contains(logged, "presence push:")
+			})
+			if !tc.cleared && strings.Contains(world.log()[start:], "presence clear") {
+				t.Fatal("the reload cleared presence, want no clear")
+			}
+			if got := sent(); tc.cleared && len(got) != 0 {
+				t.Errorf("sent before the next scan: %s, want nothing", got)
+			}
+			finishScans()
+			if tc.sent != "" {
+				eventually(t, "an activity", func() bool { return len(sent()) != 0 })
+			}
+			logged := stop()[start:]
+
+			for _, activity := range sent() {
+				if tc.hidden != "" && strings.Contains(activity, tc.hidden) {
+					t.Errorf("sent %s after the reload hid %s", activity, tc.hidden)
+				}
+				var times struct{ StartTimestamp *time.Time }
+				if err := json.Unmarshal([]byte(activity), &times); err != nil {
+					t.Fatal(err)
+				}
+				id := "acme"
+				if tc.sent == codex {
+					id = "codex-cli"
+				}
+				if at := times.StartTimestamp; at != nil && !strings.Contains(activity, `"Key":"editor"`) && !at.Equal(started[id]) {
+					t.Errorf("start time = %v, want %v as before the reload", at, started[id])
+				}
+				if tc.sent == "" || !strings.Contains(activity, tc.sent) {
+					t.Errorf("sent %s, want %q in it", activity, tc.sent)
+				}
+			}
+			if cleared := strings.Contains(logged, "presence clear"); cleared != tc.cleared {
+				t.Errorf("cleared = %t, want %t:\n%s", cleared, tc.cleared, logged)
+			}
+		})
+	}
+}
+
+// TestReloadWithNothingShownClearsOnce: a reload that rescans and changes
+// nothing shown leaves the clear to the scan it forces.
+func TestReloadWithNothingShownClearsOnce(t *testing.T) {
+	const config = "enabled = true\nscan_interval = \"1h\"\n"
+	world := &fakeDaemonWorld{gate: make(chan struct{})}
+	finishScans := sync.OnceFunc(func() { close(world.gate) })
+	manager, configPath, stop := startRunLoop(t, world, "enabled = false\nscan_interval = \"1h\"\n", nil)
+	t.Cleanup(finishScans)
+	reloadConfig(t, manager, configPath, config)
+	world.gate <- struct{}{}
+	eventually(t, "the first clear", func() bool { return strings.Contains(world.log(), "presence clear") })
+
+	start := len(world.log())
+	reloadConfig(t, manager, configPath, config+"idle_clear_timeout = \"30m\"\n")
+	eventually(t, "the reload", func() bool { return strings.Contains(world.log()[start:], "config reloaded") })
+	finishScans()
+	eventually(t, "the next scan", func() bool { return strings.Contains(world.log()[start:], "scan result: none") })
+	eventually(t, "its clear", func() bool { return strings.Contains(world.log()[start:], "presence clear") })
+	before, _, _ := strings.Cut(stop()[start:], "scan result: none")
+	if strings.Contains(before, "presence clear") {
+		t.Errorf("cleared before the next scan:\n%s", before)
+	}
+}
+
+// TestReloadClearsOnlyWhatIsShown: Discord keeps showing a tool until the next
+// allowed write, so a reload clears it at once if that tool is now forbidden,
+// and leaves it if only a newer, not yet shown one is.
+func TestReloadClearsOnlyWhatIsShown(t *testing.T) {
+	const on = "enabled = true\nscan_interval = \"1h\"\n"
+	acme := func(id, more string) string {
+		return on + "pin = \"" + id + "\"\n[[custom_tools]]\nid = \"" + id + "\"\ndisplay_name = \"Acme\"\nmatch = { name = \"acme\" }\nimage_key = \"acme\"\n" + more
+	}
+	pinCodex := strings.Replace(acme("acme", ""), `pin = "acme"`, `pin = "codex-cli"`, 1)
+	const acmeOff, codexOff = "[tools.acme]\nenabled = false\n", "[tools.codex-cli]\nenabled = false\n"
+	const plain = "[display]\ncollection = false\nsmall_image = false\n"
+	for _, tc := range []struct {
+		name    string
+		configs []string // Codex CLI is shown under the first one
+		slow    bool     // its write is still open when the others arrive
+		cleared bool
+	}{
+		{"tool added and pinned, then undone", []string{on, acme("acme", ""), on}, false, false},
+		{"tool added and pinned, then its id corrected", []string{on, acme("acme", ""), acme("acme-2", "")}, false, false},
+		{"other tool pinned, then disabled", []string{pinCodex, acme("acme", ""), acme("acme", acmeOff)}, false, false},
+		{"tool enabled and pinned, then undone", []string{pinCodex + acmeOff, acme("acme", ""), pinCodex + acmeOff}, false, false},
+		{"shown tool disabled", []string{pinCodex, pinCodex + codexOff}, false, true},
+		{"other tool pinned, then shown tool disabled", []string{pinCodex, acme("acme", ""), acme("acme", codexOff)}, false, true},
+		{"the same without other tools shown", []string{pinCodex + plain, acme("acme", plain), acme("acme", plain+codexOff)}, false, true},
+		{"tool being sent is disabled", []string{pinCodex, pinCodex + codexOff}, true, true},
+		{"tool being sent is disabled after a pin", []string{pinCodex, acme("acme", ""), acme("acme", codexOff)}, true, true},
+		{"tool being sent stays allowed", []string{pinCodex, acme("acme", ""), acme("acme", acmeOff)}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := &fakeDaemonWorld{}
+			land := func() {}
+			if tc.slow {
+				world.write = make(chan struct{})
+				land = sync.OnceFunc(func() { close(world.write) })
+			}
+			world.startTool(101, "codex")
+			world.startTool(102, "acme")
+			manager, configPath, stop := startRunLoop(t, world, strings.Replace(tc.configs[0], "enabled = true", "enabled = false", 1), nil)
+			t.Cleanup(land) // runs before the loop is stopped, which waits for it
+			var start int
+			for i, text := range tc.configs {
+				start = len(world.log())
+				reloadConfig(t, manager, configPath, text)
+				eventually(t, "the scan after the reload", func() bool { return strings.Contains(world.log()[start:], "scan result: ") })
+				if i == 0 {
+					eventually(t, "the first activity", func() bool { _, published := world.counts(); return published == 1 })
+					if !tc.slow {
+						eventually(t, "its log line", func() bool { return strings.Contains(world.log(), "presence push:") })
+					}
+				}
+			}
+			land()
+			if tc.cleared {
+				eventually(t, "the clear", func() bool { return strings.Contains(world.log()[start:], "presence clear") })
+			}
+			logged := stop()
+			logged = logged[strings.Index(logged, "scan result: featured=codex-cli"):]
+			if len(world.published) != 1 || world.published[0].Name != "Codex CLI" {
+				t.Fatalf("precondition: sent %+v, want only Codex CLI", world.published)
+			}
+			if got := strings.Count(logged, "presence clear"); got > 1 || (got == 1) != tc.cleared {
+				t.Errorf("%d clears, want cleared = %t:\n%s", got, tc.cleared, logged)
+			}
+			if tc.slow && strings.Contains(logged, "presence push") {
+				t.Errorf("the log names the superseded activity:\n%s", logged)
+			}
+		})
+	}
+}
+
+// TestQuitToolIsReleased: the loop keeps what a shown tool was matched from for
+// the next reload. Once the tool has quit and presence is cleared, nothing may
+// hold its arguments any more, also if no detection or reload ever follows (#981).
+func TestQuitToolIsReleased(t *testing.T) {
+	const on = "enabled = true\nscan_interval = \"1h\"\n"
+	world := &fakeDaemonWorld{}
+	world.startTool(101, "codex")
+	var released atomic.Bool
+	func() {
+		argv := []string{"codex", "--secret"}
+		runtime.AddCleanup(&argv[0], func(released *atomic.Bool) { released.Store(true) }, &released)
+		world.processes[0].Argv = argv
+	}()
+	manager, configPath, _ := startRunLoop(t, world, strings.Replace(on, "true", "false", 1), nil)
+	reloadConfig(t, manager, configPath, on)
+	eventually(t, "the tool to be shown", func() bool { return strings.Contains(world.log(), "presence push:") })
+
+	world.mu.Lock()
+	world.processes = nil // the tool quits
+	world.mu.Unlock()
+	start := len(world.log())
+	reloadConfig(t, manager, configPath, on+"idle_clear_timeout = \"30m\"\n") // only a reload scans
+	eventually(t, "the clear", func() bool { return strings.Contains(world.log()[start:], "presence clear") })
+	eventually(t, "the arguments of the tool that quit to be released", func() bool {
+		runtime.GC()
+		return released.Load()
+	})
+}

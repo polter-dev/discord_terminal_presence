@@ -869,6 +869,107 @@ func TestWriterSendsNewestStateAfterSlowConnect(t *testing.T) {
 	}
 }
 
+// secondNowClock runs second when the writer reads the clock again, which it does
+// between taking an activity and applying it, and lets the write interval pass.
+type secondNowClock struct {
+	*fakeWriteClock
+	reads  int
+	second func()
+}
+
+func (c *secondNowClock) Now() time.Time {
+	if c.reads++; c.reads == 2 {
+		c.second()
+		c.Advance(time.Hour)
+	}
+	return c.fakeWriteClock.Now()
+}
+
+// TestWriterSendsNewestStateOnOpenConnection: with no connect to wait for, the
+// check just before the write still sees a clear or a stop, also by channel
+// close (#975).
+func TestWriterSendsNewestStateOnOpenConnection(t *testing.T) {
+	for name, change := range map[string]func(chan *Activity, context.CancelFunc){
+		"cleared":   func(activities chan *Activity, _ context.CancelFunc) { activities <- nil },
+		"cancelled": func(_ chan *Activity, cancel context.CancelFunc) { cancel() },
+		"closed":    func(activities chan *Activity, _ context.CancelFunc) { close(activities) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			activities := make(chan *Activity, 1)
+			client := newFakeClient(nil)
+			changed := make(chan struct{})
+			clock := &secondNowClock{fakeWriteClock: newFakeWriteClock(time.Now()), second: func() {
+				change(activities, cancel)
+				close(changed)
+			}}
+			writer, err := NewWriter(client, "app-id", withWriteClock(clock), withReapplyInterval(0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, idle := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(done)
+				writer.RunActivities(ctx, activities)
+			}()
+			sendActivity(t, ctx, activities, &Activity{Details: "old"})
+			client.waitForSet(t, 1)
+			sendActivity(t, ctx, activities, &Activity{Details: "hidden"})
+			<-changed
+			go func() {
+				defer close(idle)
+				_, _ = writer.Reconnect(ctx, false) // answered when the writer is idle
+			}()
+			select {
+			case <-done:
+			case <-idle:
+			}
+			cancel()
+			<-done
+			if sent := client.activities(); len(sent) != 1 || sent[0].Details != "old" {
+				t.Errorf("sent %+v, want only old", sent)
+			}
+		})
+	}
+}
+
+// TestWriterShown: when Discord refuses an activity for good it still shows the
+// one before, and after a disconnect it shows nothing (#981).
+func TestWriterShown(t *testing.T) {
+	client := newFakeClient(nil)
+	client.setSetErrors(nil, &discordIPCError{code: 4000, message: "refused"})
+	var mu sync.Mutex
+	var results []error
+	writer, err := NewWriter(client, "app-id", WithMinWriteInterval(0), withReapplyInterval(0),
+		WithPublicationState(func(err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			results = append(results, err)
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	activities := make(chan *Activity)
+	go writer.RunActivities(ctx, activities)
+
+	old := &Activity{Details: "old"}
+	sendActivity(t, ctx, activities, old)
+	client.waitForSet(t, 1)
+	sendActivity(t, ctx, activities, &Activity{Details: "refused"})
+	waitForPublicationResults(t, &mu, &results, 1) // reported after the refused call
+	if got := writer.Shown(); got != old {
+		t.Errorf("after a refused write Shown() = %+v, want the activity before it", got)
+	}
+	sendActivity(t, ctx, activities, nil)
+	waitForPublicationResults(t, &mu, &results, 2) // reported after the disconnect
+	if got := writer.Shown(); got != nil {
+		t.Errorf("after the disconnect Shown() = %+v, want nil", got)
+	}
+}
+
 // TestWriterLogsNothingAboutSupersededWrite: a payload that already left cannot
 // be recalled, but its late log line would name what the user has hidden (#975).
 func TestWriterLogsNothingAboutSupersededWrite(t *testing.T) {

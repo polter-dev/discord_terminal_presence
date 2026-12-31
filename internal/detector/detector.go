@@ -111,6 +111,33 @@ type Detection struct {
 	Cwd       string
 	StartedAt time.Time
 	None      bool
+
+	tools map[string]toolCandidate // the featured tool and Others, by ID
+}
+
+// Under returns what is left of d under a registry and config that may be newer
+// than the scan that made it: tools that no longer match or are disabled are
+// gone, and the rest have their new definition. As in a scan, a pinned tool is
+// featured, and another one takes the place of a featured tool that is gone.
+func (d Detection) Under(reg *registry.Registry, config Config) Detection {
+	tools := make(map[string]toolCandidate, len(d.tools))
+	for id, tool := range d.tools {
+		matched, ok := reg.MatchProcess(tool.process)
+		if ok && matched.ID == id && !config.DisabledTools[id] {
+			tool.Tool = matched
+			tools[id] = tool
+		}
+	}
+	featured, ok := tools[d.Tool.ID]
+	if pinned := tools[config.Pin]; pinned.featuredEligible {
+		featured = pinned
+	} else if !ok {
+		featured = bestActive(tools)
+	}
+	if !featured.featuredEligible || config.Off {
+		return Detection{None: true}
+	}
+	return newDetection(featured.FeaturedTool, tools)
 }
 
 // Config controls detector polling and debounce behavior.
@@ -385,13 +412,14 @@ func (s *Selector) SelectWithEnricher(processes []Process, enricher ProcessEnric
 			noMatch[key] = struct{}{}
 			continue
 		}
-		tool, ok := matchProcess(s.registry, registry.ProcessInfo{
+		process := registry.ProcessInfo{
 			Name:    proc.Name,
 			Exe:     proc.Exe,
 			Cmdline: proc.Cmdline,
 			Argv0:   proc.Argv0,
 			Argv:    proc.Argv,
-		})
+		}
+		tool, ok := matchProcess(s.registry, process)
 		if !ok {
 			noMatch[key] = struct{}{}
 			continue
@@ -432,6 +460,8 @@ func (s *Selector) SelectWithEnricher(processes []Process, enricher ProcessEnric
 				Cwd:       proc.Cwd,
 				StartedAt: startedAt,
 			},
+			process:          process,
+			featuredEligible: featuredEligible,
 			CreateTime:       proc.CreateTime,
 			InstanceKey:      episodeKey,
 			ProcessActivity:  processActivity,
@@ -509,8 +539,7 @@ func (s *Selector) SelectWithEnricher(processes []Process, enricher ProcessEnric
 		}
 		collectionCandidates[id] = s.bestInstance(instances, now)
 	}
-	others := s.sortedOthers(collectionCandidates, featured.Tool.ID)
-	return detectionFromFeatured(featured, others)
+	return newDetection(featured, collectionCandidates)
 }
 
 func (s *Selector) observeProcessCPU(key string, total float64, available bool, now time.Time) (float64, time.Time, bool) {
@@ -697,17 +726,18 @@ func (s *Selector) selectFeatured(candidates map[string]toolCandidate, now time.
 		return challenger.FeaturedTool
 	}
 
-	var (
-		best toolCandidate
-		ok   bool
-	)
+	return bestActive(candidates).FeaturedTool
+}
+
+// bestActive returns the best tool that may be featured, or a zero candidate.
+func bestActive(candidates map[string]toolCandidate) toolCandidate {
+	var best toolCandidate
 	for _, candidate := range candidates {
-		if !ok || isBetterActiveCandidate(candidate, best) {
+		if candidate.featuredEligible && (!best.featuredEligible || isBetterActiveCandidate(candidate, best)) {
 			best = candidate
-			ok = true
 		}
 	}
-	return best.FeaturedTool
+	return best
 }
 
 func isBetterActiveCandidate(left, right toolCandidate) bool {
@@ -725,6 +755,8 @@ func isBetterActiveCandidate(left, right toolCandidate) bool {
 
 type toolCandidate struct {
 	FeaturedTool
+	process          registry.ProcessInfo // what Tool was matched from
+	featuredEligible bool
 	Activity         float64
 	CreateTime       time.Time
 	InstanceKey      string
@@ -752,7 +784,7 @@ func mostActive(candidates map[string]toolCandidate, excludeID string) (toolCand
 	return best, ok
 }
 
-func (s *Selector) sortedOthers(candidates map[string]toolCandidate, featuredID string) []registry.Tool {
+func sortedOthers(candidates map[string]toolCandidate, featuredID string) []registry.Tool {
 	others := make([]toolCandidate, 0, len(candidates)-1)
 	for id, candidate := range candidates {
 		if id == featuredID {
@@ -783,10 +815,11 @@ func compareActivity(left, right toolCandidate) bool {
 	return left.Tool.ID < right.Tool.ID
 }
 
-func detectionFromFeatured(featured FeaturedTool, others []registry.Tool) Detection {
+func newDetection(featured FeaturedTool, tools map[string]toolCandidate) Detection {
 	return Detection{
 		Featured:  featured,
-		Others:    append([]registry.Tool(nil), others...),
+		Others:    append([]registry.Tool(nil), sortedOthers(tools, featured.Tool.ID)...),
+		tools:     tools,
 		Tool:      featured.Tool,
 		Cwd:       featured.Cwd,
 		StartedAt: featured.StartedAt,

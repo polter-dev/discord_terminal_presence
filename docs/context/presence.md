@@ -9,7 +9,7 @@ validated Discord IPC. `Probe(appID)` performs a login/logout reachability check
 `Image`, `Button`, `DisplayOptions`, `ActivityFromDetection`, and `CollectionState` form
 the mapping boundary. `Writer` owns reconnect, throttling, coalescing, clear, and replay,
 and reports connection (`WithConnectionState`) and publication (`WithPublicationState`)
-health through separate hooks.
+health through separate hooks. `Writer.Shown()` reports the activity Discord shows (#981, below).
 
 **Key files:** `internal/presence/activity.go` defines payload mapping and privacy-aware
 display options. `internal/presence/client.go` owns framing, handshake, deadlines, and
@@ -148,6 +148,17 @@ itself was open, the payload has left and stays until the clear lands (at once a
 returns) or the next allowed write; the writer then leaves out the `presence push:` or
 `presence push failed:` record, which would name what the user just hid. A test that sends two
 activities in a row must wait for the first publish, or the second one replaces it.
+
+`Writer.Shown()` returns the activity Discord shows or is being sent, as the same pointer that was
+handed to `RunActivities`, or nil (#981). It is an atomic pointer, because the daemon loop reads it
+from another goroutine to decide whether a reload must clear presence (see [`cli.md`](cli.md)). The
+writer sets it just before each `SetActivity` call, puts the previous value back when the call
+fails, and empties it at every disconnect: a clear, a failed write that drops the connection, a
+requested reconnect, and shutdown. So after a permanent rejection it is the activity before the
+rejected one, which Discord still shows, and it can be older than the last activity handed over
+while the write spacing holds that one back. It follows what the writer knows: when Discord closes
+the connection, it stays set until the next write fails. `TestWriterShown` covers the put-back and
+the emptying.
 
 Residual, stated plainly: the two URL fields (`Image.URL`, `Button.URL`) are the one part
 of the outbound payload `normalizeActivity` does not sanitize or bound. That is deliberate

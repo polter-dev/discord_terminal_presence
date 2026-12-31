@@ -28,6 +28,8 @@ type fakeDaemonWorld struct {
 	gate chan struct{}
 	// connect, if set, holds the connection to Discord open until it is closed.
 	connect chan struct{}
+	// write, if set, holds the first write to Discord open until it is closed.
+	write chan struct{}
 
 	mu        sync.Mutex
 	logged    bytes.Buffer
@@ -68,8 +70,11 @@ func (w *fakeDaemonWorld) Login(string) error {
 func (w *fakeDaemonWorld) Logout() error { return nil }
 func (w *fakeDaemonWorld) SetActivity(activity presence.Activity) error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.published = append(w.published, activity)
+	w.mu.Unlock()
+	if w.write != nil {
+		<-w.write
+	}
 	return nil
 }
 
@@ -276,15 +281,32 @@ func TestPresenceOffAndOnAgain(t *testing.T) {
 // TestPresenceOffDropsDetectionInFlight turns presence off while a scan that
 // finds a tool is still open: the loop must drop what that scan detects (#953).
 func TestPresenceOffDropsDetectionInFlight(t *testing.T) {
+	reloadDropsDetectionInFlight(t, "enabled = false\nscan_interval = \"1h\"\n")
+}
+
+// TestToolRemovedDropsDetectionInFlight: the same when the reload only makes the
+// tool match nothing (#981).
+func TestToolRemovedDropsDetectionInFlight(t *testing.T) {
+	reloadDropsDetectionInFlight(t, `enabled = true
+scan_interval = "1h"
+[[custom_tools]]
+id = "claude-code"
+display_name = "Claude Code"
+match = { name = "no-such-command" }
+image_key = "claude-code"
+`)
+}
+
+func reloadDropsDetectionInFlight(t *testing.T, off string) {
 	// Only reloads scan, so every "on" makes exactly one scan.
-	const on, off = "enabled = true\nscan_interval = \"1h\"\n", "enabled = false\nscan_interval = \"1h\"\n"
+	const on = "enabled = true\nscan_interval = \"1h\"\n"
 	// After the release the detector picks at random between handing over the
 	// detection and taking the reload. Only the first tests the loop, so a
 	// missing guard goes unseen with a chance of 1 in 2^20.
 	const toggles = 20
 	world := &fakeDaemonWorld{gate: make(chan struct{})}
 	world.startTool(101, "claude")
-	manager, configPath, stop := startRunLoop(t, world, off, nil)
+	manager, configPath, stop := startRunLoop(t, world, "enabled = false\nscan_interval = \"1h\"\n", nil)
 	reload := func(text string) {
 		t.Helper()
 		reloadConfig(t, manager, configPath, text)
@@ -303,6 +325,10 @@ func TestPresenceOffDropsDetectionInFlight(t *testing.T) {
 		})
 		// The detector's channel holds one detection, so the tool's is out of it.
 		eventually(t, "the detection to be handled", func() bool {
+			select {
+			case world.gate <- struct{}{}: // the scan of "off", if that scans
+			default:
+			}
 			return strings.Count(world.log(), "detection emitted: none") == n
 		})
 	}
