@@ -174,7 +174,7 @@ jobs:
         if: always()
         timeout-minutes: 5
         env:
-          PART: "1"
+          PART: "2"
         run: |
           set +e
           exe="$HOME/.local/bin/termp"
@@ -221,7 +221,7 @@ jobs:
           }
           fresh() { # a loaded job whose daemon has run for over 10 s, so launchd does not delay a restart
             "$exe" autostart install >install.out 2>&1 || { echo "INSTALL FAILED"; cat install.out; }
-            sleep 12
+            sleep 11
             look "installed"
             [ "$1" = keep ] || rm "$plist"
           }
@@ -257,7 +257,19 @@ jobs:
               fresh deleted
               bounded autostart uninstall
               look "at once"
-              clean
+              [ "$i" = 10 ] || clean
             done
+            echo "=== $PART.launchctl given the missing path ==="
+            /bin/launchctl bootout "gui/$(id -u)" "$plist"; echo "  bootout by path: exit $?"
+            /bin/launchctl unload -w "$plist"; echo "  unload -w: exit $?"
+            look "after both"
+            echo "=== $PART.workaround: install, then uninstall ==="
+            bounded autostart install
+            look "reinstalled"
+            bounded autostart uninstall
+            look "at once"
+            sleep 12
+            look "after 12 s"
+            clean
           fi
           exit 0
