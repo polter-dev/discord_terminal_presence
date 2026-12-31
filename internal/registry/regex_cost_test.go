@@ -19,7 +19,7 @@ func customRegexTools(count int, match, exclude string) []CustomTool {
 }
 
 // TestCostlyRegexesRejected is the #829 regression. Without the limits every
-// case still runs in under a second and 100 MB, so a regression fails
+// case still runs in about a second and keeps under 100 MB, so a regression fails
 // instead of exhausting memory.
 func TestCostlyRegexesRejected(t *testing.T) {
 	const tooLarge, tooLargeTogether = "exceeds the limit of 25000 program steps", "all custom tools together exceed the limit of 150000 program steps; use fewer tools or simpler patterns"
@@ -36,6 +36,7 @@ func TestCostlyRegexesRejected(t *testing.T) {
 		"wide ranges":       {customRegexTools(8, "(?i)["+strings.Repeat("B-\U0001e942", 6)+"]", ""), tooLargeTogether},
 		"wide hex ranges":   {customRegexTools(8, "(?i)["+strings.Repeat(`B-\x{1e942}`, 6)+"]", ""), tooLargeTogether},
 		"octal range ends":  {customRegexTools(300, "(?i)["+strings.Repeat(`!-\777`, 31)+"]", ""), tooLargeTogether},
+		"case-paired range": {customRegexTools(2200, "[^œ-ձ]", ""), tooLargeTogether},
 		"long simple regex": {customRegexTools(600, strings.Repeat("a", 200), ""), tooLargeTogether},
 	} {
 		t.Run(name, func(t *testing.T) {

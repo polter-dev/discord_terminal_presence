@@ -734,8 +734,8 @@ every guard above, took seconds and gigabytes of allocation, and left hundreds o
 limits and their measurements are in `docs/context/registry.md`. Validation only parses a regex,
 the registry compiles it. A config over a limit fails closed like any invalid one: standalone loads
 return the defaults with presence off, and `Manager.Reload` keeps the last good config and reports
-the error (`TestCostlyCustomRegexesFailClosed`). At the full 1 MiB the TOML decoder is still the
-larger cost: a file of custom tools with no regex at all allocates about 150 MB in one load.
+the error (`TestCostlyCustomRegexesFailClosed`). At the full 1 MiB the TOML decoder is
+a large part of what is left: tools with no regex at all allocate about 110 MB per load and registry.
 
 The three duration-typed fields (`scan_interval`, `idle_clear_timeout`,
 `headliner_idle_timeout`) share one zero-value policy table, `durationFieldsAllowZero`

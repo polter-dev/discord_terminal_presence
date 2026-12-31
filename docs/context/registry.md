@@ -252,11 +252,12 @@ no length bound: RE2 rules out catastrophic backtracking, but match cost is stil
 so a 240-byte value could expand into a roughly 4000-state program costing about 44ms per
 process per scan. `MaxCustomRegexLength` (200 runes; built-in catalog regexes go through
 the same cap) bounds the source. The raw value is also parsed
-standalone before it is wrapped in `"(?i:" + value + ")"`: a value
+without the wrapper group before it is wrapped in `"(?i:" + value + ")"`: a value
 that is not a valid regex on its own, such as `a)|(.*`, could otherwise compile
 successfully by closing the wrapper group early. Harmless today, but rejected so the raw
 string stays safe to reuse in a different context later. The reverse exists too: an unclosed `\Q`
-is valid alone but quotes the wrapper's paren, so a value with `\Q` is parsed both ways.
+is valid alone but quotes the wrapper's paren, so a value with `\Q` is parsed both ways. The parse
+outside the group ignores case too, because its tree is also what the cost is estimated from.
 
 The source length does not bound the program, because repeat counts multiply it: `a{1,1000}` twenty
 times is 180 characters and 40,000 instructions (#829). `RegexBudget` therefore estimates what a
@@ -288,12 +289,29 @@ ordinary patterns such as the `{1,255}` one, which kept 5 MB as onepass and keep
 Smaller patterns, built-ins included unless they are over the same size, compile as before. If a Go
 release stops honouring the empty group, `TestWorstAcceptedRegexesAreCheap` fails.
 
-Measured on macOS arm64. "Start plus reload" is a manager start, one reload and a registry for each:
-- The issue's 200 tools: from 4.2 s, 15.4 GB allocated and 357 MB kept to a rejection in 3 ms, 1 MB.
-- The 162 MB config above now keeps 1 MB, and allocates 12 MB over start plus reload (was 2.8 GB).
-- Worst accepted configs a search found: 0.36 s for one load and registry, 0.72 s for start plus reload
-  (`(?i)` with many `!-\777` ranges); 30 MB kept by one registry and 57 MB by two (a file full of tiny
-  regexes); 414 MB allocated over start plus reload (a full 1 MiB file, mostly TOML decoding).
+The characters are counted after case is ignored, as in the compiled expression. An earlier version
+counted them as typed, and `^[¢-ƹᱵ-ᾄΨ-κ]{0,165}$` looked like 6 characters when it has 122: 196 tools
+of it (26 KB) kept 113 MB. Folding is also slowest per character in Latin, Greek and Cyrillic, where
+upper and lower case alternate, so `regexParseCost` counts the part of a range below U+0600 twice.
+
+Measured with Go 1.24.13 on macOS arm64. "Start plus reload" is two loads and a registry for each:
+- The issue's 200 tools: from 4.2 s, 15.4 GB allocated and 357 MB kept (one run, not repeated) to a
+  rejection that allocates 1 MB per load.
+- The 162 MB config above now keeps 1 MB, and allocates 14 MB over start plus reload (was 2.8 GB).
+- The worst accepted configs a search found, which is not a proven maximum:
+
+  | | Worst found | Config |
+  |---|---|---|
+  | kept by one registry, by two | 66 MB, 132 MB | 3,658 tools with `^[ω-ϸᲀ-᲏\w]{0,11}$`, just under `maxOnepassSize` |
+  | allocated, start plus reload | 616 MB | 9,375 tools with `[Ϋ-Ϛ\w]` in both fields, 960 KB |
+  | time, start plus reload | 0.74 s (0.37 s per load) | 10,714 tools with `[Ύ-Ы]` |
+
+  The search was a random hill climb for each of the three, 12 restarts of 6 s. It covered one
+  character class of any number of ranges, plus `\w`, `\W`, `\S` or `\pL`, negated or not, anchored or
+  not, plain or repeated with `+`, `?`, `{0,n}`, `{1,n}` or `{2,}`. Range ends came from ASCII, Latin, Greek, Cyrillic, Armenian, Georgian,
+  Cherokee, Glagolitic, Coptic, Deseret, Osage and Adlam. Earlier searches covered nested groups,
+  empty-width parts and `\p{..}`; six of the shapes they found were measured again and cost less.
+- One rejected regex can take 0.17 s to parse (63 ranges over most of Unicode and a syntax error).
 
 A custom regex is compiled once per load instead of six times (#829): validation only parses, which
 reports the same errors, because compiling a parsed regex cannot fail.
