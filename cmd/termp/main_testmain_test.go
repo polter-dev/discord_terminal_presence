@@ -77,8 +77,18 @@ func TestMain(m *testing.M) {
 	startDetachedProcess = func(*exec.Cmd) error { return refused }
 	execDaemon = func(string, []string, []string) error { return refused }
 	hostEnviron = os.Environ()
-	testRoot, err := os.MkdirTemp("", "termp-test-cache")
+	// A test binary started by a test makes its tree inside its parent's, because
+	// a helper that is killed, panics or calls os.Exit never removes its own (#875).
+	testRoot, err := os.MkdirTemp(os.Getenv("TERMP_TEST_ROOT"), "termp-test-cache")
 	if err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("TERMP_TEST_ROOT", testRoot); err != nil {
+		panic(err)
+	}
+	// Nothing exists here. Without it the Discord dialer searches the real temp
+	// folders, or the fixed pipe names on Windows, and finds a running client (#875).
+	if err := os.Setenv("DISCORD_IPC_PATH", filepath.Join(testRoot, "no-discord")); err != nil {
 		panic(err)
 	}
 	home := filepath.Join(testRoot, "home")

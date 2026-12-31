@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,19 +105,40 @@ func TestGoInstalledCopyIsOfferedUpdates(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		termp += ".exe"
 	}
+	run := func(env []string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir = src
+		cmd.Env = slices.Concat(env, []string{"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"})
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	// Under a git hook, inherited GIT_ variables name the developer's repository.
+	// Put them back, aimed at a decoy, and drop them all for every child (#875).
+	decoy := filepath.Join(root, "decoy")
+	withoutGitVars := func(env []string) []string {
+		return slices.DeleteFunc(slices.Concat(env, []string{
+			"GIT_DIR=" + filepath.Join(decoy, ".git"),
+			"GIT_WORK_TREE=" + src,
+			"GIT_INDEX_FILE=" + filepath.Join(decoy, ".git", "index"),
+		}), func(entry string) bool { return strings.HasPrefix(entry, "GIT_") })
+	}
+	testEnv, goEnv := withoutGitVars(os.Environ()), withoutGitVars(hostEnviron)
+	run(testEnv, "git", "init", "-q", decoy)
 	for _, args := range [][]string{
 		{"git", "init", "-q"},
 		{"git", "add", "."},
 		{"git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "release"},
 		{"git", "tag", "v1.0.0"},
-		{"go", "build", "-buildvcs=true", "-o", termp, "./cmd/termp"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
-		cmd.Dir = src
-		cmd.Env = append(hostEnviron, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out)
-		}
+		run(testEnv, args...)
+	}
+	run(goEnv, "go", "build", "-buildvcs=true", "-o", termp, "./cmd/termp")
+	if got := run(testEnv, "git", "-C", decoy, "for-each-ref") + run(testEnv, "git", "-C", decoy, "ls-files"); got != "" {
+		t.Errorf("the test's git wrote to the repository named by inherited GIT_ variables:\n%s", got)
 	}
 
 	// A fresh cached check: the command makes no network request.

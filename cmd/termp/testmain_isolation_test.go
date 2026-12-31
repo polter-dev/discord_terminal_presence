@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -115,11 +116,41 @@ func TestPIDFilePathStaysInsideTestTree(t *testing.T) {
 	// Smoke check only (see the doc comment): confirms TestMain exported
 	// the Windows-native variables into the tree, not that a Windows
 	// resolver honors them — that's the resolver-seam tests' job.
-	for _, name := range []string{"APPDATA", "LOCALAPPDATA", "USERPROFILE"} {
+	for _, name := range []string{"APPDATA", "LOCALAPPDATA", "USERPROFILE", "DISCORD_IPC_PATH", "TERMP_TEST_ROOT"} {
 		v := os.Getenv(name)
 		if !pathWithinTree(testRoot, v) {
 			t.Fatalf("TestMain %s %q lies outside test tree %q", name, v, testRoot)
 		}
+	}
+	if _, err := os.Lstat(os.Getenv("DISCORD_IPC_PATH")); !os.IsNotExist(err) {
+		t.Fatalf("DISCORD_IPC_PATH must name nothing: Lstat error = %v", err)
+	}
+}
+
+// TestChildGoCommandsUseHostEnviron keeps #742 from coming back.
+// shortcut: it sees only a literal "go" whose environment is set on the next
+// line, extend it if a test needs another form.
+func TestChildGoCommandsUseHostEnviron(t *testing.T) {
+	files, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goCommand := regexp.MustCompile(`exec\.Command(Context\([^,\n]+, *|\()"go".*\n.*`)
+	found := 0
+	for _, file := range files {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, command := range goCommand.FindAllString(string(source), -1) {
+			found++
+			if !strings.Contains(command, "hostEnviron") {
+				t.Errorf("%s: child go command without hostEnviron on the next line:\n%s", file, command)
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("no child go command found, so this test checks nothing")
 	}
 }
 
