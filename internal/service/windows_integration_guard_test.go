@@ -183,7 +183,7 @@ func TestWindowsSchedulerStepsLeaveNothingUnreported(t *testing.T) {
 			if runner.taskXML == nil {
 				t.Fatalf("%s: task gone although every %s failed", steps.name, failing)
 			}
-			if !strings.Contains(strings.Join(reports, "\n"), "cleanup left the task "+TaskName+" behind") {
+			if !strings.Contains(strings.Join(reports, "\n"), "cleanup may have left the task "+TaskName+" behind") {
 				t.Errorf("%s: every %s failed and the cleanup did not report the task: %q", steps.name, failing, reports)
 			}
 		}

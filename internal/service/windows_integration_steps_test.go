@@ -16,7 +16,11 @@ func testWindowsTaskFailureResult(t testing.TB, manager Manager) {
 	if _, err := manager.Uninstall(false); err != nil {
 		t.Fatalf("initial Uninstall() error = %v", err)
 	}
-	t.Cleanup(func() { _, _ = manager.Uninstall(true) })
+	t.Cleanup(func() {
+		if _, err := manager.Uninstall(true); err != nil {
+			t.Errorf("cleanup may have left the task %s behind: %v", TaskName, err)
+		}
+	})
 	account, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +56,11 @@ func testWindowsTaskWithSecondAction(t testing.TB, manager Manager) {
 	if _, err := manager.Uninstall(false); err != nil {
 		t.Fatalf("initial Uninstall() error = %v", err)
 	}
-	t.Cleanup(func() { _, _ = manager.Uninstall(true) })
+	t.Cleanup(func() {
+		if _, err := manager.Uninstall(true); err != nil {
+			t.Errorf("cleanup may have left the task %s behind: %v", TaskName, err)
+		}
+	})
 	account, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
@@ -86,21 +94,23 @@ func testWindowsTaskWithSecondAction(t testing.TB, manager Manager) {
 
 func testWindowsSchtasksLifecycle(t testing.TB, manager Manager, installExe string) {
 	t.Helper()
-	t.Cleanup(func() {
-		// The task normally exits promptly, but explicitly end it so Windows
-		// releases the helper binary before TempDir cleanup removes it.
-		_, _ = manager.Runner.Run("schtasks", "/End", "/TN", TaskName)
-		if _, err := manager.Uninstall(false); err != nil {
-			t.Errorf("cleanup Uninstall() error = %v", err)
-		}
-	})
-
 	// Remove a task left behind by an interrupted earlier run before asserting
-	// the complete lifecycle from a known state.
+	// the complete lifecycle from a known state. This refuses a real install's
+	// task, so nothing that changes the scheduler, cleanup included, may precede it.
 	state, err := manager.Uninstall(false)
 	if err != nil {
 		t.Fatalf("initial Uninstall() error = %v", err)
 	}
+	t.Cleanup(func() {
+		// The task normally exits promptly, but explicitly end it so Windows
+		// releases the helper binary before TempDir cleanup removes it. This fails
+		// when the task is already gone; for one that is not, Uninstall ends it
+		// again and reports the failure.
+		_, _ = manager.Runner.Run("schtasks", "/End", "/TN", TaskName)
+		if _, err := manager.Uninstall(false); err != nil {
+			t.Errorf("cleanup may have left the task %s behind: %v", TaskName, err)
+		}
+	})
 	assertWindowsIntegrationState(t, "initial uninstall", state, false, "false", "false")
 
 	state, err = manager.Install(installExe, false)

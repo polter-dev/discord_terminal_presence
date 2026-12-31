@@ -125,7 +125,12 @@ still be running (#527). Task Scheduler prints a result of `0x80000000` or more,
 failure HRESULT, as a negative signed 32-bit decimal (`-2147024894` for `0x80070002`).
 `windowsTaskCSVRunningState` reads those as known and not running; until #885 they read as
 indeterminate, so a replacement that had failed left the restored task stopped. Anything that is
-not a 32-bit number stays indeterminate.
+not a 32-bit number stays indeterminate. So do two results that can also mean an earlier instance
+is still running, in every spelling (#960): `0x8004131F` (`-2147216609`,
+`SCHED_E_ALREADY_RUNNING`) and `0x800710E0` (`-2147020576`, `ERROR_REQUEST_REFUSED`). Their
+meanings come from the Windows error constants; `schtasks` was not seen printing them here. The
+scan goes on after a negative row and after these two, so a later running row still decides, but
+a row with one of the two is never outvoted into "not running".
 Tests isolate the home with `fakeHome`, which sets `HOME` and `USERPROFILE` because
 `os.UserHomeDir` reads only `USERPROFILE` on Windows. Before #628 it set only `HOME`, so the
 unguarded simulated launchd/systemd tests wrote definitions into the real Windows profile and
@@ -272,7 +277,12 @@ email or a message read as termp's own, and an unforced command deleted or repla
 all of it. Any other list, an empty one included, is unknown ownership
 (`ForeignTask`, "ownership could not be verified") and needs `--force`; a single
 `<Exec>` for another program is still reported as a different installation. The
-integration test registers a two-action task with the real `schtasks`. Because the
+integration test registers a two-action task with the real `schtasks`. Each of that test's
+subtests uses the real task name, so its first step is an unforced `Uninstall`, which refuses a
+real install's task, and no cleanup is registered before it (#960: the lifecycle subtest's cleanup
+ended a developer's running task). A failed cleanup is reported with the task's name. The steps
+are in the untagged `windows_integration_steps_test.go`, so that
+`windows_integration_guard_test.go` can run them against a scripted scheduler on every OS. Because the
 task now points at `termpw.exe` while the running binary is `termp.exe`,
 `ownsWindowsTaskCommand` treats a task command as owned when it is either the
 running executable itself (tasks written before the launcher existed, and the
