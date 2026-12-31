@@ -351,6 +351,8 @@ because `install --force` leaves drop-ins in place (`linuxRefusal`); every other
 refusal has the wording macOS and Windows use. That advice is added by `linuxRefusal` and is
 not part of `State.Message`, which is also shown when systemd cannot be reached and no
 `--force` command can work.
+A `termp.service.d` that is a file, or lies below one, holds no drop-ins (`ENOTDIR` is read
+like a missing folder, as #886 decided for definitions; systemd cannot open it either).
 A drop-in also counts when there is no unit: it would apply to the unit an install writes.
 An unforced `Install` or `InstallDefinition` therefore refuses, before it writes anything,
 when the drop-ins present would leave the new unit not provably termp's own; the error names

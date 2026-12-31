@@ -120,7 +120,9 @@ definition (`ForeignTask`, on any OS) that is on, or whose state is unknown, als
 able to relaunch; its hint names `termp autostart status` and `termp autostart uninstall
 --force`, since disable refuses there. When the service manager gave no answer about such a
 definition (`Loaded` is "unknown": the bus or launchd cannot be reached, a Windows task query
-failed, ran out of time or returned XML that cannot be read), that command would fail too, so
+failed, ran out of time or returned XML that cannot be read), that command may fail too (it
+does when the bus, launchd or `schtasks` cannot be reached; it can still work on Windows when
+only the `/XML` query is refused or its XML cannot be read), so
 the hint says autostart could not be checked and names only `termp autostart status` (#830).
 `termp status` prints `Installed` as "unknown" for `Unchecked`, and as "yes, but not verified
 as this installation's" for any other `ForeignTask`, beside the live `Loaded` and `Enabled`,
@@ -217,7 +219,7 @@ it says "left unchanged and may still be on", and the warning starts with what a
 `StatusContext` shows: start at login "is still on and was not removed" or "was not removed",
 followed by the refusal. When that live read gets no answer (`Loaded` is "unknown"), in
 either direction, the warning is "autostart could not be checked, so it was left as it is"
-plus the state's reason, without the refusal's `--force` advice, which cannot work then.
+plus the state's reason, without the refusal's `--force` advice, which may not work then.
 Setup and `termp autostart install` share the service layer's refusal for drop-ins left
 without a unit, so setup skips there with the text the command fails with.
 `start_at_login` is read by setup alone, so nothing later acts on the saved value.

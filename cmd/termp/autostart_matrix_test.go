@@ -307,8 +307,8 @@ func matrixStates(goos string) []matrixState {
 			{name: "no plist", build: matrixDarwin(nil, false, "")},
 			{name: "plist of another install (two installs), job loaded", unverified: true, on: true, build: matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, "")},
 			{name: "damaged plist, job loaded", unverified: true, on: true, build: matrixDarwin(func(string) []byte { return []byte("not a plist") }, true, "")},
-			{name: "termp's own plist, launchd cannot be asked", build: matrixDarwin(matrixPlist(""), true, "Operation not permitted\n")},
-			{name: "plist of another install, launchd cannot be asked", unverified: true, unreachable: true, build: matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, "Operation not permitted\n")},
+			{name: "termp's own plist, launchctl print fails", build: matrixDarwin(matrixPlist(""), true, "Operation not permitted\n")},
+			{name: "plist of another install, launchctl print fails", unverified: true, unreachable: true, build: matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, "Operation not permitted\n")},
 			{name: "termp's own plist, launchd does not answer in time", unreachable: true, hangs: true, present: true, build: matrixHung(matrixDarwin(matrixPlist(""), true, ""))},
 			{name: "no plist, launchd does not answer in time", unreachable: true, hangs: true, build: matrixHung(matrixDarwin(nil, false, ""))},
 			{name: "plist of another install, launchd does not answer in time", unverified: true, unreachable: true, hangs: true, present: true, build: matrixHung(matrixDarwin(matrixPlist("/opt/homebrew/bin/termp"), true, ""))},
@@ -645,7 +645,7 @@ func matrixBroken(state matrixState, command matrixCommand, cell matrixCell) str
 	case state.on && command.name == "stop" && !strings.HasSuffix(cell.text, "autostart: true)"):
 		return "does not expect the daemon to be started again"
 	case state.unreachable && (command.name == "stop" || command.setup) && strings.Contains(cell.text, "--force"):
-		return "offers a command that cannot work while the service manager gives no answer"
+		return "offers a --force command while the service manager gives no answer"
 	case state.hangs && state.present && command.name == "status" && strings.Contains(cell.text, "Installed no"):
 		return "says not installed although the service manager never answered"
 	case state.hangs && state.unverified && command.name == "status" &&

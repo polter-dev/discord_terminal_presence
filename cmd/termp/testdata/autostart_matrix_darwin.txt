@@ -174,7 +174,7 @@ uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
     calls: bootout; definition: removed
 
-## darwin: termp's own plist, launchd cannot be asked
+## darwin: termp's own plist, launchctl print fails
 status
     Supported yes / Installed yes / Loaded unknown / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist
     calls: print; definition: unchanged
@@ -218,7 +218,7 @@ uninstall --all --force
     Stopped daemon (pid 4242). / removed autostart: HOME/Library/LaunchAgents/dev.termp.daemon.plist (binary was not removed) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
     calls: print, print, bootout; definition: removed
 
-## darwin: plist of another install, launchd cannot be asked
+## darwin: plist of another install, launchctl print fails
 status
     Supported yes / Installed yes, but not verified as this installation's (termp leaves it alone without --force) / Loaded unknown / Enabled — / Path ~/Library/LaunchAgents/dev.termp.daemon.plist / Message launchd plist HOME/Library/LaunchAgents/dev.termp.daemon.plist belongs to a different installation: targets "/opt/homebrew/bin/termp", running executable is "EXE"
     calls: print; definition: unchanged

@@ -660,7 +660,7 @@ func setupLeavesAutostart(manager setupServiceManager, state service.State, err 
 	defer cancel()
 	switch live := manager.StatusContext(ctx); {
 	case serviceStateUnknown(live):
-		// The refusal's --force advice cannot work until the service manager answers.
+		// The refusal's --force advice may fail too while the service manager gives no answer.
 		err = fmt.Errorf("autostart could not be checked, so it was left as it is: %s", state.Message)
 	case removing && serviceWillRelaunch(live):
 		// Setup saves start_at_login = false here, so say what is still true.
@@ -1832,7 +1832,7 @@ func printStopSuccess(pid int, state service.State) {
 	switch {
 	case !serviceMayRelaunch(state):
 	case state.ForeignTask && serviceStateUnknown(state):
-		// No command that removes it is offered: none can work until the service manager answers (#830).
+		// No command that removes it is offered: it may fail too while the service manager gives no answer (#830).
 		fmt.Println("Autostart could not be checked, so the daemon may start again if autostart is on; run \"termp autostart status\" to see why.")
 	case state.ForeignTask:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")
