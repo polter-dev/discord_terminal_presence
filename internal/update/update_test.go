@@ -1146,6 +1146,111 @@ func TestAcquireCacheLockDoesNotFollowDanglingLink(t *testing.T) {
 	}
 }
 
+// Issue #929: a link at the lock path ages by its own timestamp, never by its
+// target's, and taking it over leaves the target alone.
+func TestAcquireCacheLockAgesLinkByItsOwnTimestamp(t *testing.T) {
+	mkdir := func(path string) error { return os.Mkdir(path, 0o700) }
+	write := func(path string) error { return os.WriteFile(path, []byte("keep"), 0o600) }
+	tests := []struct {
+		name      string
+		target    string
+		create    func(string) error
+		targetAge time.Duration
+	}{
+		{name: "dangling", target: "missing"},
+		{name: "loop", target: "update.json.lock"},
+		{name: "recent file", target: "target", create: write, targetAge: -time.Hour},
+		{name: "old file", target: "target", create: write, targetAge: time.Hour},
+		{name: "recent folder", target: "target", create: mkdir, targetAge: -time.Hour},
+		{name: "old folder", target: "target", create: mkdir, targetAge: time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, target := filepath.Join(dir, "update.json"), filepath.Join(dir, tt.target)
+			lockPath := path + ".lock"
+			modified := time.Now().Add(-tt.targetAge).Truncate(time.Second)
+			if tt.create != nil {
+				if err := tt.create(target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(target, modified, modified); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, lockPath); err != nil {
+				if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+					t.Skipf("creating a symlink on Windows needs elevated privileges or developer mode: %v", err)
+				}
+				t.Fatal(err)
+			}
+			link, err := os.Lstat(lockPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			staleAt := link.ModTime().Add(cacheLockStaleAfter)
+
+			if _, ok := acquireCacheLock(path, staleAt.Add(-time.Second)); ok {
+				t.Error("acquireCacheLock() took over a fresh link")
+			}
+			if got, err := os.Readlink(lockPath); err != nil || got != target {
+				t.Fatalf("fresh link after acquireCacheLock() = (%q, %v), want it untouched", got, err)
+			}
+
+			// The link goes first; the lock is granted on the next try.
+			if _, ok := acquireCacheLock(path, staleAt); ok {
+				t.Error("acquireCacheLock() created a lock in the same try that removed a stale link")
+			}
+			release, ok := acquireCacheLock(path, staleAt)
+			if !ok {
+				t.Fatal("acquireCacheLock() did not take over a stale link")
+			}
+			if info, err := os.Lstat(lockPath); err != nil || !info.Mode().IsRegular() {
+				t.Errorf("lock after takeover = (%v, %v), want a regular file", info, err)
+			}
+			release()
+
+			info, err := os.Lstat(target)
+			if tt.create == nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("link target Lstat error = %v, want not exist", err)
+				}
+				return
+			}
+			if err != nil || !info.ModTime().Equal(modified) {
+				t.Fatalf("link target = (%v, %v), want modification time %v", info, err, modified)
+			}
+			if data, err := os.ReadFile(target); info.Mode().IsRegular() && (err != nil || string(data) != "keep") {
+				t.Errorf("link target content = (%q, %v), want it unchanged", data, err)
+			}
+		})
+	}
+}
+
+// Issue #929: Windows reports a folder at the lock path with its own error.
+func TestAcquireCacheLockReclaimsOnlyEmptyStaleFolder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update.json")
+	inside := filepath.Join(path+".lock", "keep")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(2 * cacheLockStaleAfter)
+	if _, ok := acquireCacheLock(path, stale); ok {
+		t.Error("acquireCacheLock() took over a folder that is not empty")
+	}
+	if err := os.Remove(inside); err != nil {
+		t.Fatalf("content of the folder at the lock path: %v", err)
+	}
+	if _, ok := acquireCacheLock(path, time.Now()); ok {
+		t.Error("acquireCacheLock() took over a fresh folder")
+	}
+	release, ok := acquireCacheLock(path, stale)
+	if !ok {
+		t.Fatal("acquireCacheLock() did not take over a stale empty folder")
+	}
+	release()
+}
+
 func TestRecordAutomaticUpdateAttemptPreservesSkippedOutcome(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "update.json")
 	attemptedAt := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)

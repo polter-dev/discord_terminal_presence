@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/usage"
@@ -462,14 +463,17 @@ func acquireCacheLock(cachePath string, now time.Time) (func(), bool) {
 			_ = lock.Close()
 			return func() { _ = os.Remove(lockPath) }, true
 		}
-		if !errors.Is(err, os.ErrExist) {
+		// Windows reports a folder, or a link to one, as EISDIR.
+		if !errors.Is(err, os.ErrExist) && !errors.Is(err, syscall.EISDIR) {
 			return nil, false
 		}
-		info, statErr := os.Stat(lockPath)
+		info, statErr := os.Lstat(lockPath) // a link ages by its own time, not its target's (#929)
 		if statErr != nil || now.Before(info.ModTime().Add(cacheLockStaleAfter)) {
 			return nil, false
 		}
-		if err := os.Remove(lockPath); err != nil {
+		// After removing a link, leave the create to the caller's next try: another
+		// process that also saw the link may be about to remove this path too.
+		if err := os.Remove(lockPath); err != nil || info.Mode()&os.ModeSymlink != 0 {
 			return nil, false
 		}
 	}
