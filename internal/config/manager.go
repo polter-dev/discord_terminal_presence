@@ -422,6 +422,10 @@ func (m *Manager) Watch(ctx context.Context) error {
 					continue
 				}
 				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
+					// Every write to a device or pipe can be an event, so ask the check about those (#898).
+					if now, err := os.Stat(m.path); err == nil && !now.Mode().IsRegular() && !m.fileChanged() {
+						continue
+					}
 					_ = m.Reload()
 				}
 			case <-ticker.C:
@@ -474,7 +478,11 @@ func (m *Manager) fileChanged() bool {
 	m.mu.RLock()
 	seen := m.seen
 	m.mu.RUnlock()
-	if !os.SameFile(now, seen.info) || !now.ModTime().Equal(seen.info.ModTime()) || now.Size() != seen.info.Size() {
+	if !os.SameFile(now, seen.info) || now.Mode().Type() != seen.info.Mode().Type() {
+		return true
+	}
+	// Only a file's time and size say anything: any program writing to /dev/null changes its time (#898).
+	if now.Mode().IsRegular() && (!now.ModTime().Equal(seen.info.ModTime()) || now.Size() != seen.info.Size()) {
 		return true
 	}
 	// Permission or a lock can be lifted without changing the file, so try a failed read again.
