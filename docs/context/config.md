@@ -728,6 +728,15 @@ custom-tool display names must contain 2–128 characters.
 The feedback target is likewise bounded and restricted to an absolute HTTP(S) URL.
 Config reads are capped at 1 MiB before TOML decoding.
 
+`validate` passes every custom tool to one `registry.RegexBudget`, so the regexes of a config are
+bounded together as well as one by one (#829). Until then a 94 KB file of `a{1,1000}` repeats passed
+every guard above, took seconds and gigabytes of allocation, and left hundreds of MB in use. The
+limits and their measurements are in `docs/context/registry.md`. Validation only parses a regex,
+the registry compiles it. A config over a limit fails closed like any invalid one: standalone loads
+return the defaults with presence off, and `Manager.Reload` keeps the last good config and reports
+the error (`TestCostlyCustomRegexesFailClosed`). At the full 1 MiB the TOML decoder is still the
+larger cost: a file of custom tools with no regex at all allocates about 150 MB in one load.
+
 The three duration-typed fields (`scan_interval`, `idle_clear_timeout`,
 `headliner_idle_timeout`) share one zero-value policy table, `durationFieldsAllowZero`
 (only `idle_clear_timeout` permits zero). Both load/save `validate` and the exported

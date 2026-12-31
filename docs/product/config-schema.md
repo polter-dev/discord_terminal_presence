@@ -143,7 +143,13 @@ that names it, as does an unknown `pin`; the rest of the config still applies.
 | `buttons` | no | Up to two `{ label, url }` entries |
 
 IDs, display names, images, and buttons have Discord-facing length and URL validation.
-Regexes are compiled when the registry is built. Matching uses process identity and
+Regexes are compiled when the registry is built. Three limits keep a config from using a lot of
+time or memory (#829): a regex has at most 200 characters, one regex may expand to at most 25,000
+program steps, and all regexes in `[[custom_tools]]` together to at most 100,000. A step is about
+one character of the pattern after repeat counts are written out, so `[a-z0-9_-]{1,64}` is about 160,
+and `\p{L}` adds a few hundred. Ordinary patterns stay far below this: 200 tools that each list 20
+program names fit. A config over a limit is invalid, and the error names the tool and the limit.
+Matching uses process identity and
 recognized runtime entrypoints, not arbitrary later command arguments.
 
 ## Example

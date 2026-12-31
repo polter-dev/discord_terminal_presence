@@ -1609,6 +1609,7 @@ func validate(cfg *Config, privacyAllowlistDefined bool) error {
 		cfg.Tools[id] = override
 	}
 
+	var budget registry.RegexBudget
 	for i, customTool := range cfg.CustomTools {
 		if strings.TrimSpace(customTool.ID) == "" {
 			return fmt.Errorf("custom_tools[%d]: id is required", i)
@@ -1622,7 +1623,7 @@ func validate(cfg *Config, privacyAllowlistDefined bool) error {
 		if strings.TrimSpace(customTool.ImageKey) == "" && strings.TrimSpace(customTool.ImageURL) == "" && strings.TrimSpace(customTool.IconSlug) == "" {
 			return fmt.Errorf("custom_tools[%d]: image_key, image_url, or icon_slug is required", i)
 		}
-		if err := registry.ValidateCustomTool(customTool); err != nil {
+		if err := budget.ValidateCustomTool(customTool); err != nil {
 			return fmt.Errorf("custom_tools[%d]: %w", i, err)
 		}
 	}
