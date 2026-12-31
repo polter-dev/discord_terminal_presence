@@ -490,7 +490,7 @@ type lastFound struct{ dir, file os.FileInfo }
 // folder that was deleted, moved, replaced or unmounted, keeps the last config. It has to see
 // every check, because it also updates last.
 func (m *Manager) fileDeleted(last *lastFound) bool {
-	file, err := os.Stat(m.path)
+	file, err := statConfig(m.path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
@@ -498,7 +498,7 @@ func (m *Manager) fileDeleted(last *lastFound) bool {
 	seen, home := m.seen, m.home
 	m.mu.RUnlock()
 	if err != nil {
-		dir, dirErr := os.Stat(filepath.Dir(home))
+		dir, dirErr := statConfig(filepath.Dir(home))
 		place, err := configPlace(m.path)
 		if err != nil || dirErr != nil || place != home || !os.SameFile(dir, last.dir) {
 			*last = lastFound{}
@@ -507,7 +507,7 @@ func (m *Manager) fileDeleted(last *lastFound) bool {
 		return seen.exists && (seen.info == nil || os.SameFile(seen.info, last.file))
 	}
 	// The folder first: if the file is still there after that, this is the folder it is in.
-	dir, dirErr := os.Stat(filepath.Dir(home))
+	dir, dirErr := statConfig(filepath.Dir(home))
 	place, err := filepath.EvalSymlinks(m.path)
 	switch {
 	case err != nil: // gone just now, so leave it to the next check
