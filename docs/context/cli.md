@@ -159,6 +159,23 @@ Windows uses a current-user PID-addressed named pipe and verifies the server pro
 and readiness share a bound. Non-Windows transport remains explicitly unsupported, so
 help and shell completions hide `connect` there and direct invocation reports that the
 command is not yet supported on the platform.
+
+The Windows control server closes its listener with `closeControlListener`, never with one
+`Close` call (#1062). In go-winio before v0.6.3 a close is a single value on a channel. When it
+meets a connection being set up, the listener takes the value, cancels the pending
+`ConnectNamedPipe`, and recognizes only one form of the result: a cancel that lands while the
+call is still being submitted returns `ERROR_OPERATION_ABORTED` directly, and a client that has
+already left gives `ERROR_NO_DATA`. Either way the listener goes on, the close is lost and
+`Close` waits forever. That hung `start()` in its cleanup, mostly after a start that failed
+right after the pipe opened (a PID file that cannot be written, a second daemon that lost the
+race for it): the process stayed, and its error was never printed. Another `Close` ends such a
+listener and frees the lost one, so the helper sends one every 50 ms until one returns, at most
+40 times. After those 2 s it gives up and `start()` returns: the accept goroutine, the blocked
+closes and the pipe handle are left to process exit, which frees them. Requests in progress at
+the stop still have their own limit (`controlRequestTimeout`). The upstream fix needs Go 1.26;
+the helper can go when the dependency is upgraded. `TestWindowsControlServerStopReturns` stops
+5,000 servers at varied moments; with the single `Close` it failed in every run on `windows-latest`.
+
 Status trusts a fresh connected publisher instead of probing Discord and exposes
 concurrent PID/publisher faults. Internal command errors are phrased to compose after the
 CLI adds its user-facing prefix while retaining proper-noun capitalization.
@@ -1305,7 +1322,8 @@ of daemon runs, the replaced one included. It is Unix only, like the tests it co
 `cmd/termpw` test's stand-in daemon on Windows is bounded by its own two-minute sleep instead.
 
 **A child process a test waits for has a deadline (#972, #982, #988).** `TestDaemonLogFileIsSanitized` once
-hung on Windows CI for the whole package timeout, cause unknown, with nothing to show where. Start a copy
+hung on Windows CI for the whole package timeout, with nothing to show where. Its child hung again in #1042,
+and the goroutine dump showed the lost control pipe close of #1062 (whether #972 was the same is unproven). Start a copy
 of the test binary, or a built termp, with `runChild` (`child_process_test.go`).
 - What is bounded: a copy of the test binary gets a test timeout of its own, 2 minutes. Any child still
   running after 3 minutes is killed, and its pipes are closed 10 s later (`WaitDelay`). The kill may not
