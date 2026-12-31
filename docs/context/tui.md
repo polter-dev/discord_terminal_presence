@@ -66,6 +66,14 @@ columns even the shortest is cut in some modes; it never wraps. The feedback act
 revalidates its target as a bounded absolute HTTP(S) URL immediately before calling the
 platform opener.
 
+Only one save runs at a time. A save-and-quit confirmed while one is running is remembered in
+`quitAfterSave` (#990): when that save lands, the screen is saved once more if it differs from what
+was written, and termp quits once they match. A failed save forgets the wish, so a later `s` does not
+quit. Cancelling a second dialog does not take back a quit that was already confirmed. Discard and
+Ctrl+C quit at once without waiting for the running write. While waiting, the only sign is
+"Saving…" on the "Save & quit" row; it is out of view inside a category below 63 to 70 columns, or
+in a very short terminal, as for every other save.
+
 `Saved()` and the green "saved" banner mean "the screen matches the last save": both are gated on
 `!m.dirty()` in `Saved()`, so no code that changes `m.cfg` has to clear a flag, and "saved" never
 shows while `q` would ask to save (#880). An edit that returns to the saved value shows the

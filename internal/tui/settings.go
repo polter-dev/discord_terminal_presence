@@ -94,6 +94,7 @@ type Model struct {
 	status        string
 	saved         bool
 	saving        bool
+	quitAfterSave bool // a save-and-quit was confirmed while another save was running
 	openingURL    bool
 	quitting      bool
 	confirm       *ConfirmDialog
@@ -200,6 +201,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case settingsSaveResultMsg:
 		m.saving = false
+		quit := msg.quit || m.quitAfterSave
+		m.quitAfterSave = false
 		if msg.err != nil {
 			m.err = msg.err
 			m.saved = false
@@ -211,13 +214,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.savedCfg = msg.saved
 		if !reflect.DeepEqual(m.cfg, msg.saved) {
 			m.saved = false
-			if msg.quit {
+			if quit {
 				return m.startSave(true)
 			}
 			return m, nil
 		}
 		m.saved = true
-		if msg.quit {
+		if quit {
 			m.quitting = true
 			return m, tea.Quit
 		}
@@ -1002,6 +1005,7 @@ func levenshteinDistance(left, right string) int {
 
 func (m Model) startSave(quit bool) (tea.Model, tea.Cmd) {
 	if m.saving {
+		m.quitAfterSave = m.quitAfterSave || quit
 		return m, nil
 	}
 	m.saving = true
