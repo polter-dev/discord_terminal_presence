@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,14 +66,17 @@ type linuxMount struct {
 }
 
 func parseLinuxMounts(contents []byte) ([]linuxMount, error) {
-	lines := strings.Split(strings.TrimSpace(string(contents)), "\n")
+	lines := strings.Split(string(contents), "\n")
 	mounts := make([]linuxMount, 0, len(lines))
 	for _, line := range lines {
-		if strings.TrimSpace(line) == "" {
+		if line == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
+		// The kernel writes one ASCII space between fields and escapes space and tab in
+		// names, so other whitespace is data. Only the source can be empty. Options can
+		// hold a raw space (9p on WSL2), so extra fields are not an error.
+		fields := strings.Split(line, " ")
+		if len(fields) < 4 || slices.Contains(fields[1:4], "") || strings.Contains(line, "\t") {
 			return nil, errors.New("malformed /proc/mounts entry")
 		}
 		path, err := unescapeLinuxMountField(fields[1])
