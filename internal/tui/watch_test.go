@@ -285,6 +285,30 @@ func TestWatchViewFitsTerminal(t *testing.T) {
 	}
 }
 
+// The folder on the state line outlasts details above it, whatever the height (#903).
+func TestWatchShortTerminalCutsDetailsBeforeState(t *testing.T) {
+	model := NewWatchModelWithClock(func() time.Time { return time.Unix(0, 0) })
+	model.connected = true // the longer "not running" status would wrap at this width
+	model.activity = &presence.Activity{Name: "Neovim", Details: "also: lazygit, htop, btop, and ncdu", State: "📁 website"}
+	for height, want := range map[int][]string{
+		6: {"Neovim"},
+		7: {"Neovim", "📁 website"},
+		8: {"Neovim", "also: lazygit, htop,", "📁 website"},
+		9: {"Neovim", "also: lazygit, htop,", "btop, and ncdu", "📁 website"},
+	} {
+		updated, _ := model.Update(tea.WindowSizeMsg{Width: 26, Height: height})
+		var got []string
+		for _, line := range strings.Split(updated.(WatchModel).View(), "\n") {
+			if text, ok := strings.CutPrefix(line, "│"); ok {
+				got = append(got, strings.TrimSpace(strings.TrimSuffix(text, "│")))
+			}
+		}
+		if len(got) < len(want) || strings.Join(got[len(got)-len(want):], "\n") != strings.Join(want, "\n") {
+			t.Errorf("height %d: card ends %q, want %q", height, got, want)
+		}
+	}
+}
+
 func TestWatchBannerShowsItsReason(t *testing.T) {
 	const warning = `config reload failed; keeping last-good behavior: scan_interval: invalid duration "5": time: missing unit in duration "5"`
 	for _, width := range []int{80, 60, 40} {

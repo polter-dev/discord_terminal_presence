@@ -137,7 +137,7 @@ func sentFields(sent wireActivity) []string {
 	if sent.Assets.LargeImage != "" {
 		lines = append(lines, "[image: "+sent.Assets.LargeImage+"]")
 	}
-	for _, text := range []string{sent.State, sent.Details} {
+	for _, text := range []string{sent.Details, sent.State} {
 		if text != "" {
 			lines = append(lines, text)
 		}
