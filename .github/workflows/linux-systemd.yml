@@ -1,9 +1,6 @@
 name: Linux systemd
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
 
 concurrency:
@@ -17,12 +14,29 @@ jobs:
   linux-systemd-autostart:
     # The real `systemctl --user` against a disposable runner (#1020). No sudo: everything
     # termp and these checks touch is in the runner's home, temp and runtime folders.
-    name: Linux systemd autostart
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }}, code of ${{ matrix.code }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, code: main}
+          - {os: ubuntu-24.04, code: main}
+          - {os: ubuntu-latest, code: head}
+          - {os: ubuntu-24.04, code: head}
+          - {os: ubuntu-22.04, code: head}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Product code of origin/main
+        if: matrix.code == 'main'
+        run: |
+          git fetch --depth 1 origin main
+          git checkout FETCH_HEAD -- cmd internal
+          git log -1 --oneline FETCH_HEAD
+          git diff --stat FETCH_HEAD -- cmd internal
 
       - name: Require a systemd user manager
         timeout-minutes: 1
