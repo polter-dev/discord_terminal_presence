@@ -78,18 +78,42 @@ beside the unit. It does that by hand because no `systemctl` call removes those 
 the unit path. If the daemon is still not off, or a link cannot be removed, it exits 1, keeps the
 definition and says what to do. The `is-active` call is the only addition for a readable foreign
 unit; termp's own unit gets the same calls as before. When the first `disable` gets no answer ("Failed to
-connect to bus", "Connection timed out") nothing more is asked. That is the case for a pipe (#1031):
-`systemctl disable` gives up after 25 s, termp exits 1 with the service still on, and the user's
-whole systemd manager answers nothing until a writer opens the pipe. `systemctl is-enabled` blocks it
-the same way, so a plain `termp status` returns after 3 s but leaves the manager blocked. A
+connect to bus", "Connection timed out") nothing more is asked. A
 `termp.service` link is also removed when its `*.wants` or `*.requires` folder is itself a link to a
 folder elsewhere (a dotfiles manager may set it up so): it is termp's own enablement, reached through
 the user's own systemd path, and leaving it would leave autostart enabled after "removed autostart".
 Nothing else in that folder is touched. In the unit tests `systemdRunner` answers as systemd 255 and
-259 did for each unit path the tests create, except a pipe, and for an unreadable `termp.service.d`. It does not
+259 did for each unit path the tests create, and for an unreadable `termp.service.d`; for a pipe it
+answers nothing more from the first call on, whichever that is. It does not
 model an unreadable file inside `termp.service.d`: there the real ones answer "Access denied" and leave
 the daemon and the link, while `systemdRunner` lets `disable` succeed. For that kind only the `systemctl`
 calls were measured, not termp itself, and no CI check covers it.
+
+A PIPE at the unit path (#1031), or a link to one, is the one kind that harms more than termp:
+systemd opens it, waits for a writer and serves nobody, so every `systemctl --user` call of the user
+hangs. Measured on systemd 259 for a running and for a stopped service: `is-enabled`, `enable` and
+`disable` block the manager; `is-active`, `start`, `stop` and `daemon-reload` get an answer (on 249 and
+255 only `is-enabled` and `disable` were tried, and block, and `is-active` of a running service, which
+answers). So termp makes no `systemctl` call at all, also none of those that answer, while a pipe, a
+socket or a device other than the null device is there (`notAFile`, a `stat`, which opens nothing).
+`definition()` reports a unit that is not verified: "systemd unit <path> is a pipe, not a file, so
+systemd was not asked about it". `status`, `stop` and setup then show or count Loaded and Enabled as
+"unknown"; every other command refuses as above; `uninstall --force` removes the pipe FIRST (an unlink
+opens nothing) and only then runs the calls above (`disable --now`, `is-active`, and so on). When those
+fail, the error does not call the definition kept, but says what was removed and to run `termp stop`.
+A socket ("No such device or address") and a device (`/dev/zero` read as "masked") did not block
+systemd; they are refused because only a regular file is a unit and opening some devices waits.
+Unchanged, because systemd answers for them: a folder or a link to one, a missing unit, a dangling
+link (no definition), a link loop, and a link to `/dev/null`, by which `systemctl mask` turns a unit off.
+Limits: termp's check and systemd's own look are two moments, so something that puts a pipe there in
+between still blocks the manager, and termp cannot close that gap. Another program that runs
+`systemctl --user is-enabled`, `enable` or `disable` for the unit blocks it too; a login was not
+measured. Once the manager is blocked, removing the pipe does not free it (measured): only a writer
+that opens the pipe, or a new user manager, does. So `uninstall --force` cannot help a manager that
+something else blocked before: it removes the pipe, gets no answer and exits 1. And a pipe INSIDE
+`termp.service.d` (`x.conf`) is not covered: there `status`, `install --force` and `uninstall --force`
+still block the manager (measured on 259), because the check looks only at the unit path.
+macOS has no such state: termp gives `launchctl` the label or a temporary plist, never such a path.
 
 Before #939, a forced install failed, wrote into the
 device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces
@@ -257,8 +281,9 @@ daemon, leaves no enablement link and clears the unit path (a folder with conten
 install works afterwards. (4) The warning of #942, for a drop-in folder that is unreadable and for a
 link to one. (5) With the
 unit file deleted by hand, `autostart uninstall`, `autostart disable`, `stop` and `uninstall --all
---yes` each end the daemon for good, although systemd does restart a killed one. (6) The pipe,
-which is only measured and never fails the job. The job runs on `ubuntu-latest` only (systemd 259 in
+--yes` each end the daemon for good, although systemd does restart a killed one. (6) With a pipe, or
+a link to one, at the unit path and the service running or off, the user manager still answers after
+every command, setup included, and the forced removals turn the service off (#1031). The job runs on `ubuntu-latest` only (systemd 259 in
 December 2026); what this page says of 249 and 255 comes from throwaway runs. It cannot show a real
 login, logout or reboot, a Discord client, or a distribution other than Ubuntu.
 Windows snapshot queries are best effort so an export or verbose-state query failure does

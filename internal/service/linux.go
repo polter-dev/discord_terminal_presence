@@ -167,6 +167,14 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
+	kind := notAFile(path)
+	outcome := fmt.Sprintf("service definition kept at %s so uninstall can be retried", path)
+	if kind != "" {
+		if err := os.Remove(path); err != nil {
+			return State{Supported: true, Path: path}, err
+		}
+		outcome = fmt.Sprintf("%s was %s, not a file, and was removed first; run `termp stop` if the daemon still runs", path, kind)
+	}
 	out, err := s.runner.Run("systemctl", "--user", "disable", "--now", ServiceName)
 	if err != nil {
 		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
@@ -175,10 +183,10 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	noAnswer := err != nil && containsAnyFold(string(out), "failed to connect to bus", "connection timed out")
 	if status.ForeignTask && !noAnswer {
 		if err := s.forceOff(path, err); err != nil {
-			return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("autostart could not be turned off; service definition kept at %s so uninstall can be retried: %w", path, err)
+			return State{Supported: true, Installed: kind == "", Path: path}, fmt.Errorf("autostart could not be turned off; %s: %w", outcome, err)
 		}
 	} else if err != nil && !isBenignSystemctlDisableError(out) {
-		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("systemctl disable failed; service definition kept at %s so uninstall can be retried: %w", path, err)
+		return State{Supported: true, Installed: kind == "", Path: path}, fmt.Errorf("systemctl disable failed; %s: %w", outcome, err)
 	}
 	if err := os.Remove(path); err != nil && isFolder(path) {
 		_, _ = s.runner.Run("systemctl", "--user", "daemon-reload") // systemd forgets the unit it had loaded
@@ -337,14 +345,39 @@ func (s linuxService) status(ctx context.Context, live bool) State {
 	case state.Path == "":
 	case state.ForeignTask && !live:
 		state.Loaded, state.Enabled = "false", "false"
+	case notAFile(state.Path) != "":
 	default:
 		state.Enabled, state.Loaded = s.activationState(ctx)
 	}
 	return state
 }
 
+// notAFile names what is at the unit path when termp must not make systemd look there (#1031), ""
+// otherwise. systemd opens the path, and with a pipe there it waits and serves nobody, so every
+// `systemctl --user` call of the user hangs. It has an answer for a folder and for the null device,
+// which masks a unit.
+func notAFile(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	null, _ := os.Stat(os.DevNull)
+	switch mode := info.Mode(); {
+	case mode&os.ModeNamedPipe != 0:
+		return "a pipe"
+	case mode&os.ModeSocket != 0:
+		return "a socket"
+	case mode&os.ModeDevice != 0 && !os.SameFile(info, null):
+		return "a device"
+	}
+	return ""
+}
+
 // unverified says why the unit at path is not provably termp's own, or "" when it is.
 func (s linuxService) unverified(path string) string {
+	if kind := notAFile(path); kind != "" {
+		return fmt.Sprintf("systemd unit %s is %s, not a file, so systemd was not asked about it", path, kind)
+	}
 	definition, err := usage.ReadStateFile(path) // never waits on a pipe: status reads this before its time limit
 	if err != nil {
 		return fmt.Sprintf("systemd unit %s ownership could not be verified because the definition could not be read: %v", path, err)
