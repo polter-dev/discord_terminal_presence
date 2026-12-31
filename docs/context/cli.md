@@ -38,8 +38,8 @@ the daemon process, its `termp.log` start record, that `/End` stops the daemon, 
 autostart survives a Scoop update and cleanup (#472, #545). Before that, with its own
 `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`, it runs the plain background `termp start` and
 `termp stop`, a second start whose log is already over the cap, and a start whose child
-fails before it owns the log (#871); no `go test` can cover these, because `TestMain`
-refuses to launch the daemon. A last step runs the daemon log tests with `-v`. It first found the Scoop
+fails before it owns the log (#871); no `go test` covers a real background start on
+Windows. A last step runs the daemon log tests with `-v`. It first found the Scoop
 install refusal (#472), the daemon orphaned by `/End` (#662), and the intermittently
 missing fallback start record (#663). It cannot observe a real logon or whether a console
 window is visible.
@@ -1255,6 +1255,17 @@ fixes in the same window:
   Windows has no POSIX mode bits to tighten. `newRotatingLogWriter` also `Chmod`s the log
   directory to 0700 after `MkdirAll`, since `MkdirAll` no-ops (and does not tighten the
   mode) on an already-existing directory.
+- **#868 (linked log directory).** That chmod used to follow a link. It now goes to a handle
+  opened with `O_NOFOLLOW`, so only a real directory is tightened and swapping it for a link
+  cannot redirect the chmod. A link to a directory the user owns still works and its target
+  keeps its own mode; the log and lock inside are still 0600. A link to another user's
+  directory is still refused (no test covers that check: it needs a second account). A
+  linked parent is followed: the log directory below it is real, so it is tightened. A real
+  directory its owner cannot read goes through `chmodUnreadableDirectory`, which never
+  follows a link either: a no-follow `fchmodat`, except on Linux, which has that only since
+  6.6, so there an `O_PATH` handle is changed through `/proc/self/fd` and `fchmodat` is left
+  for a system without `/proc` (such a directory is refused there before 6.6).
+  Windows is unchanged: the function does nothing there.
 - **#735 (daemon log rotation lock hardening).** `termp.log.lock` opens through
   `openLogLockFile`, so it gets the log's own checks and a refusal does what a refused log
   does: `newRotatingLogWriter` returns the error, the daemon does not start, and the error
