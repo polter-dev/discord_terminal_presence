@@ -197,7 +197,7 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	if err := os.Remove(path); err != nil && isFolder(path) {
 		_, _ = s.runner.Run("systemctl", "--user", "daemon-reload") // systemd forgets the unit it had loaded
 		state := folderLeftBehind(path, err)
-		if warning := dropInsLeftBehind(path); warning != "" {
+		if warning := s.dropInsLeftBehind(path); warning != "" {
 			state.Message += "; " + warning
 		}
 		return state, nil
@@ -209,22 +209,30 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	}
 	state := s.Status()
 	// Only after a forced removal: the drop-ins may be why it needed --force.
-	if warning := dropInsLeftBehind(path); status.ForeignTask && warning != "" {
+	if warning := s.dropInsLeftBehind(path); status.ForeignTask && warning != "" {
 		state.Message = warning
 	}
 	return state, nil
 }
 
-// dropInsLeftBehind warns about the drop-ins that a forced uninstall leaves beside the unit, "" for none.
-func dropInsLeftBehind(path string) string {
+// dropInsLeftBehind warns about the drop-ins that a forced uninstall leaves, "" for none: all of those beside
+// the unit, and those in the user's other folders that would keep a new unit from being provably termp's own.
+func (s linuxService) dropInsLeftBehind(path string) string {
+	var warnings []string
 	dropIns, err := systemdDropIns(path)
 	if err != nil {
-		return fmt.Sprintf("the drop-in folder could not be read, so any drop-in files in it were left in place and will apply again if autostart is reinstalled: %v", err)
+		warnings = append(warnings, fmt.Sprintf("the drop-in folder could not be read, so any drop-in files in it were left in place and will apply again if autostart is reinstalled: %v", err))
+	}
+	unit, _ := BuildSystemdUnit(s.executable)
+	for _, dropIn := range s.unverifiedDropIns(path, unit) {
+		if dropIn != path+".d" && filepath.Dir(dropIn) != path+".d" {
+			dropIns = append(dropIns, dropIn)
+		}
 	}
 	if len(dropIns) > 0 {
-		return fmt.Sprintf("drop-in files were left in place and will apply again if autostart is reinstalled: %s", strings.Join(dropIns, ", "))
+		warnings = append(warnings, fmt.Sprintf("drop-in files were left in place and will apply again if autostart is reinstalled: %s", strings.Join(dropIns, ", ")))
 	}
-	return ""
+	return strings.Join(warnings, "; ")
 }
 
 // forceOff finishes what `systemctl disable --now` may leave undone, with or without an
@@ -435,28 +443,14 @@ func notAFile(path string) string {
 // dropInsNotFiles names the drop-ins that make systemd wait as a pipe at the unit path does (#1081),
 // "" for none. systemd opens the .conf files in termp.service.d, and those in service.d, which apply to
 // every service. termp removes no drop-in, so the message says what helps, for a forced command too.
-// It looks in the folders of systemd's UnitPath that belong to the user (#1108), derived as systemd does.
-// shortcut: from termp's environment, as the unit path; the manager's may differ, `systemctl --user show -p UnitPath` tells
 func dropInsNotFiles(unitPath string) string {
-	own, data := filepath.Dir(unitPath), os.Getenv("XDG_DATA_HOME")
-	if !filepath.IsAbs(data) {
-		home, _ := os.UserHomeDir()
-		data = filepath.Join(home, ".local", "share")
-	}
-	folders := []string{own, own + ".control", filepath.Join(data, "systemd", "user")}
-	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(runtimeDir) {
-		for _, name := range []string{"user.control", "transient", "user", "generator.early", "generator", "generator.late"} {
-			folders = append(folders, filepath.Join(runtimeDir, "systemd", name))
-		}
-	}
+	applied, generated := dropInPlaces(unitPath)
 	var found []string
-	for _, folder := range folders {
-		for _, name := range []string{ServiceName, "service"} {
-			dropIns, _ := systemdDropIns(filepath.Join(folder, name)) // systemd cannot list it then either
-			for _, path := range dropIns {
-				if kind := notAFile(path); kind != "" {
-					found = append(found, fmt.Sprintf("systemd drop-in %s is %s, not a file", path, kind))
-				}
+	for _, place := range append(applied, generated...) {
+		dropIns, _ := systemdDropIns(place) // systemd cannot list it then either
+		for _, path := range dropIns {
+			if kind := notAFile(path); kind != "" {
+				found = append(found, fmt.Sprintf("systemd drop-in %s is %s, not a file", path, kind))
 			}
 		}
 	}
@@ -468,6 +462,31 @@ func dropInsNotFiles(unitPath string) string {
 		them = "them"
 	}
 	return fmt.Sprintf("%s, so systemd was not asked about %s; remove %s", strings.Join(found, ", and "), ServiceName, them)
+}
+
+// dropInPlaces lists the paths whose ".d" folders hold drop-ins for the unit, its own first: for termp.service
+// and for every service, in the folders of systemd's UnitPath that belong to the user (#1108), derived as
+// systemd does. Apart are those in the generators' folders, which a daemon-reload empties.
+// shortcut: from termp's environment, as the unit path; the manager's may differ, `systemctl --user show -p UnitPath` tells
+func dropInPlaces(unitPath string) (applied, generated []string) {
+	own, data := filepath.Dir(unitPath), os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(data) {
+		home, _ := os.UserHomeDir()
+		data = filepath.Join(home, ".local", "share")
+	}
+	in := func(folders ...string) (places []string) {
+		for _, folder := range folders {
+			places = append(places, filepath.Join(folder, ServiceName), filepath.Join(folder, "service"))
+		}
+		return places
+	}
+	applied = in(own, own+".control", filepath.Join(data, "systemd", "user"))
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(runtimeDir) {
+		run := filepath.Join(runtimeDir, "systemd")
+		applied = append(applied, in(filepath.Join(run, "user.control"), filepath.Join(run, "transient"), filepath.Join(run, "user"))...)
+		generated = in(filepath.Join(run, "generator.early"), filepath.Join(run, "generator"), filepath.Join(run, "generator.late"))
+	}
+	return applied, generated
 }
 
 // unverified says why the unit at path is not provably termp's own, or "" when it is.
@@ -531,7 +550,7 @@ func linuxRefusal(status State) error {
 // order it applies them, by file name. It leaves out what systemd ignores (v255):
 // conf_files_list never lists a hidden name, and unit_load_dropin gets nothing from
 // a folder, a dangling link or a link to /dev/null, which masks a drop-in.
-// shortcut: overrides in other systemd folders are not seen, read `systemctl --user cat` if they matter
+// shortcut: dropInPlaces has only the user's own folders, read `systemctl --user cat` if the others matter
 func systemdDropIns(unitPath string) ([]string, error) {
 	folder := unitPath + ".d"
 	entries, err := os.ReadDir(folder)
@@ -562,29 +581,52 @@ func (s linuxService) unverifiedDropIns(unitPath string, unit []byte) []string {
 		target, err := systemdExecutable(files...)
 		return err == nil && !isForeignUnixExecutable(target, s.executable)
 	}
-	paths, err := systemdDropIns(unitPath)
-	if err != nil {
-		return []string{unitPath + ".d"}
+	var found []string
+	places, _ := dropInPlaces(unitPath)
+	for _, place := range places { // each folder must leave termp as the only command by itself (#1122)
+		paths, err := systemdDropIns(place)
+		if err != nil && place == unitPath { // elsewhere systemd cannot list it either
+			found = append(found, place+".d")
+		}
+		files := [][]byte{unit}
+		var suspects []string
+		unread := false
+		for _, path := range paths {
+			content, err := readSystemdDropIn(path)
+			if err != nil {
+				unread = true
+				suspects = append(suspects, path)
+				continue
+			}
+			files = append(files, content)
+			if !runsTermp(unit, content) {
+				suspects = append(suspects, path)
+			}
+		}
+		// A later drop-in may undo an earlier one.
+		if len(suspects) > 0 && (unread || !runsTermp(files...) || sameNameTwice(paths, places)) {
+			found = append(found, suspects...)
+		}
 	}
-	files := [][]byte{unit}
-	var suspects []string
-	unread := false
+	return found
+}
+
+// sameNameTwice reports whether the name of one of the drop-ins is in two of the folders. systemd then
+// applies one of them at most, perhaps not the one that undoes an earlier drop-in (#1122).
+func sameNameTwice(paths, places []string) bool {
 	for _, path := range paths {
-		content, err := readSystemdDropIn(path)
-		if err != nil {
-			unread = true
-			suspects = append(suspects, path)
-			continue
-		}
-		files = append(files, content)
-		if !runsTermp(unit, content) {
-			suspects = append(suspects, path)
+		own, _ := os.Stat(path)
+		for _, place := range places {
+			other := filepath.Join(place+".d", filepath.Base(path))
+			if _, err := os.Lstat(other); err != nil { // a link to the null device counts
+				continue
+			}
+			if info, _ := os.Stat(other); !os.SameFile(own, info) {
+				return true
+			}
 		}
 	}
-	if !unread && runsTermp(files...) {
-		return nil // a later drop-in may undo an earlier one
-	}
-	return suspects
+	return false
 }
 
 func readSystemdDropIn(path string) ([]byte, error) {

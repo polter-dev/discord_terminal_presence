@@ -391,6 +391,49 @@ jobs:
           done
           exit "$failed"
 
+      - name: "Check 9: a drop-in in another systemd folder that changes what runs makes the unit not termp's own (#1122)"
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 2
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          for folder in ~/.local/share/systemd/user/termp.service.d ~/.config/systemd/user.control/service.d; do
+            check="check 9, $folder"
+            dropin="$folder/x.conf"
+            echo "--- $folder ---"
+            clean
+            install_running
+            mkdir -p "$folder"
+            printf '[Service]\nExecStart=\nExecStart=/usr/bin/sleep 300\n' >"$dropin"
+            sc daemon-reload
+            sc restart termp.service
+            want "loaded active enabled no-daemon" "the drop-in"
+            main=$(sc show -p MainPID --value termp.service)
+            runs=$(ps -o args= -p "$main" || true)
+            echo "systemd runs: $runs"
+            [ "$runs" = "/usr/bin/sleep 300" ] || bad "systemd does not run the command of the drop-in"
+
+            reason="termp.service ownership could not be verified because of drop-in files that may change what it runs: $dropin"
+            bounded status || bad "status failed"
+            grep -qE "^ +Installed +yes, but not verified as this installation's" termp.out || bad "status takes the unit as termp's own"
+            grep -qF "$reason" termp.out || bad "status does not say: $reason"
+            before="$(ls -l --time-style=full-iso "$unit" "$wants" "$dropin")"
+            if bounded autostart uninstall; then bad "a plain uninstall succeeded"; fi
+            grep -qF "$reason; remove them or run \`termp autostart uninstall --force\`" termp.out || bad "the refusal does not say: $reason, or what to do"
+            [ "$(ls -l --time-style=full-iso "$unit" "$wants" "$dropin")" = "$before" ] || bad "the refused uninstall changed a file"
+            [ "$(sc show -p MainPID --value termp.service)" = "$main" ] || bad "the refused uninstall stopped the service"
+
+            forced_uninstall
+            grep -qF "Warning: drop-in files were left in place and will apply again if autostart is reinstalled: $dropin" termp.out || bad "no warning about the drop-in left in place"
+            if [ -e "$unit" ] || [ ! -e "$dropin" ]; then bad "want the unit gone and the drop-in left"; fi
+            if bounded autostart install; then bad "a plain install succeeded beside the drop-in"; fi
+            rm "$dropin" # as the text says
+            rmdir "$folder"
+            install_running
+            bounded autostart uninstall || bad "a plain uninstall failed without the drop-in"
+            want "$off" "autostart uninstall"
+          done
+          exit "$failed"
+
       # Last, as is check 7: a termp that makes systemd open the pipe blocks the user manager.
       - name: "Check 6: no command makes systemd open a pipe at the unit path (#1031)"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

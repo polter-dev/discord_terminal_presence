@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -620,6 +621,94 @@ func TestSystemdForceTakesOverUnitWithRefusedPath(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("%s: Uninstall(force) left the unit: %v", value, err)
 		}
+	}
+}
+
+// #1122: the folders follow XDG_CONFIG_HOME, XDG_DATA_HOME and XDG_RUNTIME_DIR as systemd's do.
+func TestSystemdDropInFoldersFollowTheEnvironment(t *testing.T) {
+	for _, test := range []struct{ config, data, runtime, dropIn, want string }{
+		{"cfg", "", "", "cfg/systemd/user.control/termp.service.d/x.conf", "applied"},
+		{"cfg", "", "", ".config/systemd/user.control/termp.service.d/x.conf", "ignored"},
+		{"", "data", "", "data/systemd/user/termp.service.d/x.conf", "applied"},
+		{"", "data", "", ".local/share/systemd/user/termp.service.d/x.conf", "ignored"},
+		{"", "", "", ".local/share/systemd/user/service.d/x.conf", "applied"},
+		{"", "./data", "", ".local/share/systemd/user/termp.service.d/x.conf", "applied"},
+		{"", "", "run", "run/systemd/user/termp.service.d/x.conf", "applied"},
+		{"", "", "", "run/systemd/user/termp.service.d/x.conf", "ignored"},
+		{"", "", "./run", "run/systemd/user/termp.service.d/x.conf", "ignored"},
+	} {
+		t.Run(fmt.Sprintf("%s,%s,%s/%s", test.config, test.data, test.runtime, test.dropIn), func(t *testing.T) {
+			home := fakeHome(t)
+			for name, value := range map[string]string{"XDG_CONFIG_HOME": test.config, "XDG_DATA_HOME": test.data, "XDG_RUNTIME_DIR": test.runtime} {
+				if value != "" && !strings.HasPrefix(value, ".") { // a relative one is ignored
+					value = filepath.Join(home, value)
+				}
+				t.Setenv(name, value)
+			}
+			path, err := systemdUnitPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			dropIn := filepath.Join(home, filepath.FromSlash(test.dropIn))
+			for file, content := range map[string]string{path: ownSystemdUnit, dropIn: "[Service]\nExecStart=\nExecStart=/opt/foreign/daemon\n"} {
+				if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(content), 0o644)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			state := Manager{GOOS: "linux", Runner: activeSystemdRunner(), Executable: systemdTestExe}.Status()
+			if applied := test.want == "applied"; state.ForeignTask != applied || strings.HasSuffix(state.Message, ": "+dropIn) != applied {
+				t.Errorf("Status() = %+v, want the drop-in %s", state, test.want)
+			}
+		})
+	}
+}
+
+// #1122: systemd cannot read a folder with mode 0 either, so elsewhere it refuses nothing. Beside the unit it
+// does, as before, and then a drop-in in another folder is named too, in the refusal and after a forced removal.
+func TestSystemdDropInsBesideAFolderThatCannotBeRead(t *testing.T) {
+	const foreign = "[Service]\nExecStart=\nExecStart=/opt/foreign/daemon\n"
+	runner := &recordingRunner{out: map[string]string{"systemctl --user is-active " + ServiceName: "inactive\n"}}
+	manager := Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}
+	unitWith := func(t *testing.T) (folder, other string) {
+		path := writeDefinition(t, "linux", ownSystemdUnit)
+		t.Setenv("XDG_DATA_HOME", "")
+		other = filepath.Join(os.Getenv("HOME"), ".local", "share", "systemd", "user", "termp.service.d", "x.conf")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(other), 0o755), os.WriteFile(other, []byte(foreign), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		return path + ".d", other
+	}
+	t.Run("elsewhere", func(t *testing.T) {
+		_, other := unitWith(t)
+		makeFolderUnreadable(t, filepath.Dir(other))
+		if state := manager.Status(); !state.Installed || state.ForeignTask {
+			t.Errorf("Status() = %+v, want termp's own unit", state)
+		}
+	})
+	t.Run("beside the unit", func(t *testing.T) {
+		folder, other := unitWith(t)
+		if err := os.Mkdir(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makeFolderUnreadable(t, folder)
+		if state := manager.Status(); !strings.HasSuffix(state.Message, ": "+folder+", "+other) {
+			t.Errorf("Status() = %+v, want it to name %s and %s", state, folder, other)
+		}
+		state, err := manager.Uninstall(true)
+		if err != nil || !strings.HasPrefix(state.Message, "the drop-in folder could not be read") || !strings.HasSuffix(state.Message, "; drop-in files were left in place and will apply again if autostart is reinstalled: "+other) {
+			t.Errorf("Uninstall(force) = %+v, %v; want it to name %s and %s", state, err, folder, other)
+		}
+	})
+}
+
+func makeFolderUnreadable(t *testing.T, folder string) {
+	t.Helper()
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadDir(folder); err == nil {
+		t.Skip("test account can read mode-000 folders")
 	}
 }
 
