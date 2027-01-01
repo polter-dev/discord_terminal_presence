@@ -22,6 +22,8 @@ type systemdRunner struct {
 	running bool
 	stuck   bool // the daemon cannot be stopped
 	blocked bool // it was asked with a pipe at path (#1031)
+
+	asked func() // what happens once it is asked, after termp has looked (#1094)
 }
 
 func newSystemdRunner(t *testing.T, version int, path string, running, enabled bool) *systemdRunner {
@@ -78,6 +80,9 @@ func (r *systemdRunner) unreadable() string {
 
 func (r *systemdRunner) Run(name string, args ...string) ([]byte, error) {
 	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+	if r.asked != nil {
+		r.asked()
+	}
 	answer := func(code int, text string) ([]byte, error) {
 		if code == 0 {
 			return []byte(text), nil
@@ -180,8 +185,10 @@ func TestSystemdForcedUninstallFailsWhileServiceIsOn(t *testing.T) {
 			"link cannot be removed": {func(t *testing.T, r *systemdRunner) {
 				folder := filepath.Dir(r.link())
 				t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
-				if err := os.Chmod(folder, 0o555); err != nil {
-					t.Fatal(err)
+				r.asked = func() {
+					if err := os.Chmod(folder, 0o555); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if syscall.Geteuid() == 0 {
 					t.Skip("root may change any folder")

@@ -39,14 +39,29 @@ itself locked, "... it is in a locked folder (<folder>); unlock that folder firs
 "Locked") is a flag in the file's `lstat` (`isLocked`), so a link to a locked file, which can be
 removed, still gets the uninstall advice. This holds for a file that cannot be read, too.
 `State.Unremovable` carries it to `termp stop`, and the drop-in refusal then says only "remove them".
-It is not set for a folder at the definition's path, which a forced uninstall may leave in place.
+A folder at the definition's path does not set it, because a forced uninstall may leave that in place.
 `Uninstall` asks the same question before its first changing call, with and without `--force` and for
 termp's own definition too (`removalRefusal`, #1056): it refuses, leaves the service as it is, and
 works once the text is followed. For a pipe this comes before the pipe is removed, so systemd is not
 asked about it. Before #1056 it turned the service off and then failed.
-Limits: Linux's immutable attribute needs an ioctl and is not read, and an append-only flag, an ACL
+On Linux the same question covers the links that enable the unit (`cannotDisable`, called from
+`cannotRemove`, #1094): with one in a `*.wants` or `*.requires` folder the user cannot write to, every
+uninstall refuses before any change with "termp cannot remove the link that starts it at login (<link>):
+it is in a folder you cannot write to (<folder>); make that folder writable first". It names the first
+such folder; where two are closed, the next run names the second. A read-only folder without such a link
+refuses nothing. Measured on systemd 249, 255 and 259 (run 53074458919), termp's own unit, `systemctl
+--user disable --now` with a 0555 folder: "Failed to disable unit: Access denied", exit 1, the daemon runs
+on and the link stays, but the links in other, writable folders are already gone. Before #1094 `uninstall
+--all` had stopped the daemon by then. In a folder that is itself a LINK systemd does not remove the link,
+exits 0 and stops the daemon, whether the folder is writable or not. So for termp's own unit such a folder
+is not asked about, and the uninstall succeeds and leaves the dangling link, as before; for any other unit
+termp removes that link itself, so it is. `Disable` has no such check: see the limits.
+Limits: `autostart disable` still asks systemd, which refuses with the text above; with one closed folder
+nothing has changed then, but with a second, writable one its link is gone.
+Linux's immutable attribute needs an ioctl and is not read, and an append-only flag, an ACL
 that denies only deletion and a sticky folder are not seen, so the uninstall advice is wrong there.
-The removal then fails after the service is off, and the error says that (`removedTooLate`). A pipe,
+The removal then fails after the service is off, and the error says that (`removedTooLate`, and for an
+enablement link "the daemon is stopped, but would start again at login: ..."). A pipe,
 a socket or a device at the Linux unit path is removed first, so there nothing was turned off: the
 error is the plain one, and systemd is not asked. Only `TestPipeThatCannotBeRemovedKeepsSystemdOut`
 holds that; it runs the Linux code, but only on a macOS host, whose ACLs can deny a single deletion.

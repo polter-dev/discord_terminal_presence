@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,6 +112,13 @@ func TestSetupAutostartStepFailures(t *testing.T) {
 		}, []string{"Autostart: skipped", "start_at_login = true", "start at login was not set up: HOME/.config/systemd/user/termp.service is a link that leads nowhere; "}},
 		{"the unit's folder is read-only and systemd gives no answer", "linux", true, false, unremovable("linux", closed),
 			leftAsItIs("make that folder writable first")},
+		{"the folder of the enablement link is read-only and systemd gives no answer", "linux", true, false, unremovable("linux", func(t *testing.T, path string) {
+			wants := filepath.Join(filepath.Dir(path), "default.target.wants")
+			if err := errors.Join(os.Mkdir(wants, 0o755), os.Symlink(path, filepath.Join(wants, service.ServiceName))); err != nil {
+				t.Fatal(err)
+			}
+			closeFolder(t, wants)
+		}), leftAsItIs("default.target.wants); make that folder writable first")},
 		{"the plist's folder is read-only and launchd gives no answer", "darwin", true, false, unremovable("darwin", closed),
 			leftAsItIs("make that folder writable first")},
 		{"the plist's folder is locked and launchd gives no answer", "darwin", true, false,

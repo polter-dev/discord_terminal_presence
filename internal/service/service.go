@@ -91,7 +91,8 @@ type State struct {
 	Orphaned bool
 	// FolderLeft: a forced Uninstall turned the service off, but left the folder at Path in place.
 	FolderLeft bool
-	// Unremovable: termp can see that no Uninstall could remove the definition (#1005), so each refuses (#1056).
+	// Unremovable: termp can see that no Uninstall could remove the definition (#1005) or,
+	// on Linux, a link that enables it (#1094), so each refuses (#1056).
 	Unremovable bool
 }
 

@@ -302,7 +302,8 @@ never answers.
 `termp uninstall --all` asks `autostartRemovalRefusal` before it stops the daemon, so a refused
 removal leaves the daemon running and prints only the refusal. The question is also asked with
 `--force`, where only a definition folder that cannot be read (#923), a pipe among the systemd
-drop-ins (#1081) or a definition that cannot be removed refuses (#1056; termp's own definition refuses for that too, without `--force`). It is answered
+drop-ins (#1081) or a definition, or on Linux an enablement link (#1094), that cannot be removed refuses
+(#1056; termp's own definition refuses for that too, without `--force`). It is answered
 from `DefinitionState()`, so on macOS and Linux it makes no service-manager call, except the
 read-only status queries when termp's own definition cannot be removed; on Windows
 only Task Scheduler knows whose task it is, so it costs one `Status()` there (two `schtasks
@@ -315,6 +316,10 @@ forced uninstall could not remove the file (locked on macOS, or in a folder the 
 to), it holds that no command is advised; `termp stop` then names only `termp autostart status`.
 `TestUninstallRefusesBeforeItChangesAnything` runs every removing command there, setup included, holds
 that nothing was changed and no daemon stopped, does what the text says and runs it again (#1056).
+`TestUninstallRefusesWhileEnablementLinkCannotBeRemoved` does the same for a unit linked in a read-only
+`*.wants` or `*.requires` folder (#1094). Setup, with start at login off, fails there and puts the config
+back when systemd answers, and saves the other choices ("could not be checked, so it was left as it is")
+when it does not; both say what to make writable.
 On Linux a pipe, a socket or a device among the unit's drop-ins makes every command refuse, forced or
 not, name the file and say to remove it, because termp never removes a drop-in (#1081). `status` shows
 Installed, Loaded and Enabled as "unknown" with that text; `stop` stops the daemon and says that

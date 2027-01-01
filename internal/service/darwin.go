@@ -254,7 +254,7 @@ func (s darwinService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
-		state.Unremovable = cannotRemove(path) != ""
+		state.Unremovable = cannotRemove(path, state.ForeignTask) != ""
 	} else if errors.Is(err, os.ErrPermission) {
 		return unreadableDefinition(state, "launchd plist", err)
 	}
