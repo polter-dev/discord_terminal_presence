@@ -1413,10 +1413,11 @@ func daemonExitMessage(runErr error, shutdownRequested bool) string {
 }
 
 // newDaemonLister and newDiscordClient are the daemon's process source and
-// Discord client; tests swap them.
+// Discord client, and daemonWriterOptions adds to its writer; tests swap them.
 var (
-	newDaemonLister  = func() detector.ProcessLister { return detector.NewGopsutilLister() }
-	newDiscordClient = func() presence.Client { return &presence.RichClient{} }
+	newDaemonLister     = func() detector.ProcessLister { return detector.NewGopsutilLister() }
+	newDiscordClient    = func() presence.Client { return &presence.RichClient{} }
+	daemonWriterOptions []presence.WriterOption
 )
 
 func run(ctx context.Context, manager *config.Manager, control *daemonControl, restart *updateRestart) error {
@@ -1435,7 +1436,7 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 	}
 	debugf("daemon started: scan_interval=%s", applied.detectorConfig.ScanInterval)
 
-	writerOptions := []presence.WriterOption{}
+	writerOptions := append([]presence.WriterOption(nil), daemonWriterOptions...)
 	statePublishers := runDaemonDiscordStatePublisher(ctx, daemonDiscordStatePath(), daemonDiscordStateWriteInterval, os.Getpid(), initialConfigErr)
 	writerOptions = append(writerOptions, presence.WithConnectionState(statePublishers.connection))
 	writerOptions = append(writerOptions, presence.WithPublicationState(statePublishers.publication))
@@ -1553,18 +1554,22 @@ func run(ctx context.Context, manager *config.Manager, control *daemonControl, r
 					// detector finishes its scan (#981).
 					allowed := last.Under(next.registry, next.detectorConfig)
 					activity := buildActivity(next.config, allowed, fallbackMessage)
-					if (!change.detector || !reflect.DeepEqual(activity, sent)) && !send(activity, allowed) {
-						return
-					}
+					noPin := next.detectorConfig
+					noPin.Pin = ""
 					// Discord can still show an older tool. It stays until the next
 					// allowed write, unless this config forbids that tool. Then it is
-					// cleared now, which also drops the activity handed over above. The
-					// scan of a detector reload brings the next one. A display-only
-					// reload scans nothing: a known limit, see docs/context/cli.md.
-					if shown := writer.Shown(); shown != nil && activity != nil {
-						was, noPin := from[shown], next.detectorConfig
-						noPin.Pin = ""
-						if was.Under(next.registry, noPin).Tool.ID != was.Tool.ID && !send(nil, detector.Detection{None: true}) {
+					// cleared first, because a clear drops or removes what was handed
+					// over before it (#1048). The second round is for an older activity
+					// whose write starts, or is refused, just before the hand-over.
+					for round := range 2 {
+						if shown := writer.Shown(); shown != nil && activity != nil {
+							was := from[shown]
+							if was.Under(next.registry, noPin).Tool.ID != was.Tool.ID && !send(nil, detector.Detection{None: true}) {
+								return
+							}
+						}
+						again := round == 0 && !change.detector
+						if (again || !reflect.DeepEqual(activity, sent)) && !send(activity, allowed) {
 							return
 						}
 					}

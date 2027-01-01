@@ -30,12 +30,16 @@ type fakeDaemonWorld struct {
 	connect chan struct{}
 	// write, if set, holds the first write to Discord open until it is closed.
 	write chan struct{}
+	// answer, if set, is what Discord says to each write.
+	answer func(presence.Activity) error
 
 	mu        sync.Mutex
 	logged    bytes.Buffer
 	processes []detector.Process
 	scans     int
 	published []presence.Activity
+	// shown is what Discord showed, in order: a tool name, or "" once cleared.
+	shown []string
 }
 
 func (w *fakeDaemonWorld) List() ([]detector.Process, error) {
@@ -67,7 +71,12 @@ func (w *fakeDaemonWorld) Login(string) error {
 	}
 	return nil
 }
-func (w *fakeDaemonWorld) Logout() error { return nil }
+func (w *fakeDaemonWorld) Logout() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.shown = append(w.shown, "")
+	return nil
+}
 func (w *fakeDaemonWorld) SetActivity(activity presence.Activity) error {
 	w.mu.Lock()
 	w.published = append(w.published, activity)
@@ -75,6 +84,14 @@ func (w *fakeDaemonWorld) SetActivity(activity presence.Activity) error {
 	if w.write != nil {
 		<-w.write
 	}
+	if w.answer != nil {
+		if err := w.answer(activity); err != nil {
+			return err
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.shown = append(w.shown, activity.Name)
 	return nil
 }
 
@@ -91,6 +108,13 @@ func (w *fakeDaemonWorld) counts() (scans, published int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.scans, len(w.published)
+}
+
+// shownSince returns what Discord showed after the first n changes.
+func (w *fakeDaemonWorld) shownSince(n int) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.shown[n:])
 }
 
 // startRunLoop runs the daemon loop over world in isolated state. The returned

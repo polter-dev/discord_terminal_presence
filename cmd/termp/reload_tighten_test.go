@@ -5,6 +5,7 @@ import (
 	"log"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/detector"
+	"github.com/polter-dev/discord_terminal_presence/internal/presence"
 )
 
 // reloadHook writes the log to world and calls reloaded while the daemon loop
@@ -213,8 +215,9 @@ func TestReloadWithNothingShownClearsOnce(t *testing.T) {
 }
 
 // TestReloadClearsOnlyWhatIsShown: Discord keeps showing a tool until the next
-// allowed write, so a reload clears it at once if that tool is now forbidden,
-// and leaves it if only a newer, not yet shown one is.
+// allowed write, so a reload makes the writer clear it as soon as no call to
+// Discord is open if that tool is now forbidden, and leaves it if only a newer,
+// not yet shown one is.
 func TestReloadClearsOnlyWhatIsShown(t *testing.T) {
 	const on = "enabled = true\nscan_interval = \"1h\"\n"
 	acme := func(id, more string) string {
@@ -309,4 +312,162 @@ func TestQuitToolIsReleased(t *testing.T) {
 		runtime.GC()
 		return released.Load()
 	})
+}
+
+// writeSpacing replaces the 15 s between two writes. With 0 the writer writes at
+// once, as when the last accepted write is more than 15 s old.
+func writeSpacing(t *testing.T, interval time.Duration) {
+	old := daemonWriterOptions
+	daemonWriterOptions = []presence.WriterOption{presence.WithMinWriteInterval(interval)}
+	t.Cleanup(func() { daemonWriterOptions = old })
+}
+
+// refusal is an error the writer takes for a permanent one, like code 4000.
+func refusal() error {
+	return new(presence.RichClient).SetActivity(presence.Activity{LargeImage: presence.Image{URL: "no URL"}})
+}
+
+const acmeTool = `[[custom_tools]]
+id = "acme"
+display_name = "Acme"
+match = { name = "acme" }
+image_key = "acme"
+`
+
+// TestReloadShowsAllowedToolAfterRefusedWrite: Discord refuses the write of
+// Acme, so it still shows Codex CLI, which a reload forbade during that write.
+// A display-only reload then replaces Codex CLI. It scans nothing, so it must
+// also show Acme itself, and presence must not end empty (#1048).
+func TestReloadShowsAllowedToolAfterRefusedWrite(t *testing.T) {
+	const on = `enabled = true
+scan_interval = "1h"
+pin = "acme"
+[display]
+collection = false
+small_image = false
+` + acmeTool
+	const codexOff = on + "[tools.codex-cli]\nenabled = false\n"
+	// Holds back the first write of Acme, so that the loop has seen Codex CLI shown.
+	writeSpacing(t, 300*time.Millisecond)
+	writing, refused, applied := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	refuse := sync.OnceFunc(func() { close(refused) })
+	accept := sync.OnceFunc(func() { close(applied) })
+	var writes atomic.Int32
+	world := &fakeDaemonWorld{gate: make(chan struct{}), answer: func(activity presence.Activity) error {
+		if activity.Name != "Acme" {
+			return nil
+		}
+		if writes.Add(1) > 1 {
+			<-applied
+			return nil
+		}
+		close(writing)
+		<-refused
+		return refusal()
+	}}
+	finishScans := sync.OnceFunc(func() { close(world.gate) })
+	world.startTool(101, "codex")
+	manager, configPath, stop := startRunLoop(t, world, strings.Replace(on, "true", "false", 1), nil)
+	t.Cleanup(func() { refuse(); accept(); finishScans() }) // the loop waits for these to stop
+	reloadConfig(t, manager, configPath, on)
+	world.gate <- struct{}{}
+	eventually(t, "Codex CLI", func() bool { return slices.Equal(world.shownSince(0), []string{"Codex CLI"}) })
+
+	world.startTool(102, "acme")
+	reloadConfig(t, manager, configPath, strings.Replace(on, `"1h"`, "\"1h\"\nidle_clear_timeout = \"30m\"", 1)) // only a reload scans
+	world.gate <- struct{}{}
+	<-writing
+	reloadConfig(t, manager, configPath, codexOff)
+	eventually(t, "the reload during the write", func() bool { return strings.Count(world.log(), "config reloaded") == 3 })
+	refuse()
+	eventually(t, "the refusal", func() bool { return strings.Contains(world.log(), "rejected permanently") })
+	finishScans()
+	eventually(t, "the scan after the refusal", func() bool { return strings.Count(world.log(), "scan result: featured=acme") == 2 })
+	if got := world.shownSince(0); !slices.Equal(got, []string{"Codex CLI"}) {
+		t.Fatalf("precondition: Discord showed %q, want only Codex CLI", got)
+	}
+
+	start := len(world.log())
+	reloadConfig(t, manager, configPath, strings.Replace(codexOff, "[display]", "[display]\nelapsed_timer = false", 1))
+	eventually(t, "the display-only reload", func() bool { return strings.Contains(world.log()[start:], "config reloaded") })
+	// The writer has all this reload hands over. It logs no push that a later clear
+	// or activity supersedes, so after this line nothing changes any more.
+	accept()
+	eventually(t, "Acme to stay shown", func() bool { return strings.Contains(world.log()[start:], "presence push:") })
+	// Without a clear Acme replaced Codex CLI directly, which is as good.
+	if got := world.shownSince(1); !slices.Equal(got, []string{"", "Acme"}) && !slices.Equal(got, []string{"Acme"}) {
+		t.Errorf("after the reload Discord showed %q, want Acme last, once, with at most a clear before it", got)
+	}
+	stop()
+}
+
+// TestReloadClearsBeforeItShowsAnotherTool: Discord refused Codex CLI and still
+// shows Acme, and the write spacing has passed, so the writer writes what a
+// reload hands it at once. If that reload forbids Acme, its clear must not land
+// after that write: presence would be empty for the next 15 s (#1048).
+func TestReloadClearsBeforeItShowsAnotherTool(t *testing.T) {
+	config := func(pin, more string) string {
+		return "enabled = true\nscan_interval = \"1h\"\npin = \"" + pin + "\"\n" + acmeTool + more
+	}
+	// Before the fix the order depended on two goroutines: a quarter to two thirds of
+	// the rounds were wrong with two or more cores, and none with one. On a single
+	// core this test passes without the fix: it cannot see the bug there.
+	const rounds = 20
+	writeSpacing(t, 0)
+	world := &fakeDaemonWorld{answer: func(activity presence.Activity) error {
+		if activity.Name == "Codex CLI" {
+			return refusal()
+		}
+		return nil
+	}}
+	world.startTool(101, "acme")
+	world.startTool(102, "codex")
+	world.startTool(103, "gemini")
+	manager, configPath, stop := startRunLoop(t, world, strings.Replace(config("acme", ""), "true", "false", 1), nil)
+	for n := 1; n <= rounds; n++ {
+		reload := func(text, scan string) {
+			reloadConfig(t, manager, configPath, text)
+			eventually(t, "the scan after the reload", func() bool { return strings.Count(world.log(), "scan result: featured="+scan) == n })
+		}
+		shows := func(name string) {
+			eventually(t, name, func() bool { shown := world.shownSince(0); return len(shown) != 0 && shown[len(shown)-1] == name })
+		}
+		reload(config("acme", ""), "acme")
+		shows("Acme")
+		reload(config("codex-cli", ""), "codex-cli")
+		eventually(t, "the refusal", func() bool { return strings.Count(world.log(), "rejected permanently") >= n })
+		before := len(world.shownSince(0))
+		reload(config("gemini-cli", "exclude = \"acme\"\n"), "gemini-cli")
+		shows("Gemini CLI")
+		if got := world.shownSince(before); slices.Contains(got[1:], "") {
+			t.Fatalf("round %d: Discord showed %q after the reload, want no clear after a tool", n, got)
+		}
+	}
+	stop()
+}
+
+// TestToolAllowedAgainNeedsNoScan: a tool that one reload forbids and the next
+// allows again is shown without waiting for a scan (#981).
+func TestToolAllowedAgainNeedsNoScan(t *testing.T) {
+	const on = "enabled = true\nscan_interval = \"1h\"\n" + acmeTool
+	writeSpacing(t, 0)
+	world := &fakeDaemonWorld{gate: make(chan struct{})}
+	finishScans := sync.OnceFunc(func() { close(world.gate) })
+	world.startTool(101, "acme")
+	manager, configPath, stop := startRunLoop(t, world, strings.Replace(on, "true", "false", 1), nil)
+	t.Cleanup(finishScans)
+	shows := func(want ...string) {
+		t.Helper()
+		eventually(t, "Discord to show the next change", func() bool { return slices.Equal(world.shownSince(0), want) })
+	}
+	reloadConfig(t, manager, configPath, on)
+	world.gate <- struct{}{}
+	shows("Acme")
+	// No scan ends from here on.
+	reloadConfig(t, manager, configPath, on+"exclude = \"acme\"\n")
+	shows("Acme", "")
+	reloadConfig(t, manager, configPath, on)
+	shows("Acme", "", "Acme")
+	finishScans()
+	stop()
 }
