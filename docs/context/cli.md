@@ -153,7 +153,8 @@ unloaded the job, or fail while launchd still has it. Without a plist `Loaded` i
 launchd does not answer, never "no". A plist path that is blocked by a file or by a link that leads
 nowhere is the same state while the job is loaded (#1055): `stop` and setup say and do the same, and
 `status` names what is in the way in place of `termp autostart install`, which cannot work there
-(`TestLoadedJobBelowABlockedPathIsAnOrphan`). Setup that ends with start at login on still fails there (#897).
+(`TestLoadedJobBelowABlockedPathIsAnOrphan`). Setup that ends with
+start at login on saves the choices there and leaves the job as it is (#897).
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
@@ -265,8 +266,37 @@ either direction, the warning is "autostart could not be checked, so it was left
 plus the state's reason, without the refusal's `--force` advice, which may not work then.
 Setup and `termp autostart install` share the service layer's refusal for drop-ins left
 without a unit, so setup skips there with the text the command fails with.
-`start_at_login` is read by setup alone, so nothing later acts on the saved value.
-Any other install or removal failure still restores the saved config and fails setup.
+A step that fails for a reason that has nothing to do with the other choices ends the same way
+(`setupLeavesFailedStep`, #897): the choices are saved, exit 0, and the warning names what is true
+and then the error. That is the case when the live state is unknown after the failure (no systemd user
+bus, no `systemctl`, `launchctl` refusing every call); when launchd refuses to unload before an install
+and no job is loaded (no login session, as over ssh); when `schtasks` refuses `/Create`, `/End` or
+`/Delete` (its texts are localized, so a denied call cannot be told from another refusal); and when an
+install cannot use the definition's path: its folder is not there after the failure, as with a link that
+leads nowhere or a file in the way. "autostart could not be checked, so it was left as it is" is
+said only for an error that proves it: `disable` could not connect and printed nothing before that,
+`daemon-reload` failed and the unit was put back, or `launchctl` refused to unload. The service
+layer has no typed answer for that, so its error text decides. An unknown text gives the careful
+message while the live state is unknown; when it is known, an unknown text is a failed setup with
+the config restored, on every OS. The careful message, for a change that began
+(`SetupSkipAutostartError.Unfinished`, "not finished" on the screen), says that autostart may be on
+or off and names `termp status`, which needs no service manager. What `systemctl --user` does to an
+enabled unit without a user bus was measured on GitHub's runner and in containers. With systemd as
+init (259) every call, `disable --now` included, prints "Failed to connect to user scope bus ..."
+and changes nothing. Where systemd is not init, `disable --now` works on the files: 249 and 255
+print "Removed .../default.target.wants/termp.service." and then "Failed to connect to bus", exit 1;
+257 removes the link and exits 1 with "--now cannot be used when systemd is not running"; 262
+removes it and exits 0. So start at login is off there although the step failed, and setup says "may
+be on or off". `daemon-reload` failed and changed nothing in all of them, so an install stops there.
+Without a definition an install that failed says "start at login was not set up", which does not say
+that no job runs.
+The saved `start_at_login` is always the user's choice, as in #664 and #830; where it differs from what
+is installed, the warning says so. `start_at_login` is read by setup alone, so nothing later acts on the
+saved value.
+Any other install or removal failure still restores the saved config and fails setup: a definition that
+cannot be written, removed or put back, systemd or launchd answering and refusing the unit or the job,
+and a new Windows task that does not run. Setup has no time limit of its own for a service manager that
+never answers.
 `termp uninstall --all` asks `autostartRemovalRefusal` before it stops the daemon, so a refused
 removal leaves the daemon running and prints only the refusal. The question is also asked with
 `--force`, where only a definition folder that cannot be read refuses (#923). It is answered

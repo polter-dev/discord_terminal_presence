@@ -225,7 +225,7 @@ func TestLoadedJobBelowABlockedPathIsAnOrphan(t *testing.T) {
 		nothing      = "autostart not installed (nothing to remove)"
 	)
 	// What each command says with the job loaded, and with it not loaded. Setup that ends with
-	// start at login on is not here: it fails in the installation (#897).
+	// start at login on is in TestSetupAutostartStepFailures: it skips the installation (#897).
 	want := map[string][2]string{
 		"status": {strings.Replace(fields, "%s", "yes", 1) + orphan, strings.Replace(fields, "%s", "no", 1)},
 		"stop": {`stopped (pid 1234) / The daemon will start again: its launchd plist is gone, but launchd still has the job loaded; run "termp autostart uninstall" to remove the job. / (accepts a relaunch by autostart: true)`,

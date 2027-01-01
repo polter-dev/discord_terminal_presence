@@ -288,17 +288,17 @@ autostart disable
     error: systemctl disable failed: exit status 1: Failed to connect to bus: No medium found
     calls: is-enabled, is-active, disable --now; definition: unchanged
 setup, start at login off -> off
-    setup failed: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found / config: saved, then put back (the other choice is lost)
-    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, is-enabled, is-active; definition: unchanged
 setup, start at login on -> off
-    setup failed: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found / config: saved, then put back (the other choice is lost)
-    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, is-enabled, is-active; definition: unchanged
 setup, start at login off -> on
-    setup failed: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found / config: saved, then put back (the other choice is lost)
-    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found ; reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, daemon-reload, is-enabled, is-active; definition: unchanged
 setup, start at login on -> on
-    setup failed: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found / config: saved, then put back (the other choice is lost)
-    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be checked, so it was left as it is: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found ; reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, daemon-reload, is-enabled, is-active; definition: unchanged
 uninstall --all
     Stopped daemon (pid 4242). / (config kept) / error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to connect to bus: No medium found
     calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
@@ -505,4 +505,224 @@ status
 stop
     stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
     calls: is-enabled, is-active; definition: unchanged
+
+## linux: no unit, systemd cannot be reached
+status
+    Supported yes / Installed no / Loaded unknown / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+autostart install --force
+    error: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, daemon-reload, daemon-reload; definition: unchanged
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found ; reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, daemon-reload, is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: systemctl daemon-reload failed: exit status 1: Failed to connect to bus: No medium found ; reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, daemon-reload, is-enabled, is-active; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+
+## linux: termp's own unit, systemd cannot be reached after its first change
+status
+    Supported yes / Installed yes / Loaded active / Enabled enabled / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is on — run "termp autostart disable" to pause it (or "termp autostart uninstall" to remove autostart, not the binary). / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: systemctl enable failed: exit status 1: Failed to connect to bus: No medium found + stop failed systemd service during rollback: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, daemon-reload, enable --now, disable --now, daemon-reload; definition: unchanged
+autostart install --force
+    error: systemctl enable failed: exit status 1: Failed to connect to bus: No medium found + stop failed systemd service during rollback: exit status 1: Failed to connect to bus: No medium found + reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, daemon-reload, enable --now, disable --now, daemon-reload; definition: unchanged
+autostart uninstall
+    error: systemctl daemon-reload failed after removing HOME/.config/systemd/user/termp.service; retry `systemctl --user daemon-reload`: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload; definition: removed
+autostart uninstall --force
+    error: systemctl daemon-reload failed after removing HOME/.config/systemd/user/termp.service; retry `systemctl --user daemon-reload`: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload; definition: removed
+autostart enable
+    enabled: autostart active
+    calls: is-enabled, is-active, enable --now, is-enabled, is-active; definition: unchanged
+autostart disable
+    disabled: autostart paused (re-enable with: termp autostart enable)
+    calls: is-enabled, is-active, disable --now, is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: systemctl daemon-reload failed after removing HOME/.config/systemd/user/termp.service; retry `systemctl --user daemon-reload`: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+setup, start at login on -> off
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: systemctl daemon-reload failed after removing HOME/.config/systemd/user/termp.service; retry `systemctl --user daemon-reload`: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload, is-enabled, is-active; definition: removed
+setup, start at login off -> on
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: systemctl enable failed: exit status 1: Failed to connect to bus: No medium found ; stop failed systemd service during rollback: exit status 1: Failed to connect to bus: No medium found ; reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, disable --now, daemon-reload, is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: systemctl enable failed: exit status 1: Failed to connect to bus: No medium found ; stop failed systemd service during rollback: exit status 1: Failed to connect to bus: No medium found ; reload restored systemd unit: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, disable --now, daemon-reload, is-enabled, is-active; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / (config kept) / error: systemctl daemon-reload failed after removing HOME/.config/systemd/user/termp.service; retry `systemctl --user daemon-reload`: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload; definition: removed
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: systemctl daemon-reload failed after removing HOME/.config/systemd/user/termp.service; retry `systemctl --user daemon-reload`: exit status 1: Failed to connect to bus: No medium found
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, daemon-reload; definition: removed
+
+## linux: termp's own unit, systemd does not finish turning it off
+status
+    Supported yes / Installed yes / Loaded unknown / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is installed but its state could not be read, so the daemon may start again; run "termp autostart disable" to be sure it stays stopped. / (accepts a relaunch by autostart: true)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+autostart install --force
+    done
+    calls: is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+autostart uninstall
+    error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to disable unit: Connection timed out
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+autostart uninstall --force
+    error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to disable unit: Connection timed out
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+autostart enable
+    enabled: autostart active
+    calls: is-enabled, is-active, enable --now, is-enabled, is-active; definition: unchanged
+autostart disable
+    error: systemctl disable failed: exit status 1: Failed to disable unit: Connection timed out
+    calls: is-enabled, is-active, disable --now; definition: unchanged
+setup, start at login off -> off
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to disable unit: Connection timed out
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: not finished (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: autostart could not be changed completely, so it may be on or off; run `termp status` to see what is installed: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to disable unit: Connection timed out
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now, is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: is-enabled, is-active, is-enabled, is-active, daemon-reload, enable --now, is-enabled, is-active; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / (config kept) / error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to disable unit: Connection timed out
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: systemctl disable failed; service definition kept at HOME/.config/systemd/user/termp.service so uninstall can be retried: exit status 1: Failed to disable unit: Connection timed out
+    calls: is-enabled, is-active, is-enabled, is-active, disable --now; definition: unchanged
+
+## linux: no unit, a folder above it is a link that leads nowhere
+status
+    Supported yes / Installed no / Loaded inactive / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: mkdir HOME/.config: file exists
+    calls: is-enabled, is-active; definition: unchanged
+autostart install --force
+    error: mkdir HOME/.config: file exists
+    calls: is-enabled, is-active; definition: unchanged
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart enable
+    autostart not installed: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
+    calls: is-enabled, is-active; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable): HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/.config: file exists
+    calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/.config: file exists
+    calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+
+## linux: no unit, a folder above it is a link that leads nowhere, systemd cannot be reached
+status
+    Supported yes / Installed no / Loaded unknown / Enabled unknown / Path ~/.config/systemd/user/termp.service
+    calls: is-enabled, is-active; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: is-enabled, is-active; definition: unchanged
+autostart install
+    error: mkdir HOME/.config: file exists
+    calls: is-enabled, is-active; definition: unchanged
+autostart install --force
+    error: mkdir HOME/.config: file exists
+    calls: is-enabled, is-active; definition: unchanged
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+autostart enable
+    autostart not installed: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
+    calls: is-enabled, is-active; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable): HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: is-enabled, is-active; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/.config: file exists
+    calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/.config: file exists
+    calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: is-enabled, is-active, is-enabled, is-active; definition: unchanged
 

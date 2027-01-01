@@ -330,3 +330,135 @@ stop
     stopped (pid 1234) / Autostart could not be checked, so the daemon may start again if autostart is on; run "termp autostart status" to see why. / (accepts a relaunch by autostart: true)
     calls: /Query /NH; definition: unchanged
 
+## windows: termp's own task, changes are denied
+status
+    Supported yes / Installed yes / Loaded yes / Enabled yes / Task \Terminal Presence\termp
+    calls: /Query /NH, /Query /XML; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is on — run "termp autostart disable" to pause it (or "termp autostart uninstall" to remove autostart, not the binary). / (accepts a relaunch by autostart: true)
+    calls: /Query /NH, /Query /XML; definition: unchanged
+autostart install
+    error: schtasks create failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create; definition: unchanged
+autostart install --force
+    error: schtasks create failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create; definition: unchanged
+autostart uninstall
+    error: schtasks end failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End; definition: unchanged
+autostart uninstall --force
+    error: schtasks end failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End; definition: unchanged
+autostart enable
+    error: schtasks enable failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Change /ENABLE, /Query /NH; definition: unchanged
+autostart disable
+    error: schtasks disable failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Change /DISABLE, /Query /NH; definition: unchanged
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: schtasks end failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Query /NH, /Query /XML; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: schtasks end failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Query /NH, /Query /XML; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart was left as it is: schtasks create failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Query /NH, /Query /XML; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: autostart was left as it is: schtasks create failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Query /NH, /Query /XML; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / (config kept) / error: schtasks end failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: schtasks end failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End; definition: unchanged
+
+## windows: termp's own task, only its removal is denied
+status
+    Supported yes / Installed yes / Loaded yes / Enabled yes / Task \Terminal Presence\termp
+    calls: /Query /NH, /Query /XML; definition: unchanged
+stop
+    stopped (pid 1234) / Autostart is on — run "termp autostart disable" to pause it (or "termp autostart uninstall" to remove autostart, not the binary). / (accepts a relaunch by autostart: true)
+    calls: /Query /NH, /Query /XML; definition: unchanged
+autostart install
+    done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
+    calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
+autostart install --force
+    done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
+    calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
+autostart uninstall
+    error: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: unchanged
+autostart uninstall --force
+    error: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: unchanged
+autostart enable
+    enabled: autostart active
+    calls: /Query /NH, /Query /XML, /Change /ENABLE, /Run, /Query /NH, /Query /XML; definition: unchanged
+autostart disable
+    disabled: autostart paused (re-enable with: termp autostart enable)
+    calls: /Query /NH, /Query /XML, /Change /DISABLE, /End, /Query /NH, /Query /XML; definition: rewritten
+setup, start at login off -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH, /Query /NH, /Query /XML; definition: unchanged
+setup, start at login on -> off
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH, /Query /NH, /Query /XML; definition: unchanged
+setup, start at login off -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
+setup, start at login on -> on
+    Autostart: installed / config: saved with start_at_login = true
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / (config kept) / error: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / (config kept) / error: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: unchanged
+
+## windows: no task, changes are denied
+status
+    Supported yes / Installed no / Loaded no / Enabled no / Task \Terminal Presence\termp
+    calls: /Query /NH; definition: unchanged
+stop
+    stopped (pid 1234) / (accepts a relaunch by autostart: false)
+    calls: /Query /NH; definition: unchanged
+autostart install
+    error: schtasks create failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Create; definition: unchanged
+autostart install --force
+    error: schtasks create failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Create; definition: unchanged
+autostart uninstall
+    autostart not installed (nothing to remove)
+    calls: /Query /NH, /Query /NH; definition: unchanged
+autostart uninstall --force
+    autostart not installed (nothing to remove)
+    calls: /Query /NH, /Query /NH; definition: unchanged
+autostart enable
+    autostart not installed; run: termp autostart install
+    calls: /Query /NH; definition: unchanged
+autostart disable
+    autostart not installed (nothing to disable); run: termp autostart install
+    calls: /Query /NH; definition: unchanged
+setup, start at login off -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: /Query /NH; definition: unchanged
+setup, start at login on -> off
+    Autostart: already disabled / config: saved with start_at_login = false
+    calls: /Query /NH; definition: unchanged
+setup, start at login off -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: schtasks create failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /NH, /Create, /Query /NH; definition: unchanged
+setup, start at login on -> on
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: schtasks create failed: exit status 1: ERROR: Access is denied.
+    calls: /Query /NH, /Query /NH, /Create, /Query /NH; definition: unchanged
+uninstall --all
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: /Query /NH, /Query /NH, /Query /NH; definition: unchanged
+uninstall --all --force
+    Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
+    calls: /Query /NH, /Query /NH; definition: unchanged
+
