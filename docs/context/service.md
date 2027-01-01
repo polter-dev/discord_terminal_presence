@@ -299,8 +299,8 @@ no circle but gives the same error) gets "<link> is a link that leads in a circl
 links; remove it to set autostart up" in `Install`, `Enable` and `Disable`, also in the definition's own
 place (#1084). On macOS it is a blocked path like the others (`noDefinition`), and a successful
 `Uninstall` of a loaded job repeats that sentence, because the link is the user's own and stays. On Linux
-`Enable` and `Disable` still fail there and change nothing, and `Status` and `Uninstall` are as before:
-with the service active nothing but `systemctl` turns it off, and `uninstall` prints the raw error. Windows
+`Enable` still fails there and changes nothing, and so does `Disable` unless the service runs (#1118,
+below); with no service running `Uninstall` prints the system's raw error. Windows
 has no such case: its install creates no folder, only a temporary file for the task XML. A permission error is refused
 earlier (#923, above); every
 other `os.Stat` error is still returned. The
@@ -311,11 +311,38 @@ neither the shapes of #1055 nor a link loop: every row runs a scripted `launchct
 `ELOOP` path the plain `Status()` still asks launchd, so each caller of it adds a `launchctl print` to
 those for a missing plist (counted in the calls of the test rows): `disable` makes one more; `uninstall`
 and `uninstall --all` two more, because the command reads `Status()` itself before `Uninstall` does; setup
-that ends with start at login off one more, or two when it goes on to remove the job. `status`, `stop` and
+that ends with start at login off one more, two when it goes on to remove the job, or three where launchd
+does not say (over ssh and under `sudo`: four `print` calls, against one for a missing plist). `status`, `stop` and
 `enable` make the same one. An answer that is neither "loaded" nor "not found" (ssh without a login,
 `sudo`) reads as "unknown" there, not as "false", while `Uninstall` takes it for "no job"
 (`orphanState`): setup then says that autostart could not be checked and was left as it is, not
 "removed", because nothing was (#1084).
+On Linux systemd keeps running a service whose unit path becomes blocked (#1118). Measured on the Ubuntu
+runner (systemd 259) for a link loop at the unit, at `systemd/user` and at `systemd`, a file and a
+dangling link at `systemd/user`, each before and after a `daemon-reload`:
+
+| Call | Link loop | File or dangling link at a folder |
+|---|---|---|
+| `is-active` | active | active |
+| `is-enabled` | "Too many levels of symbolic links", exit 1 | "not-found", exit 4 |
+| `disable`, `disable --now` | "Refusing to operate on linked unit file", exit 1, service still active | "Unit termp.service does not exist", exit 1, service still active |
+| `stop` | exit 0, inactive, no daemon | the same |
+| `kill -9` of the daemon | restarted before a `daemon-reload`, not after one | the same |
+
+A daemon that termp ends itself exits cleanly, which ends the service too. Nothing starts at login while the
+path is blocked, but a folder put back still has the link in `default.target.wants`, and the daemon then
+starts. So `definition()` sets `State.Blocked` (the `blockedBy` sentence), and `status()` marks a service
+that is active or activating there as `Orphaned`, as macOS does a loaded job, when `is-enabled` gave no
+answer: an answer means that systemd reads the unit from another folder, which is not termp's. `Uninstall`
+(forced or not) and `Disable` then call `stopOrphan`: `forceOff` stops the service and removes the
+enablement links it can reach, `cannotDisable` is asked before any change, what is in the way stays, and the
+returned `Message` names it and, for a blocked folder, says to run the command again once the folder is back.
+`Enable` and `Install` are unchanged, an unreadable folder stays the unknown state (#923), and with the
+service not active every command does what it did. Not covered: a unit that is only missing while its service
+is active gets no message and setup still says "already disabled" (nothing blocks the path), and with the
+service inactive below a link loop `uninstall`, also a second one, prints the raw error.
+`TestSystemdRunningServiceBelowABlockedPath` and, for the commands,
+`TestRunningServiceBelowABlockedUnitPath` give the measured answers from a script.
 On macOS launchd keeps running a loaded job whose plist was deleted by hand, and `KeepAlive`
 restarts its daemon, so a missing plist does not mean that autostart is off (#1012). `Uninstall`
 (forced or not) and `Disable` then ask `launchctl print` (`removeOrphan`). A job that is not loaded
@@ -374,7 +401,7 @@ Real systemd coverage comes from `.github/workflows/linux-systemd.yml` (#1020): 
 uninstall, and no daemon in the 15 s after uninstall. (2) An install over a read-only unit changes
 nothing, and one whose `systemctl enable` fails puts the previous unit back and starts it again. (3)
 For each unit that cannot be read, a link loop and a dangling link: the refused commands change
-nothing; the forced uninstall, with the service running and with it stopped but enabled, ends the
+nothing (`disable` and `uninstall` beside a loop with the service running are not refused, see 8); the forced uninstall, with the service running and with it stopped but enabled, ends the
 daemon, leaves no enablement link and clears the unit path (a folder with contents stays); and a new
 install works afterwards. (4) The warning of #942, for a drop-in folder that is unreadable and for a
 link to one. (5) With the
@@ -386,8 +413,10 @@ in `termp.service.d` beside the unit the manager still answers after every comma
 each leaves the files and the daemon as they were and names the file (`stop` ends the daemon and does
 not name it), and each but `stop` and setup is run again once the file is removed, and works (#1081).
 For a link to a pipe there, a pipe in `service.d` beside it, and a pipe in `termp.service.d` in each
-of the eight other folders (#1108) only `status` and `autostart uninstall --force` are run. The job
-runs on `ubuntu-latest` only (systemd 259 in
+of the eight other folders (#1108) only `status` and `autostart uninstall --force` are run. (8) With a
+link loop at the unit or a file in the place of its folder and the service running, `status` says so,
+setup to off, `autostart uninstall`, `autostart disable` and `uninstall --all` each end the service, and
+after removing what is in the way an install works (#1118). The job runs on `ubuntu-latest` only (systemd 259 in
 December 2026); what this page says of 249 and 255 comes from throwaway runs. It cannot show a real
 login, logout or reboot, a Discord client, or a distribution other than Ubuntu.
 Windows snapshot queries are best effort so an export or verbose-state query failure does

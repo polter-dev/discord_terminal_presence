@@ -160,6 +160,14 @@ start at login on saves the choices there and leaves the job as it is (#897). Se
 says "left unchanged and may still be on" and that autostart could not be checked where launchd does not
 say whether it has the job (ssh without a login, `sudo`) and nothing was removed (#1084); for a plist that
 is only missing it says "already disabled" in such a session.
+On Linux a service that runs while the path of its unit is blocked is `Orphaned` too (#1118): `status` says
+that systemd still runs it, names `termp autostart uninstall` and what is in the way; `uninstall`, `disable`
+and setup to off stop the service and leave what is in the way; `stop`, which ends the service with its
+daemon, says that it may start again once the unit is put back. Setup that ends with start at login on says
+"autostart was left as it is: " and the sentence, not "was not set up". `uninstall --all` turns such a
+service off before it stops the daemon (`blockedServiceRuns`), because the service ends with the daemon and
+nothing would then be found to turn off; when that fails the daemon and the config stay
+(`TestRunningServiceBelowABlockedUnitPath`, `TestBlockedServiceThatStaysOnIsNotCalledRemoved`).
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
@@ -491,8 +499,8 @@ launchd job the same sentence replaces the install half of the advice, and `enab
 `termp autostart uninstall`, which works there.
 For a link loop, or a chain of too many links, the sentence is "<link> is a link that leads in a circle,
 or through too many links; remove it to set autostart up" (#1084). On macOS the commands act there as
-above; on Linux `enable` and `disable` fail with it and leave the daemon alone, and `uninstall` and
-`uninstall --all` still fail with the system's error.
+above; on Linux `enable` fails with it, and with the service not running `disable` fails with it and leaves
+the daemon alone, and `uninstall` and `uninstall --all` fail with the system's error (#1118 for a running one).
 Permission errors and every other failure still end in exit 1.
 
 When something is at a data folder's path but it is not a folder or a link to one (a file, a pipe,

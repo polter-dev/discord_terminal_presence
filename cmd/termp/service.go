@@ -225,7 +225,10 @@ func uninstallAction(args []string) (bool, error) {
 
 func uninstallAutostart(force, stopAfter bool) error {
 	manager := newAutostartManager()
-	preState := manager.Status()
+	preState := manager.DefinitionState()
+	if stopAfter || preState.Blocked == "" { // `uninstall --all` has just asked systemd about a blocked unit
+		preState = manager.Status()
+	}
 	wasInstalled := preState.Installed || preState.ForeignTask
 	state, err := manager.Uninstall(force)
 	if errors.Is(err, service.ErrUnsupported) {
@@ -245,7 +248,11 @@ func uninstallAutostart(force, stopAfter bool) error {
 		}
 	}
 	if state.Orphaned {
-		fmt.Println("removed autostart: unloaded the launchd job, whose plist was already gone (binary was not removed)")
+		result := "removed autostart: unloaded the launchd job, whose plist was already gone"
+		if state.Blocked != "" {
+			result = "turned autostart off: stopped the systemd service, whose unit cannot be reached"
+		}
+		fmt.Println(result + " (binary was not removed)")
 		if state.Message != "" {
 			fmt.Printf("Warning: %s\n", terminaltext.SanitizeSingleLine(state.Message))
 		}
@@ -289,6 +296,12 @@ func autostartRemovalRefusal(force bool) error {
 	return err
 }
 
+// blockedServiceRuns reports a systemd service that runs while the path of its unit is blocked (#1118).
+func blockedServiceRuns() bool {
+	manager := newAutostartManager()
+	return manager.DefinitionState().Blocked != "" && manager.Status().Orphaned
+}
+
 func disable(args []string) error {
 	fs := flag.NewFlagSet("disable", flag.ContinueOnError)
 	if err := parseCommandFlags(fs, args); err != nil {
@@ -311,6 +324,10 @@ func disable(args []string) error {
 	}
 	if stopped {
 		fmt.Printf("stopped daemon (pid %d)\n", stoppedPID)
+	}
+	if state.Orphaned && state.Blocked != "" {
+		fmt.Printf("disabled: stopped the systemd service, whose unit cannot be reached; %s\n", terminaltext.SanitizeSingleLine(state.Message))
+		return nil
 	}
 	if state.Orphaned {
 		if state.Message != "" {
