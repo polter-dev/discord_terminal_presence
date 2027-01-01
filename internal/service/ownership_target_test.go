@@ -298,6 +298,12 @@ WantedBy=default.target
 		{"darwin attributes", "darwin", current, strings.Replace(plistWith("<key a='/\"\n'>Program</key ><string a=\"&gt;\">"+current+"</string>"), "<true/>", `<true a="b" />`, 1), ""},
 		// It takes these between elements, and a namespace without a prefix (#1115).
 		{"darwin processing instructions between elements, default namespace", "darwin", current, strings.Replace(plistWith("<?x y?><key>ProgramArguments</key><?x y?><array><?x y?><string>"+current+"</string></array><key>A</key><dict>\r\n\t <?x y?></dict>"), "<plist ", `<plist xmlns="u" `, 1), ""},
+		// termp's own plist with each element that termp does not write (#1133).
+		{"darwin data added", "darwin", current, strings.Replace(release("", "/dev/null"), "\n</dict>", "\n<key>A</key><data>AAAA</data>\n</dict>", 1), ""},
+		{"darwin date added", "darwin", current, strings.Replace(release("", "/dev/null"), "\n</dict>", "\n<key>A</key><date>2026-12-31T00:00:00Z</date>\n</dict>", 1), ""},
+		{"darwin integer added", "darwin", current, strings.Replace(release("", "/dev/null"), "\n</dict>", "\n<key>ThrottleInterval</key><integer>30</integer>\n</dict>", 1), ""},
+		{"darwin real added", "darwin", current, strings.Replace(release("", "/dev/null"), "\n</dict>", "\n<key>A</key><real>1.5</real>\n</dict>", 1), ""},
+		{"darwin false added", "darwin", current, strings.Replace(release("", "/dev/null"), "\n</dict>", "\n<key>AbandonProcessGroup</key><false/>\n</dict>", 1), ""},
 		// systemd keeps the white space too, also when it applies a drop-in (#1040).
 		{"linux file name ending in white space", "linux", current + " ", "[Service]\nExecStart=" + systemdEscapeExecArg(current+" ") + " start\n", "[Service]\nRestart=always\n"},
 		// Hand-written (#1040). macOS runs nothing from the first; systemd ignores this white space.

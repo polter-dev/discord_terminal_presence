@@ -298,10 +298,14 @@ func autostartRemovalRefusal(force bool) error {
 }
 
 // blockedServiceRuns reports a systemd service that runs while the path of its unit is blocked (#1118) or
-// the unit is gone (#1127).
+// the unit is gone (#1127), or a link that enables a unit that is gone (#1133): its removal may be refused.
 func blockedServiceRuns() bool {
 	manager := newAutostartManager()
-	return noSystemdUnit(manager.DefinitionState()) && manager.Status().Orphaned
+	if !noSystemdUnit(manager.DefinitionState()) {
+		return false
+	}
+	state := manager.Status()
+	return state.Orphaned || state.LinkLeft
 }
 
 // noSystemdUnit reports that termp sees no unit file, so that only systemd knows whether its service runs.

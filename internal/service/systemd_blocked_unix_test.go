@@ -50,6 +50,9 @@ func TestSystemdRunningServiceBelowABlockedPath(t *testing.T) {
 		{"no unit, service starting", ".config/systemd/user/other.service", file, "", true},
 		{"no unit, and a unit in another folder", ".config/systemd/user/other.service", file, "enabled\n", false},
 		{"no unit, and a unit made by systemd-run", ".config/systemd/user/other.service", file, "transient\n", false},
+		{"no unit, and the user masked one until the next start", ".config/systemd/user/other.service", file, "masked-runtime\n", false},
+		{"no unit, in the words of an older systemd", ".config/systemd/user/other.service", file,
+			"Failed to get unit file state for " + ServiceName + ": No such file or directory\n", true},
 		{"unreadable folder", ".config/systemd/user", closed, "", false},
 		{"link into an unreadable folder", ".config/systemd/user", func(t *testing.T, path string) error {
 			return errors.Join(closed(t, path+".closed"), os.Symlink(path+".closed/user", path))
@@ -101,6 +104,9 @@ type answers struct {
 
 func (r *answers) Run(name string, args ...string) ([]byte, error) {
 	if r.enabled != "" && args[1] == "is-enabled" {
+		if r.enabled != "enabled\n" && r.enabled != "transient\n" {
+			return []byte(r.enabled), simulatedExitError{code: 1}
+		}
 		return []byte(r.enabled), nil
 	}
 	if r.starting && r.running && args[1] == "is-active" {
@@ -153,5 +159,23 @@ func testNoLongerEnabled(t *testing.T, version int, loop, linked bool) {
 	runner.checkOff(t)
 	if _, err := os.Readlink(path); loop && err != nil {
 		t.Errorf("the user's link is gone: %v", err)
+	}
+}
+
+// #1133: a link left of a unit that is gone would enable the next one of that name. After the uninstall
+// there is none, and an install puts back the one that systemd makes.
+func TestSystemdInstallAfterALeftoverLinkWasRemoved(t *testing.T) {
+	path := filepath.Join(fakeHome(t), ".config", "systemd", "user", ServiceName)
+	runner := newSystemdRunner(t, 259, path, false, true)
+	manager := Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}
+	second := filepath.Join(filepath.Dir(path), "x.requires", ServiceName)
+	if err := errors.Join(os.Mkdir(filepath.Dir(second), 0o755), os.Symlink(path, second)); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := manager.Uninstall(false); err != nil || !state.FolderLeft || len(enablementLinks(path)) != 0 {
+		t.Errorf("state = %+v, error = %v, links = %q; want them removed", state, err, enablementLinks(path))
+	}
+	if state, err := manager.Install(systemdTestExe, false); err != nil || !state.Installed || !slices.Equal(enablementLinks(path), []string{runner.link()}) {
+		t.Errorf("state = %+v, error = %v, links = %q; want an install with one link", state, err, enablementLinks(path))
 	}
 }

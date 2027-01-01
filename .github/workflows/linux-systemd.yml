@@ -416,6 +416,20 @@ jobs:
             if [[ " $wanted " == *" termp.service "* ]]; then bad "default.target still wants it after $command"; fi
             install_running
           done
+
+          check="check 8, no unit, stop first"
+          echo "--- no unit, stop first (#1133) ---"
+          clean
+          install_running
+          rm "$unit"
+          bounded stop || bad "stop failed"
+          want "* inactive none no-daemon" "stop"
+          bounded autostart uninstall || bad "autostart uninstall failed"
+          grep -qF "turned autostart off: $unit (binary was not removed)" termp.out || bad "it does not say that autostart was turned off"
+          sc daemon-reload # as at its next start, systemd reads the links again
+          wanted=$(sc show -p Wants --value default.target)
+          echo "default.target wants: $wanted"
+          if [[ " $wanted " == *" termp.service "* ]]; then bad "default.target still wants it"; fi
           exit "$failed"
 
       - name: "Check 9: a drop-in in another systemd folder that changes what runs makes the unit not termp's own (#1122)"

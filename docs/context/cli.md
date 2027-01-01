@@ -173,6 +173,10 @@ the texts say "whose unit was already gone" (`orphanTurnedOff`), as for a launch
 enablement link is removed. `enable` and setup to on are as before: the first advises an install, the second
 installs. Setup to off prints only "Autostart: removed", also where `uninstall` and `disable` warn that the
 daemon starts again once a folder is put back: it has no line for a warning after a removal that worked.
+With that service off and a link that enables the missing unit left, the uninstall commands said "nothing to
+remove" and left it. They now remove it and say "turned autostart off: <path>"; where its folder cannot be
+written they refuse first, `uninstall --all` before it stops the daemon, for which `blockedServiceRuns` reports
+such a link too (#1133, `TestLeftoverLinksOfAUnitThatIsGone`).
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
@@ -1629,7 +1633,9 @@ in place of the folder): `configWatchDisabledWarning` in the same banner. It giv
 other warning, for example "config load failed". A successful load normally removes the banner,
 but one also happens without a watch: the loosening guard loads a missing config again after 3 s.
 So `watchLive` keeps `watching`, which the retry sets before its reload, and puts the warning back
-until then. If that reload is held by the loosening guard, the banner goes up to 3 s later.
+until then. If that reload is held by the loosening guard, the banner goes away up to 3 s later.
+Measured limit: with the config folder unlistable, a looser edit, a repair and then a deleted config within
+about 3 s leave the banner up until the file is written again.
 
 The retry must reload also when the repaired folder holds no config: no event and no check finds
 a missing file, so without it the daemon stays without presence and the preview keeps its banner.

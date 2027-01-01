@@ -305,9 +305,10 @@ place (#1084). On macOS it is a blocked path like the others (`noDefinition`), a
 `Uninstall` of a loaded job repeats that sentence, because the link is the user's own and stays. On Linux
 `Enable` still fails there and changes nothing, and so does `Disable` unless the service runs (#1118,
 below). With no service running `Uninstall` finds nothing to remove there, as for the other blocked paths
-(#1127). Only beside a loop in the unit's own place are the links that enable the unit within reach: it
-removes them without asking systemd, unless `is-enabled` had an answer (then they enable a unit of another
-folder), and returns `FolderLeft` and the sentence above. `definition()` marks such a link in a folder that
+(#1127). Only with the broken link in the unit's own place are the links that enable the unit within reach
+(any but a loop: `LinkLeft`, below). Beside a loop it removes them without asking systemd, unless `is-enabled` answered `enabled`, `disabled`, `static`, `masked`
+or `linked` (then they enable a unit of another folder; any other answer, `enabled-runtime` too, reads as
+"unknown" in `Enabled` and does not count here), and returns `FolderLeft` and the sentence above. `definition()` marks such a link in a folder that
 cannot be written as `Unremovable`, so `uninstall --all` refuses before it stops the daemon. Windows
 has no such case: its install creates no folder, only a temporary file for the task XML. A permission error is refused
 earlier (#923, above); every
@@ -355,8 +356,14 @@ did. So `stopOrphan` runs `disable --now` first, then `forceOff`, because withou
 systemd 255 with one (above), `disable` is refused. `is-enabled` is the test for "another folder" here as
 well, by any answer of one word (`found`): "transient" and "enabled-runtime" read as "unknown" in `Enabled`.
 As for a launchd job without a plist no `--force` is needed (#1012): termp cannot prove whose service it is,
-only that it has termp's unit name. With the service off nothing changed: a link left beside a missing unit
-stays, and starts nothing.
+only that it has termp's unit name.
+With the service off, a link left beside a missing unit starts nothing, but it would enable the next unit of
+that name. `status()` marks it as `LinkLeft` when termp sees one and `is-enabled` names no state (`found` is
+false; #1133), also when systemd gives no answer at all and where a link through a file is in the unit's place.
+`Uninstall`, forced or not, then refuses as above when a folder cannot be written, or removes every link it sees
+and returns `FolderLeft`. It does not reload systemd, which reads the links again on its next start or reload. `Disable`
+and setup to off leave such a link, as setup does beside a loop: autostart is off then, as they say
+(`TestLeftoverLinksOfAUnitThatIsGone`, `TestLeftoverLinkThatIsNotTermpsStays`).
 `TestSystemdRunningServiceBelowABlockedPath` and, for the commands, `TestRunningServiceBelowABlockedUnitPath`
 and `TestRunningServiceWhoseUnitIsGone` give the measured answers from a script.
 On macOS launchd keeps running a loaded job whose plist was deleted by hand, and `KeepAlive`
@@ -432,7 +439,7 @@ of the eight other folders (#1108) only `status` and `autostart uninstall --forc
 link loop at the unit or a file in the place of its folder and the service running, `status` says so,
 setup to off, `autostart uninstall`, `autostart disable` and `uninstall --all` each end the service, and
 after removing what is in the way an install works (#1118). The same with the unit deleted, and then
-`default.target` does not want it (#1127). The job runs on `ubuntu-latest` only (systemd 259 in
+`default.target` does not want it (#1127), and once with `stop` before `autostart uninstall` (#1133). The job runs on `ubuntu-latest` only (systemd 259 in
 December 2026); what this page says of 249 and 255 comes from throwaway runs. It cannot show a real
 login, logout or reboot, a Discord client, or a distribution other than Ubuntu.
 Windows snapshot queries are best effort so an export or verbose-state query failure does
@@ -761,7 +768,7 @@ all of them, and none went the other way.
 Remaining gaps, the same before #1053: the reader does not validate the file, so a plist that names termp
 as its program reads as own although Apple's parser rejects it, when it has: CDATA
 in a `data`; a second value for a key, or a value without a key; an integer,
-date, `true` or other scalar with a wrong value or none; a nested key without a value; an empty `plist` deeper
+date, `true` or other scalar with a wrong value or none; a nested key without a value; an empty or text-only `plist` deeper
 in the file; or a character reference with many leading zeros (`&#x0000000074;`) or for a surrogate. No termp
 version writes any of these. To reach one, a user must edit by hand a plist that names termp as the
 program; a plain `uninstall` then removes it without `--force`. In the comparison for #1102 no plist read
