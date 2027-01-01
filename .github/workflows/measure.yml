@@ -1,0 +1,130 @@
+name: Measure 1108
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - run: go build -o termp ./cmd/termp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termp
+          path: termp
+
+  facts:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: termp
+      - name: Unit path, environment, drop-ins that are files, folders that cannot be read
+        timeout-minutes: 6
+        run: |
+          set +e
+          mkdir -p ~/.local/bin; install -m 755 termp ~/.local/bin/termp; export PATH="$HOME/.local/bin:$PATH"
+          sc() { timeout 10 systemctl --user "$@"; }
+          systemctl --version | head -n 1
+          echo "XDG: runtime=$XDG_RUNTIME_DIR config=$XDG_CONFIG_HOME data=$XDG_DATA_HOME datadirs=$XDG_DATA_DIRS configdirs=$XDG_CONFIG_DIRS bus=$DBUS_SESSION_BUS_ADDRESS"
+          echo "MANAGER environment:"; tr '\0' '\n' <"/proc/$(pgrep -u "$(id -u)" -f 'systemd --user' | head -n 1)/environ" | grep -E '^(XDG|HOME|DBUS)'
+          echo "UNITPATH of the manager, and whether $(id -un) can write it or its nearest existing parent:"
+          for folder in $(sc show -p UnitPath --value); do
+            at=$folder; while [ ! -e "$at" ]; do at=${at%/*}; [ -n "$at" ] || at=/; done
+            if [ -w "$at" ]; then w=WRITABLE; else w=no; fi
+            echo "UNITPATH $folder $w (exists: $at)"
+          done
+          echo "--- what the variables do"
+          echo "ANALYZE default:"; systemd-analyze --user unit-paths
+          echo "ANALYZE data=/x/data config=/x/config:"; XDG_DATA_HOME=/x/data XDG_CONFIG_HOME=/x/config systemd-analyze --user unit-paths
+          echo "ANALYZE runtime=/x/run:"; XDG_RUNTIME_DIR=/x/run systemd-analyze --user unit-paths
+          echo "ANALYZE data relative:"; XDG_DATA_HOME=rel/data systemd-analyze --user unit-paths | grep -n "data\|share"
+          echo "ANALYZE data empty:"; XDG_DATA_HOME= systemd-analyze --user unit-paths | grep -n "data\|share"
+          echo "ANALYZE runtime unset:"; env -u XDG_RUNTIME_DIR systemd-analyze --user unit-paths
+          sc set-environment XDG_DATA_HOME=/x/data; sc daemon-reload
+          echo "MANAGER UnitPath after set-environment XDG_DATA_HOME=/x/data and daemon-reload:"; sc show -p UnitPath --value | tr ' ' '\n' | grep "data\|share"
+          sc unset-environment XDG_DATA_HOME
+          echo "--- systemctl without XDG_RUNTIME_DIR"
+          env -u XDG_RUNTIME_DIR timeout 10 systemctl --user show -p Version; echo "NORUNTIME with bus address: exit $?"
+          env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS timeout 10 systemctl --user show -p Version; echo "NORUNTIME without bus address: exit $?"
+          env -u XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus" timeout 10 systemctl --user show -p Version; echo "NORUNTIME with bus address set here: exit $?"
+          echo "--- a regular drop-in with another ExecStart"
+          termp autostart install; echo "install: $?"
+          R=$XDG_RUNTIME_DIR/systemd
+          folders="$HOME/.config/systemd/user.control $HOME/.local/share/systemd/user $R/user.control $R/transient $R/user $R/generator.early $R/generator $R/generator.late"
+          for folder in $folders; do
+            for name in termp.service.d service.d; do
+              mkdir -p "$folder/$name"
+              printf '[Service]\nExecStart=\nExecStart=/usr/bin/sleep 300\n' >"$folder/$name/x.conf"
+              sc daemon-reload; echo "reload: $?"
+              [ -e "$folder/$name/x.conf" ] && kept=kept || kept="DELETED by daemon-reload"
+              echo "EXECSTART $folder/$name/x.conf ($kept): $(sc show -p ExecStart -p DropInPaths termp.service | sed 's/ ; .*//' | paste -sd' ')"
+              if [ "$kept" = kept ] && [ "$name" = termp.service.d ]; then
+                sc restart termp.service; sleep 1
+                echo "RUNS $(sc show -p MainPID --value termp.service | xargs ps -o args= -p)"
+                timeout 20 termp status | grep -E "Installed|Loaded|Message"
+              fi
+              rm -rf "$folder/$name"
+              sc daemon-reload
+            done
+          done
+          echo "--- folders that cannot be read, with a pipe inside"
+          for name in termp.service.d service.d; do
+            for closed in "$name" .; do
+              folder="$HOME/.local/share/systemd/user"
+              mkdir -p "$folder/$name"; mkfifo "$folder/$name/x.conf"
+              chmod 000 "$folder/$closed"
+              for call in "is-enabled termp.service" "is-active termp.service" daemon-reload "show -p ExecStart termp.service"; do
+                out=$(sc $call 2>&1); echo "CLOSED $closed for $name: $call: exit $? $out"
+              done
+              timeout 5 systemctl --user show -p Version; echo "CLOSED $closed for $name: manager answers: exit $?"
+              chmod 755 "$folder/$closed"; rm -rf "$folder/$name"; rmdir "$folder"
+            done
+          done
+          exit 0
+
+  pipe:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        folder: [config-user.control, data-user, run-user.control, run-transient, run-user, run-generator.early, run-generator, run-generator.late]
+        name: [termp.service.d, service.d]
+        unit: [installed, none]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: termp
+      - name: A pipe in one folder
+        timeout-minutes: 3
+        run: |
+          set +e
+          mkdir -p ~/.local/bin; install -m 755 termp ~/.local/bin/termp; export PATH="$HOME/.local/bin:$PATH"
+          case ${{ matrix.folder }} in
+            config-*) folder="$HOME/.config/systemd/user.control" ;;
+            data-*) folder="$HOME/.local/share/systemd/user" ;;
+            run-*) folder="$XDG_RUNTIME_DIR/systemd/$(echo "${{ matrix.folder }}" | cut -d- -f2-)" ;;
+          esac
+          pipe="$folder/${{ matrix.name }}/x.conf"
+          cell="$pipe, unit ${{ matrix.unit }}"
+          if [ "${{ matrix.unit }}" = installed ]; then timeout 20 termp autostart install; second="autostart uninstall --force"; else second="autostart install"; fi
+          mkdir -p "${pipe%/*}"; mkfifo "$pipe"; ls -l "$pipe"
+          look() {
+            if timeout 5 systemctl --user show -p Version >/dev/null 2>&1; then answer=answers; else answer=BLOCKED; fi
+            there="pipe still there"; [ -p "$pipe" ] || there="pipe GONE"
+            echo "MEASURE $cell: after $1: manager $answer; $there"
+            [ "$answer" = answers ] || exit 0
+          }
+          look "mkfifo"
+          timeout -k 2 20 termp status >out 2>&1; code=$?; cat out; look "termp status (exit $code)"
+          timeout -k 2 20 termp $second >out 2>&1; code=$?; cat out; look "termp $second (exit $code)"
+          timeout -k 2 10 systemctl --user daemon-reload; look "daemon-reload (exit $?)"
