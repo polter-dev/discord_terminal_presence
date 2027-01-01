@@ -746,10 +746,10 @@ autostart uninstall --force
     autostart not installed (nothing to remove)
     calls: print; definition: unchanged
 autostart enable
-    autostart not installed; run: termp autostart install
+    autostart not installed: HOME/Library/LaunchAgents is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: print; definition: unchanged
 autostart disable
-    autostart not installed (nothing to disable); run: termp autostart install
+    autostart not installed (nothing to disable): HOME/Library/LaunchAgents is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: print; definition: unchanged
 setup, start at login off -> off
     Autostart: already disabled / config: saved with start_at_login = false

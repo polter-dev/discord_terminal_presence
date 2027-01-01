@@ -40,6 +40,13 @@ func TestSetupAutostartStepFailures(t *testing.T) {
 		{"the bus error of a newer systemd", "linux", true, false, matrixRefusing(matrixLinux(matrixUnit("", ""), "", true), func(string) string {
 			return "Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined\n"
 		}), []string{"left unchanged and may still be on", "start_at_login = false", "autostart could not be checked, so it was left as it is: systemctl disable failed"}},
+		// Measured with systemd 249 and 255 in a container, where systemd is not init.
+		{"systemctl removes the enablement link before it needs the bus", "linux", true, false, matrixRefusing(matrixLinux(matrixUnit("", ""), "", false), func(call string) string {
+			if strings.Contains(call, " disable ") {
+				return "Removed \"/home/dev/.config/systemd/user/default.target.wants/termp.service\".\n" + matrixBusError
+			}
+			return ""
+		}), []string{"Autostart: not finished", "start_at_login = false", "autostart could not be changed completely, so it may be on or off; run `termp status`"}},
 		{"a file in the place of a folder", "linux", false, true, func(t *testing.T, env *matrixEnv) {
 			matrixLinux(nil, "", true)(t, env)
 			matrixFile(t, filepath.Join(env.home, ".config"), nil)

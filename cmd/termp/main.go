@@ -714,9 +714,10 @@ func setupLeavesFailedStep(state, live service.State, err error, removing bool) 
 		unchanged = begins("schtasks create failed") || begins("schtasks end failed")
 		refused = unchanged || begins("schtasks delete failed")
 	case removing:
-		// After any other answer than these, `systemctl disable --now` may have done a part.
+		// After any other answer than these, `systemctl disable --now` may have done a part. Without systemd
+		// as init it removes the enablement link and prints so first, and only then misses the bus.
 		unchanged = state.Installed && (begins("launchctl ") || errors.Is(err, exec.ErrNotFound) ||
-			strings.Contains(err.Error(), "Failed to connect to "))
+			strings.Contains(err.Error(), ": Failed to connect to "))
 	case begins("cannot replace launch agent before unloading the existing job"):
 		// Without a login session launchctl refuses this, but says for sure that no job is loaded.
 		refused, unchanged = !serviceWillRelaunch(live), true

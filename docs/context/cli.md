@@ -272,13 +272,23 @@ bus, no `systemctl`, `launchctl` refusing every call); when launchd refuses to u
 and no job is loaded (no login session, as over ssh); when `schtasks` refuses `/Create`, `/End` or
 `/Delete` (its texts are localized, so a denied call cannot be told from another refusal); and when an
 install cannot use the definition's path: its folder is not there after the failure, as with a link that
-leads nowhere or a file in the way. "autostart could not be checked, so it was left as it is" is said
-only for an error that proves it: `disable` could not connect, `daemon-reload` failed and the unit was put
-back, or `launchctl` refused to unload. The service layer has no typed answer for that, so the start of its
-error text decides, and an unknown text gives the careful message. That one, for a change that began
-(`SetupSkipAutostartError.Unfinished`, "not finished" on the screen), says that autostart may be on or off
-and names `termp status`, which needs no service manager. Without a definition an install that failed says
-"start at login was not set up", which does not say that no job runs.
+leads nowhere or a file in the way. "autostart could not be checked, so it was left as it is" is
+said only for an error that proves it: `disable` could not connect and printed nothing before that,
+`daemon-reload` failed and the unit was put back, or `launchctl` refused to unload. The service
+layer has no typed answer for that, so its error text decides. An unknown text gives the careful
+message while the live state is unknown; when it is known, an unknown text is a failed setup with
+the config restored, on every OS. The careful message, for a change that began
+(`SetupSkipAutostartError.Unfinished`, "not finished" on the screen), says that autostart may be on
+or off and names `termp status`, which needs no service manager. What `systemctl --user` does to an
+enabled unit without a user bus was measured on GitHub's runner and in containers. With systemd as
+init (259) every call, `disable --now` included, prints "Failed to connect to user scope bus ..."
+and changes nothing. Where systemd is not init, `disable --now` works on the files: 249 and 255
+print "Removed .../default.target.wants/termp.service." and then "Failed to connect to bus", exit 1;
+257 removes the link and exits 1 with "--now cannot be used when systemd is not running"; 262
+removes it and exits 0. So start at login is off there although the step failed, and setup says "may
+be on or off". `daemon-reload` failed and changed nothing in all of them, so an install stops there.
+Without a definition an install that failed says "start at login was not set up", which does not say
+that no job runs.
 The saved `start_at_login` is always the user's choice, as in #664 and #830; where it differs from what
 is installed, the warning says so. `start_at_login` is read by setup alone, so nothing later acts on the
 saved value.
