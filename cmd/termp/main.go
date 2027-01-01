@@ -1015,36 +1015,47 @@ fi
 		b.WriteString("# termp fish completion.\n")
 		b.WriteString("# Enable in the current session: termp completion fish | source\n")
 		b.WriteString("# Or install permanently: termp completion fish > ~/.config/fish/completions/termp.fish\n")
-		b.WriteString("complete -c termp -f\n")
-		commandCondition := "not __fish_seen_subcommand_from " + commands
+		b.WriteString(`# True when a word before the cursor is one of the arguments. The helper that fish 4.0.0 to
+# 4.0.2 ships for this also matches the end of a word: install in uninstall.
+function __termp_seen
+    set -l words (commandline -pxc 2>/dev/null; or commandline -poc) # fish 3 has no -x
+    set -e words[1]
+    for word in $words
+        contains -- $word $argv; and return
+    end
+    return 1
+end
+complete -c termp -f
+`)
+		commandCondition := "not __termp_seen " + commands
 		b.WriteString(fmt.Sprintf("complete -c termp -n '%s' -s v -l verbose -d 'enable verbose logging'\n", commandCondition))
 		b.WriteString(fmt.Sprintf("complete -c termp -n '%s' -l version -d 'print version information'\n", commandCondition))
 		b.WriteString(fmt.Sprintf("complete -c termp -n '%s' -s h -l help -d 'show help'\n", commandCondition))
 		for _, command := range strings.Fields(commands) {
 			b.WriteString(fmt.Sprintf("complete -c termp -n '%s' -a %s\n", commandCondition, command))
 		}
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from config; and not __fish_seen_subcommand_from init' -a init\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from init' -l force -d 'overwrite an existing config'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish' -a 'bash zsh fish'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish uninstall' -a uninstall\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from autostart; and not __fish_seen_subcommand_from enable disable status install uninstall' -a 'enable disable status install uninstall'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from autostart; and __fish_seen_subcommand_from install' -l force -d 'install even when the executable path is unstable'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from autostart; and __fish_seen_subcommand_from status' -s v -l verbose -d 'enable verbose logging'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from install' -l force -d 'install even when the executable path is unstable'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from completion' -l all -d 'remove all termp-created data'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from completion' -l yes -d 'skip full-uninstall confirmation'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from completion' -l force -d 'remove another installation task'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from watch' -l once -d 'render one preview snapshot and exit'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from start' -s f -l foreground -d 'keep the daemon attached to the terminal'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from start' -s d -l detach -d 'start the daemon in the background (default)'\n")
+		b.WriteString("complete -c termp -n '__termp_seen config; and not __termp_seen init' -a init\n")
+		b.WriteString("complete -c termp -n '__termp_seen config; and __termp_seen init' -l force -d 'overwrite an existing config'\n")
+		b.WriteString("complete -c termp -n '__termp_seen completion; and not __termp_seen bash zsh fish' -a 'bash zsh fish'\n")
+		b.WriteString("complete -c termp -n '__termp_seen completion; and not __termp_seen bash zsh fish uninstall' -a uninstall\n")
+		b.WriteString("complete -c termp -n '__termp_seen autostart; and not __termp_seen enable disable status install uninstall' -a 'enable disable status install uninstall'\n")
+		b.WriteString("complete -c termp -n '__termp_seen autostart; and __termp_seen install' -l force -d 'install even when the executable path is unstable'\n")
+		b.WriteString("complete -c termp -n '__termp_seen autostart; and __termp_seen status' -s v -l verbose -d 'enable verbose logging'\n")
+		b.WriteString("complete -c termp -n '__termp_seen install' -l force -d 'install even when the executable path is unstable'\n")
+		b.WriteString("complete -c termp -n '__termp_seen uninstall; and not __termp_seen completion' -l all -d 'remove all termp-created data'\n")
+		b.WriteString("complete -c termp -n '__termp_seen uninstall; and not __termp_seen completion' -l yes -d 'skip full-uninstall confirmation'\n")
+		b.WriteString("complete -c termp -n '__termp_seen uninstall; and not __termp_seen completion' -l force -d 'remove another installation task'\n")
+		b.WriteString("complete -c termp -n '__termp_seen watch' -l once -d 'render one preview snapshot and exit'\n")
+		b.WriteString("complete -c termp -n '__termp_seen start' -s f -l foreground -d 'keep the daemon attached to the terminal'\n")
+		b.WriteString("complete -c termp -n '__termp_seen start' -s d -l detach -d 'start the daemon in the background (default)'\n")
 		if connectSupported {
-			b.WriteString("complete -c termp -n '__fish_seen_subcommand_from connect' -l force -d 'reconnect even when already connected'\n")
-			b.WriteString("complete -c termp -n '__fish_seen_subcommand_from connect' -s v -l verbose -d 'enable verbose logging'\n")
+			b.WriteString("complete -c termp -n '__termp_seen connect' -l force -d 'reconnect even when already connected'\n")
+			b.WriteString("complete -c termp -n '__termp_seen connect' -s v -l verbose -d 'enable verbose logging'\n")
 		}
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from start stop status settings watch version update setup' -s v -l verbose -d 'enable verbose logging'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish' -s v -l verbose -d 'enable verbose logging'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from init' -s v -l verbose -d 'enable verbose logging'\n")
-		b.WriteString("complete -c termp -n '__fish_seen_subcommand_from " + commands + "' -s h -l help -d 'show help'\n")
+		b.WriteString("complete -c termp -n '__termp_seen start stop status settings watch version update setup' -s v -l verbose -d 'enable verbose logging'\n")
+		b.WriteString("complete -c termp -n '__termp_seen completion; and not __termp_seen bash zsh fish' -s v -l verbose -d 'enable verbose logging'\n")
+		b.WriteString("complete -c termp -n '__termp_seen config; and __termp_seen init' -s v -l verbose -d 'enable verbose logging'\n")
+		b.WriteString("complete -c termp -n '__termp_seen " + commands + "' -s h -l help -d 'show help'\n")
 		return b.String(), nil
 	default:
 		return "", fmt.Errorf("unsupported shell %q (want bash, zsh, or fish)", shell)
