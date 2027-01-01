@@ -3,8 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,10 +21,17 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/polter-dev/discord_terminal_presence/internal/config"
 	"github.com/polter-dev/discord_terminal_presence/internal/tui"
 )
 
-const hideCodex = "enabled = true\n[tools.codex-cli]\nenabled = false\n"
+const (
+	hideCodex = "enabled = true\n[tools.codex-cli]\nenabled = false\n"
+
+	// The banners of the preview.
+	loadFailed    = "config load failed"
+	watchDisabled = "config watch disabled"
+)
 
 // liveWatch is the real live preview, without a terminal, on a machine that runs Claude Code
 // and Codex.
@@ -76,12 +88,11 @@ func startLiveWatch(t *testing.T, configPath string, retryInterval time.Duration
 	return w
 }
 
-// wait returns once the card names tool ("" is the empty card) and the load failure banner is
-// there or not. The view is seen at the next message, at the latest the tick a second later.
-func (w *liveWatch) wait(t *testing.T, when, tool string, banner bool) {
+// wait returns once the card names tool ("" is the empty card) and banner is the one there ("" is
+// none). The view is seen at the next message, at the latest the tick a second later.
+func (w *liveWatch) wait(t *testing.T, when, tool, banner string) {
 	t.Helper()
-	var name string
-	var bannerShown bool
+	var name, bannerShown string
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		w.mu.Lock()
 		shown := w.shown
@@ -91,12 +102,17 @@ func (w *liveWatch) wait(t *testing.T, when, tool string, banner bool) {
 			name = activity.Name
 		}
 		view := shown.View()
-		bannerShown = strings.Contains(view, "config load failed")
+		bannerShown = ""
+		for _, text := range []string{loadFailed, watchDisabled} {
+			if strings.Contains(view, text) {
+				bannerShown += text
+			}
+		}
 		if strings.Contains(view, "termp watch") && name == tool && bannerShown == banner {
 			return
 		}
 	}
-	t.Fatalf("%s: the card shows %q (banner %t), want %q (banner %t)", when, name, bannerShown, tool, banner)
+	t.Fatalf("%s: the card shows %q (banner %q), want %q (banner %q)", when, name, bannerShown, tool, banner)
 }
 
 // goroutinesIn counts the goroutines with function in their stack. It reads the profile, which
@@ -139,26 +155,30 @@ func mustDo(t *testing.T, errs ...error) {
 // The preview follows the config once its folder is repaired, as the daemon does (#1066).
 func TestWatchRecoversOnceConfigFolderIsRepaired(t *testing.T) {
 	const parentMode, folderMode = 0o755, 0o755
+	fileTool, fileBanner := "", loadFailed
+	if runtime.GOOS == "windows" { // takes the config for a missing one
+		fileTool, fileBanner = "Codex CLI", watchDisabled
+	}
 	tests := []struct {
 		name   string
 		modes  bool // the shape needs folder modes that close a folder
 		breaks func(t *testing.T, parent, dir, path string)
 		tool   string // on the card before the repair
-		banner bool
+		banner string
 		repair func(t *testing.T, parent, dir, path string)
 	}{
 		{"folder 0000", true, func(t *testing.T, _, dir, path string) {
 			mustDo(t, os.Mkdir(dir, folderMode))
 			writeWatchConfig(t, path, hideCodex)
 			mustDo(t, os.Chmod(dir, 0))
-		}, "", true, func(t *testing.T, _, dir, _ string) {
+		}, "", loadFailed, func(t *testing.T, _, dir, _ string) {
 			mustDo(t, os.Chmod(dir, folderMode))
 		}},
 		{"folder 0300, edited while closed", true, func(t *testing.T, _, dir, path string) {
 			mustDo(t, os.Mkdir(dir, folderMode))
 			writeWatchConfig(t, path, "enabled = true\n")
 			mustDo(t, os.Chmod(dir, 0o300))
-		}, "Codex CLI", false, func(t *testing.T, _, dir, path string) {
+		}, "Codex CLI", watchDisabled, func(t *testing.T, _, dir, path string) {
 			writeWatchConfig(t, path, hideCodex)
 			mustDo(t, os.Chmod(dir, folderMode))
 		}},
@@ -166,22 +186,27 @@ func TestWatchRecoversOnceConfigFolderIsRepaired(t *testing.T) {
 			mustDo(t, os.Mkdir(dir, folderMode))
 			writeWatchConfig(t, path, hideCodex)
 			mustDo(t, os.Chmod(parent, 0))
-		}, "", true, func(t *testing.T, parent, _, _ string) {
+		}, "", loadFailed, func(t *testing.T, parent, _, _ string) {
 			mustDo(t, os.Chmod(parent, parentMode))
 		}},
 		{"parent 0500, no folder", true, func(t *testing.T, parent, _, _ string) {
 			mustDo(t, os.Chmod(parent, 0o500))
-		}, "Codex CLI", false, func(t *testing.T, parent, dir, path string) {
+		}, "Codex CLI", watchDisabled, func(t *testing.T, parent, dir, path string) {
 			mustDo(t, os.Chmod(parent, parentMode), os.MkdirAll(dir, folderMode))
 			writeWatchConfig(t, path, hideCodex)
 		}},
 		{"file in place of the folder", false, func(t *testing.T, _, dir, _ string) {
 			writeWatchConfig(t, dir, "not a folder")
-		}, map[bool]string{true: "Codex CLI"}[runtime.GOOS == "windows"], runtime.GOOS != "windows", // Windows takes the config for a missing one.
-			func(t *testing.T, _, dir, path string) {
-				mustDo(t, os.Remove(dir), os.MkdirAll(dir, folderMode))
-				writeWatchConfig(t, path, hideCodex)
-			}},
+		}, fileTool, fileBanner, func(t *testing.T, _, dir, path string) {
+			mustDo(t, os.Remove(dir), os.MkdirAll(dir, folderMode))
+			writeWatchConfig(t, path, hideCodex)
+		}},
+		// Nothing but the retry makes the preview load the defaults (#1093).
+		{"file in place of the folder, no config after", false, func(t *testing.T, _, dir, _ string) {
+			writeWatchConfig(t, dir, "not a folder")
+		}, fileTool, fileBanner, func(t *testing.T, _, dir, _ string) {
+			mustDo(t, os.Remove(dir), os.MkdirAll(dir, folderMode))
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -201,9 +226,13 @@ func TestWatchRecoversOnceConfigFolderIsRepaired(t *testing.T) {
 			w := startLiveWatch(t, path, 20*time.Millisecond)
 			w.wait(t, "before the repair", tt.tool, tt.banner)
 			tt.repair(t, parent, dir, path)
-			w.wait(t, "after the repair", "Claude Code", false)
+			repaired := "Claude Code"
+			if _, err := os.Stat(path); os.IsNotExist(err) {
+				repaired = "Codex CLI" // the defaults hide nothing
+			}
+			w.wait(t, "after the repair", repaired, "")
 			writeWatchConfig(t, path, "enabled = false\n")
-			w.wait(t, "after a later edit", "", false)
+			w.wait(t, "after a later edit", "", "")
 			w.quit()
 			// Printed before the view opens. Any later line would be written over the view.
 			if got := w.world.log(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "config watch disabled: ") {
@@ -235,7 +264,7 @@ func TestWatchFollowsUsableFolderFromTheStart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	writeWatchConfig(t, path, "enabled = true\n")
 	w := startLiveWatch(t, path, time.Hour)
-	w.wait(t, "at start", "Codex CLI", false)
+	w.wait(t, "at start", "Codex CLI", "")
 	if retryingConfigWatch() {
 		t.Error("the config watch is retried although the folder is usable")
 	}
@@ -246,9 +275,69 @@ func TestWatchFollowsUsableFolderFromTheStart(t *testing.T) {
 		t.Errorf("%d reloads before any edit, want 0", reloads)
 	}
 	writeWatchConfig(t, path, hideCodex)
-	w.wait(t, "after an edit", "Claude Code", false)
+	w.wait(t, "after an edit", "Claude Code", "")
 	w.quit()
 	if got := w.world.log(); got != "" {
 		t.Errorf("log = %q, want nothing", got)
+	}
+}
+
+func TestWatchOnceDoesNotRetry(t *testing.T) {
+	withTermpConfigHome(t)
+	dir := filepath.Dir(config.DefaultPath())
+	mustDo(t, os.MkdirAll(filepath.Dir(dir), 0o700))
+	writeWatchConfig(t, dir, "not a folder")
+	if _, err := captureStdout(t, func() error { return watch([]string{"--once"}) }); err != nil {
+		t.Fatal(err)
+	}
+	// A new goroutine is not seen as retryConfigWatch until it runs.
+	for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if retryingConfigWatch() {
+			t.Fatal("the config watch is retried after watch --once returned")
+		}
+	}
+}
+
+// The daemon logs the repair and shows presence again, without waiting for a config file (#1093).
+func TestDaemonRecoversOnceConfigFolderIsRepaired(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "termp")
+	path := filepath.Join(dir, "config.toml")
+	writeWatchConfig(t, dir, "not a folder")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	manager, _, _ := newWatchedConfigManager(path, func(manager *config.Manager) {
+		startConfigWatchWithRetry(ctx, manager, path, 20*time.Millisecond)
+	})
+	world := &fakeDaemonWorld{}
+	world.startTool(1, "claude")
+	startRunLoopWith(t, world, manager, nil)
+
+	mustDo(t, os.Remove(dir), os.Mkdir(dir, 0o755))
+	eventually(t, "the log line about the repair", func() bool { return strings.Contains(world.log(), "config watch recovered") })
+	eventually(t, "presence", func() bool { _, published := world.counts(); return published > 0 })
+}
+
+// No test can run start, which is the daemon, or watch without a terminal, so this reads which
+// interval they pass: the ticker of the retry panics on 0.
+func TestConfigWatchRetryInterval(t *testing.T) {
+	if configWatchRetryInterval <= 0 {
+		t.Errorf("configWatchRetryInterval = %v, want more than 0", configWatchRetryInterval)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passed := map[string]string{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok {
+			if name := types.ExprString(call.Fun); name == "watchLive" || name == "startConfigWatchWithRetry" {
+				passed[name] += types.ExprString(call.Args[3])
+			}
+		}
+		return true
+	})
+	want := map[string]string{"watchLive": "configWatchRetryInterval", "startConfigWatchWithRetry": "configWatchRetryInterval"}
+	if !maps.Equal(passed, want) {
+		t.Errorf("intervals passed = %v, want %v", passed, want)
 	}
 }

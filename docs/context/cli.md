@@ -1581,12 +1581,24 @@ Since #1066 the live `termp watch` uses the same first attempt and the same retr
 within the same 30 s. Before, it tried once: the "until the config is valid" banner stayed,
 or, with no banner, a tool that the config hides. The first failure is logged before the
 full-screen view opens. The recovery is not logged there, because the line would be written
-over the view: the banner goes away and the card changes instead. Remaining limit: while the
-watch cannot start, the view says so only when the config could not be loaded either; with a
-readable config or defaults (folder mode 0300, no folder and a parent that is not writable)
-it shows no warning. `watchLive` is `watch` after the terminal check, so that
-`watch_recover_test.go` runs the real preview. The shapes that need folder modes do not run on
-Windows; a file in place of the folder, the exit and the usable folder run on all OSes.
+over the view: the banner goes away and the card changes instead. `watchLive` is `watch` after
+the terminal check, so that `watch_recover_test.go` runs the real preview. The shapes that need
+folder modes do not run on Windows; the others run on all OSes.
+
+Since #1093 the view also says that the config is not followed when the config itself loads, or
+is missing (folder mode 0300, no folder and a parent that is not writable, and on Windows a file
+in place of the folder): `configWatchDisabledWarning` in the same banner. It gives way to any
+other warning, for example "config load failed". A successful load normally removes the banner,
+but one also happens without a watch: the loosening guard loads a missing config again after 3 s.
+So `watchLive` keeps `watching`, which the retry sets before its reload, and puts the warning back
+until then. If that reload is held by the loosening guard, the banner goes up to 3 s later.
+
+The retry must reload also when the repaired folder holds no config: no event and no check finds
+a missing file, so without it the daemon stays without presence and the preview keeps its banner.
+`TestDaemonRecoversOnceConfigFolderIsRepaired` covers that and the `config watch recovered` line;
+for that `startConfigWatchWithRetry` takes the interval. Remaining gap: no test runs `start` as
+the daemon, or `watch` past its terminal check. `TestConfigWatchRetryInterval` reads in `main.go`
+which interval the two pass (0 makes the ticker panic), but does not run the calls.
 
 Detached daemons and the macOS launchd foreground daemon own their log file through the
 same dependency-free rotating writer with a 1 MiB threshold and three retained

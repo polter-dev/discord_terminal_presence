@@ -121,6 +121,17 @@ func (w *fakeDaemonWorld) shownSince(n int) []string {
 // stop shuts the loop down and gives back its verbose log.
 func startRunLoop(t *testing.T, world *fakeDaemonWorld, configText string, restart *updateRestart) (*config.Manager, string, func() string) {
 	t.Helper()
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(configPath, []byte(configText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := config.NewManagerPath(configPath)
+	return manager, configPath, startRunLoopWith(t, world, manager, restart)
+}
+
+// startRunLoopWith is startRunLoop for a manager that the test made.
+func startRunLoopWith(t *testing.T, world *fakeDaemonWorld, manager *config.Manager, restart *updateRestart) func() string {
+	t.Helper()
 	// Not t.TempDir: the discord.json publisher can write once more after run returns.
 	state, err := os.MkdirTemp(os.Getenv("TERMP_TEST_ROOT"), "state")
 	if err != nil {
@@ -128,10 +139,6 @@ func startRunLoop(t *testing.T, world *fakeDaemonWorld, configText string, resta
 	}
 	t.Setenv("XDG_STATE_HOME", state)
 	t.Setenv("LOCALAPPDATA", state)
-	configPath := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(configPath, []byte(configText), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	history := usagepkg.New()
 	history.Record("htop", time.Now().Add(-time.Hour))
 	if err := usagepkg.Save(usagepkg.StatePath(), history); err != nil {
@@ -149,7 +156,6 @@ func startRunLoop(t *testing.T, world *fakeDaemonWorld, configText string, resta
 	verbose = true
 	log.SetOutput(world)
 
-	manager := config.NewManagerPath(configPath)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, manager, newDaemonControl(), restart) }()
@@ -164,7 +170,7 @@ func startRunLoop(t *testing.T, world *fakeDaemonWorld, configText string, resta
 		return world.log()
 	})
 	t.Cleanup(func() { stop() })
-	return manager, configPath, stop
+	return stop
 }
 
 func reloadConfig(t *testing.T, manager *config.Manager, path, text string) {

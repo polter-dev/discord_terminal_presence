@@ -28,7 +28,7 @@ func TestStartupUpdateCheckOptOutAppliesDuringHorizon(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	manager, _, err := newWatchedConfigManager(configPath, func(m *config.Manager) {
-		startConfigWatchWithRetry(ctx, m, configPath)
+		startConfigWatchWithRetry(ctx, m, configPath, configWatchRetryInterval)
 	})
 	if err != nil {
 		t.Fatalf("startup config error = %v", err)
@@ -51,7 +51,7 @@ func TestStartupFallbackMessagesApplyDuringHorizon(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	manager, _, err := newWatchedConfigManager(configPath, func(m *config.Manager) {
-		startConfigWatchWithRetry(ctx, m, configPath)
+		startConfigWatchWithRetry(ctx, m, configPath, configWatchRetryInterval)
 	})
 	if err != nil {
 		t.Fatalf("startup config error = %v", err)
