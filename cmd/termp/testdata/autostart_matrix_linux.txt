@@ -646,10 +646,10 @@ stop
     stopped (pid 1234) / (accepts a relaunch by autostart: false)
     calls: is-enabled, is-active; definition: unchanged
 autostart install
-    error: mkdir HOME/.config: file exists
+    error: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: is-enabled, is-active; definition: unchanged
 autostart install --force
-    error: mkdir HOME/.config: file exists
+    error: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: is-enabled, is-active; definition: unchanged
 autostart uninstall
     autostart not installed (nothing to remove)
@@ -670,10 +670,10 @@ setup, start at login on -> off
     Autostart: already disabled / config: saved with start_at_login = false
     calls: is-enabled, is-active; definition: unchanged
 setup, start at login off -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/.config: file exists
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
 setup, start at login on -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/.config: file exists
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
 uninstall --all
     Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.
@@ -690,10 +690,10 @@ stop
     stopped (pid 1234) / (accepts a relaunch by autostart: false)
     calls: is-enabled, is-active; definition: unchanged
 autostart install
-    error: mkdir HOME/.config: file exists
+    error: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: is-enabled, is-active; definition: unchanged
 autostart install --force
-    error: mkdir HOME/.config: file exists
+    error: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: is-enabled, is-active; definition: unchanged
 autostart uninstall
     autostart not installed (nothing to remove)
@@ -714,10 +714,10 @@ setup, start at login on -> off
     Autostart: already disabled / config: saved with start_at_login = false
     calls: is-enabled, is-active; definition: unchanged
 setup, start at login off -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/.config: file exists
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
 setup, start at login on -> on
-    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: mkdir HOME/.config: file exists
+    Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: start at login was not set up: HOME/.config is a link that leads nowhere; remove it, or restore what it points to, to set autostart up
     calls: is-enabled, is-active, is-enabled, is-active, is-enabled, is-active; definition: unchanged
 uninstall --all
     Stopped daemon (pid 4242). / autostart not installed (nothing to remove) / Removed config: HOME/config/termp / All termp-created data was removed. The binary is still installed.

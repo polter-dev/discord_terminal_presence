@@ -466,7 +466,9 @@ read-only `launchctl print`), but an install would fail, so they print "autostar
 installed: <path> is not a folder; move or remove it to set autostart up" instead of the advice to
 run it; `disable` adds "(nothing to disable)" (#913, `autostart_blocked_path_test.go`). For a link on
 the path that leads nowhere they say "<link> is a link that leads nowhere; remove it, or restore what
-it points to, to set autostart up" (#1061; `service.md` says which link). For a loaded
+it points to, to set autostart up" (#1061; `service.md` says which link). `autostart install`, with
+and without `--force`, fails with the same sentence alone, and setup quotes it after "start at login
+was not set up: " or, with the job loaded, "autostart was left as it is: " (#1089). For a loaded
 launchd job the same sentence replaces the install half of the advice, and `enable` still names
 `termp autostart uninstall`, which works there.
 Permission errors, link loops and every other failure still end in exit 1.

@@ -52,11 +52,11 @@ func (s darwinService) install(exe string, launch, force bool) (State, error) {
 		return State{Supported: true}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return State{Supported: true, Path: path}, err
+		return State{Supported: true, Path: path}, nameBlocker(path, err)
 	}
 	previous, err := snapshotDefinition(path)
 	if err != nil {
-		return State{Supported: true, Path: path}, fmt.Errorf("snapshot launch agent definition: %w", err)
+		return State{Supported: true, Path: path}, nameBlocker(path, fmt.Errorf("snapshot launch agent definition: %w", err))
 	}
 	replacesOrphan := launch && !previous.exists && s.orphanState(context.Background()) == "true"
 	if replacesOrphan {

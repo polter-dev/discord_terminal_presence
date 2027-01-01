@@ -175,6 +175,27 @@ func blockedBy(path string) string {
 	return ""
 }
 
+// blockedError says what blocks the definition's path, in the words of blockedBy. The file error
+// that caused it stays in the chain.
+type blockedError struct {
+	blocked string
+	cause   error
+}
+
+func (e blockedError) Error() string { return e.blocked }
+func (e blockedError) Unwrap() error { return e.cause }
+
+// nameBlocker is err, from an install at path, or what blocks path when that is known (#1089). Like
+// enable and disable it asks blockedBy only for a missing definition: a link loop is no broken link.
+func nameBlocker(path string, err error) error {
+	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, syscall.ENOTDIR) {
+		if blocked := blockedBy(path); blocked != "" {
+			return blockedError{blocked, err}
+		}
+	}
+	return err
+}
+
 // exists reports whether something is at path, even a link that leads nowhere.
 func exists(path string) bool {
 	_, err := os.Lstat(path)

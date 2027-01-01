@@ -225,7 +225,11 @@ text is "<link> is a link that leads nowhere; remove it, or restore what it poin
 autostart up" (#1061). It names the link on the definition's path, the first broken one from the home
 folder down, never its target; a link to a real folder is a folder. In the definition's own place only
 a link through a regular file is named, because an install replaces a dangling one. For a missing
-definition `Message` holds no such text. A permission error is refused earlier (#923, above); every
+definition `Message` holds no such text. `Install`, forced or not, fails with the same sentence where
+it used to print the raw `mkdir` or `snapshot ... definition` error (`nameBlocker`, #1089); the file
+error stays in the chain (`blockedError`), and a link loop still gives the raw error (#1084). Windows
+has no such case: its install creates no folder, only a temporary file for the task XML. A permission error is refused
+earlier (#923, above); every
 other `os.Stat` error is still returned. The
 macOS `status()` marks a loaded job below a blocked path as `Orphaned`, like one whose plist is
 missing, so `termp status`, `termp stop` and setup treat both the same (#1055). Its message then names

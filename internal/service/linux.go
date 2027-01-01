@@ -54,11 +54,11 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return State{Supported: true, Path: path}, err
+		return State{Supported: true, Path: path}, nameBlocker(path, err)
 	}
 	previous, err := snapshotDefinition(path)
 	if err != nil {
-		return State{Supported: true, Path: path}, fmt.Errorf("snapshot systemd unit definition: %w", err)
+		return State{Supported: true, Path: path}, nameBlocker(path, fmt.Errorf("snapshot systemd unit definition: %w", err))
 	}
 	if err := replaceDefinition(path, unit, previous); err != nil {
 		return State{Supported: true, Path: path}, err
