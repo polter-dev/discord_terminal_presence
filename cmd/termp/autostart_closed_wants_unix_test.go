@@ -173,7 +173,7 @@ func TestUninstallRefusesWhileEnablementLinkCannotBeRemoved(t *testing.T) {
 	}
 }
 
-// #1094: a read-only folder that holds nothing a removal would touch refuses nothing.
+// #1094, #1120: a read-only folder that holds nothing a removal or `disable` would touch refuses nothing.
 func TestReadOnlyWantsFolderThatIsNoObstacle(t *testing.T) {
 	own, foreign := matrixLinux(matrixUnit("", ""), "", true), matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", true)
 	with := func(build func(*testing.T, *matrixEnv), create func(path string) error) func(*testing.T, *matrixEnv) {
@@ -200,7 +200,7 @@ func TestReadOnlyWantsFolderThatIsNoObstacle(t *testing.T) {
 		"own, folder is a link":  outside(enabledIn(own, "default.target.wants")), // systemd never removes that link
 		"own, enabled elsewhere": with(enabledIn(own, "z.wants"), nothing),
 	} {
-		for _, command := range removingCommands {
+		for _, command := range append([]string{"autostart disable"}, removingCommands...) {
 			t.Run(name+"/"+command, func(t *testing.T) {
 				closed := func(t *testing.T, env *matrixEnv) {
 					build(t, env)
@@ -210,7 +210,12 @@ func TestReadOnlyWantsFolderThatIsNoObstacle(t *testing.T) {
 				if got != want {
 					t.Errorf("\n got: %+v\nwant: %+v", got, want)
 				}
-				if removed := want.definition == "removed"; removed != (strings.HasPrefix(name, "own") || commandNamed(t, command).forced) {
+				own := strings.HasPrefix(name, "own")
+				if command == "autostart disable" {
+					if disabled := want.changes == "disable --now"; disabled != own {
+						t.Errorf("service manager changes: %s", want.changes)
+					}
+				} else if removed := want.definition == "removed"; removed != (own || commandNamed(t, command).forced) {
 					t.Errorf("definition: %s", want.definition)
 				}
 			})
@@ -218,14 +223,46 @@ func TestReadOnlyWantsFolderThatIsNoObstacle(t *testing.T) {
 	}
 }
 
-// #1094: systemd refuses this `disable` before it stops anything, so termp must not stop the daemon either.
-func TestDisableWithReadOnlyWantsFolderStopsNothing(t *testing.T) {
-	env := newMatrixEnv(t, "linux", matrixState{build: enabledIn(matrixLinux(matrixUnit("", ""), "", true), "default.target.wants")})
-	closeFolder(t, wantsFolder("default.target.wants"))
-	stopDaemonAfterAutostart = func() (int, bool, error) { t.Error("the daemon was stopped"); return 0, false, nil }
-	want := "error: systemctl disable failed: exit status 1: Failed to disable unit: Access denied"
-	if text := runCell(t, env, "autostart disable"); text != want || len(unitLinks(t, env)) != 1 {
-		t.Errorf("\n got: %s\nwant: %s", text, want)
+// #1120: with a link in a folder the user cannot write to, systemd removed the links in the other
+// folders and then failed. Now nothing changes, and once each folder named is open it works.
+func TestDisableRefusesWhileEnablementLinkCannotBeRemoved(t *testing.T) {
+	for name, test := range map[string]struct{ folders, closed []string }{
+		"only one":        {[]string{"default.target.wants"}, []string{"default.target.wants"}},
+		"first of two":    {[]string{"a.wants", "default.target.wants"}, []string{"a.wants"}},
+		"second of two":   {[]string{"default.target.wants", "z.wants"}, []string{"z.wants"}},
+		"requires of two": {[]string{"default.target.wants", "a.requires"}, []string{"a.requires"}},
+		"both of two":     {[]string{"default.target.wants", "z.wants"}, []string{"default.target.wants", "z.wants"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newMatrixEnv(t, "linux", matrixState{build: enabledIn(matrixLinux(matrixUnit("", ""), "", true), test.folders...)})
+			stops := 0
+			stopDaemonAfterAutostart = func() (int, bool, error) { stops++; return 4242, true, nil }
+			for _, closed := range test.closed {
+				closeFolder(t, wantsFolder(closed))
+			}
+			definition, links := env.definition(), unitLinks(t, env)
+			for _, closed := range test.closed {
+				folder := "HOME/.config/systemd/user/" + closed
+				want := "error: autostart was not turned off; termp cannot remove the link that starts it at login (" + folder +
+					"/termp.service): it is in a folder you cannot write to (" + folder + "); make that folder writable first"
+				if text := runCell(t, env, "autostart disable"); text != want {
+					t.Errorf("\n got: %s\nwant: %s", text, want)
+				}
+				if changes := env.runner.summary(false); changes != "nothing" || stops != 0 {
+					t.Errorf("service manager changes: %s; daemon stops: %d; want none", changes, stops)
+				}
+				if after := unitLinks(t, env); env.definition() != definition || !slices.Equal(after, links) {
+					t.Errorf("definition %q is now %q; links %q are now %q", definition, env.definition(), links, after)
+				}
+				if err := os.Chmod(wantsFolder(closed), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			text := runCell(t, env, "autostart disable")
+			if left := unitLinks(t, env); strings.Contains(text, "error: ") || len(left) != 0 || env.definition() != definition || stops != 1 {
+				t.Errorf("after following the advice: %s; links: %q; definition: %q; daemon stops: %d", text, left, env.definition(), stops)
+			}
+		})
 	}
 }
 

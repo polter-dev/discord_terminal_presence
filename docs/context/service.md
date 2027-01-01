@@ -45,8 +45,8 @@ termp's own definition too (`removalRefusal`, #1056): it refuses, leaves the ser
 works once the text is followed. For a pipe this comes before the pipe is removed, so systemd is not
 asked about it. Before #1056 it turned the service off and then failed.
 On Linux the same question covers the links that enable the unit (`cannotDisable`, called from
-`cannotRemove`, #1094): with one in a `*.wants` or `*.requires` folder the user cannot write to, every
-uninstall refuses before any change with "termp cannot remove the link that starts it at login (<link>):
+`cannotRemove`, #1094): with one in a `*.wants` or `*.requires` folder the user can list but not write to,
+every uninstall refuses before any change with "termp cannot remove the link that starts it at login (<link>):
 it is in a folder you cannot write to (<folder>); make that folder writable first". It names the first
 such folder; where two are closed, the next run names the second. A read-only folder without such a link
 refuses nothing. Measured on systemd 249, 255 and 259 (run 53074458919), termp's own unit, `systemctl
@@ -55,9 +55,13 @@ on and the link stays, but the links in other, writable folders are already gone
 --all` had stopped the daemon by then. In a folder that is itself a LINK systemd does not remove the link,
 exits 0 and stops the daemon, whether the folder is writable or not. So for termp's own unit such a folder
 is not asked about, and the uninstall succeeds and leaves the dangling link, as before; for any other unit
-termp removes that link itself, so it is. `Disable` has no such check: see the limits.
-Limits: `autostart disable` still asks systemd, which refuses with the text above; with one closed folder
-nothing has changed then, but with a second, writable one its link is gone.
+termp removes that link itself, so it is. `Disable`, which acts on termp's own unit only (any other is
+refused before), asks the same just before its `systemctl` call (#1120): "autostart was not turned off;
+termp cannot remove the link ...", and nothing has changed. Before, systemd removed the links in the
+writable folders and then failed. These refusals have run only against a scripted `systemctl`, never
+against a real systemd. Setup ending off calls `Uninstall`, not `Disable`.
+Limits: where the closed folder cannot be listed either (mode 0000 or 0311) termp does not see the link, so
+nothing refuses in advance and every command acts as before #1094.
 Linux's immutable attribute needs an ioctl and is not read, and an append-only flag, an ACL
 that denies only deletion and a sticky folder are not seen, so the uninstall advice is wrong there.
 The removal then fails after the service is off, and the error says that (`removedTooLate`, and for an
