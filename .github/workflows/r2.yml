@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  pull_request:
+
+env:
+  T: ^TestCompletionOffersOnlyWordsTheCommandAccepts$
+
+jobs:
+  container:
+    name: Whole test in the container, main and new
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Run
+        run: |
+          printf 'FROM golang:1.24.13\nRUN apt-get update && apt-get install -y --no-install-recommends zsh fish procps\n' | docker build -q -t shells -
+          mkdir /tmp/trees
+          cp -r . /tmp/trees/new
+          git worktree add --detach /tmp/trees/main origin/main
+          docker run --rm shells sh -c 'fish --version; zsh --version; bash --version | head -1'
+          for tree in main new main new; do
+            echo "#### $tree, without the diagnostic"
+            docker run --rm -e TERMP_REQUIRE_SHELL="fish zsh" -v gocache:/root/.cache/go-build -v gomod:/go/pkg/mod -v /tmp/trees/$tree:/src -w /src shells \
+              go test ./cmd/termp -run "$T" -v -count=1 > /tmp/w.log 2>&1 || true
+            grep -aE '^( +)?--- |offers unexpected|fish: |error|Error' /tmp/w.log | cut -c1-300 | head -60
+          done
