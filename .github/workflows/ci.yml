@@ -5,12 +5,13 @@ on:
 
 jobs:
   test:
-    name: Loop of #1092 (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: Loop of 1092 (macos-latest, ${{ matrix.variant }})
+    runs-on: macos-latest
     timeout-minutes: 50
-    env:
-      TERMP_REQUIRE_SHELL: fish zsh
-      LIVE: bash_live_cursor_table
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -21,14 +22,14 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install fish and zsh
+      - name: Prepare
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish zsh
-          fish --version
-          zsh --version
+          if test ${{ matrix.variant }} = before; then
+            sed -i '' -e '/^# Ctrl-D ends the shell/d' -e '/^zpty -w -n tab .*x04/d' -e '/^while zpty -r tab out; do :; done$/d' cmd/termp/completion_cursor_test.go
+          fi
+          sed -n '/driveTerminal = /,/^`/p' cmd/termp/completion_cursor_test.go
           bash --version | head -1
-          nproc
+          sysctl -n hw.ncpu
           go test -c -o /tmp/warm ./cmd/termp
           cat > /tmp/summary.sh <<'EOF'
           for log in "$@"; do
@@ -45,65 +46,14 @@ jobs:
           done
           EOF
 
-      - name: Natural, no load
-        if: always()
+      - name: Natural on macOS, six at once
         run: |
-          go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$LIVE\$" -v -count=200 -timeout 30m > /tmp/natural.log 2>&1 || true
-          sh /tmp/summary.sh /tmp/natural.log
-          grep -aE 'RemoveAll cleanup|DIAG1092' /tmp/natural.log | grep -aA1 'RemoveAll cleanup' | head -20
-
-      - name: Natural, eight at once
-        if: always()
-        run: |
-          for i in 1 2 3 4 5 6 7 8; do
-            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$LIVE\$" -v -count=100 -timeout 30m > /tmp/load$i.log 2>&1 &
+          for i in 1 2 3; do
+            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^bash_live_cursor_table\$" -v -count=100 -timeout 40m > /tmp/table$i.log 2>&1 &
+            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^bash_errexit\$" -v -count=15 -timeout 40m > /tmp/errexit$i.log 2>&1 &
           done
           wait
-          cat /tmp/load?.log > /tmp/load.log
-          sh /tmp/summary.sh /tmp/load.log
-          grep -aE 'RemoveAll cleanup|DIAG1092' /tmp/load.log | grep -aA1 'RemoveAll cleanup' | head -20
-
-      - name: Natural, the other live shells, eight at once
-        if: always()
-        run: |
-          for shell in fish_live zsh_fpath_cursor_table zsh_source_cursor_table bash_errexit; do
-            count=100; test $shell = bash_errexit && count=10
-            for i in 1 2; do
-              go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$shell\$" -v -count=$count -timeout 30m > /tmp/other-$shell$i.log 2>&1 &
-            done
-          done
-          wait
-          for shell in fish_live zsh_fpath_cursor_table zsh_source_cursor_table bash_errexit; do
-            cat /tmp/other-$shell?.log > /tmp/$shell.log
-            sh /tmp/summary.sh /tmp/$shell.log
-          done
-
-      - name: Natural, fish watched after the cleanup
-        if: always()
-        env:
-          TERMP_DIAG1092: linger
-        run: |
-          for i in 1 2 3 4 5 6 7 8; do
-            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^fish_live\$" -v -count=50 -timeout 30m > /tmp/linger$i.log 2>&1 &
-          done
-          wait
-          cat /tmp/linger?.log > /tmp/linger.log
-          sh /tmp/summary.sh /tmp/linger.log
-
-      - name: Settled, every live shell
-        if: always()
-        env:
-          TERMP_DIAG1092: settle
-        run: |
-          for shell in bash_live_cursor_table bash_live_every_cursor bash_errexit zsh_fpath_cursor_table zsh_source_cursor_table zsh_fpath_every_cursor fish_live zsh_fpath; do
-            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$shell\$" -v -count=5 -timeout 30m > /tmp/settle-$shell.log 2>&1 || true
-            sh /tmp/summary.sh /tmp/settle-$shell.log
-          done
-          go test ./cmd/termp -run '^TestZshCompletesOnFirstTab$' -v -count=10 -timeout 30m > /tmp/settle-first-tab.log 2>&1 || true
-          sh /tmp/summary.sh /tmp/settle-first-tab.log
-
-      - name: Every failure line
-        if: always()
-        run: |
-          grep -aE '^ *--- FAIL|^panic' /tmp/*.log | LC_ALL=C tr -d '\000-\010\013-\037\177' | sort | uniq -c | head -60
-          ! grep -aq 'RemoveAll cleanup' /tmp/*.log
+          cat /tmp/table?.log > /tmp/table.log
+          cat /tmp/errexit?.log > /tmp/errexit.log
+          sh /tmp/summary.sh /tmp/table.log /tmp/errexit.log
+          grep -aE '^ *--- FAIL: [^ ]+/' /tmp/table.log /tmp/errexit.log | sed 's/ (.*//' | sort | uniq -c
