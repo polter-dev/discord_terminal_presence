@@ -314,11 +314,11 @@ func TestQuitToolIsReleased(t *testing.T) {
 	})
 }
 
-// writeWithoutSpacing lets the writer write at once, as when the last accepted
-// write is more than 15 s old.
-func writeWithoutSpacing(t *testing.T) {
+// writeSpacing replaces the 15 s between two writes. With 0 the writer writes at
+// once, as when the last accepted write is more than 15 s old.
+func writeSpacing(t *testing.T, interval time.Duration) {
 	old := daemonWriterOptions
-	daemonWriterOptions = []presence.WriterOption{presence.WithMinWriteInterval(0)}
+	daemonWriterOptions = []presence.WriterOption{presence.WithMinWriteInterval(interval)}
 	t.Cleanup(func() { daemonWriterOptions = old })
 }
 
@@ -336,8 +336,8 @@ image_key = "acme"
 
 // TestReloadShowsAllowedToolAfterRefusedWrite: Discord refuses the write of
 // Acme, so it still shows Codex CLI, which a reload forbade during that write.
-// A display-only reload then clears Codex CLI. It scans nothing, so it must
-// also show Acme itself (#1048).
+// A display-only reload then replaces Codex CLI. It scans nothing, so it must
+// also show Acme itself, and presence must not end empty (#1048).
 func TestReloadShowsAllowedToolAfterRefusedWrite(t *testing.T) {
 	const on = `enabled = true
 scan_interval = "1h"
@@ -347,12 +347,18 @@ collection = false
 small_image = false
 ` + acmeTool
 	const codexOff = on + "[tools.codex-cli]\nenabled = false\n"
-	writeWithoutSpacing(t)
-	writing, refused := make(chan struct{}), make(chan struct{})
+	// Holds back the first write of Acme, so that the loop has seen Codex CLI shown.
+	writeSpacing(t, 300*time.Millisecond)
+	writing, refused, applied := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	refuse := sync.OnceFunc(func() { close(refused) })
+	accept := sync.OnceFunc(func() { close(applied) })
 	var writes atomic.Int32
 	world := &fakeDaemonWorld{gate: make(chan struct{}), answer: func(activity presence.Activity) error {
-		if activity.Name != "Acme" || writes.Add(1) > 1 {
+		if activity.Name != "Acme" {
+			return nil
+		}
+		if writes.Add(1) > 1 {
+			<-applied
 			return nil
 		}
 		close(writing)
@@ -362,7 +368,7 @@ small_image = false
 	finishScans := sync.OnceFunc(func() { close(world.gate) })
 	world.startTool(101, "codex")
 	manager, configPath, stop := startRunLoop(t, world, strings.Replace(on, "true", "false", 1), nil)
-	t.Cleanup(func() { refuse(); finishScans() }) // the loop waits for both to stop
+	t.Cleanup(func() { refuse(); accept(); finishScans() }) // the loop waits for these to stop
 	reloadConfig(t, manager, configPath, on)
 	world.gate <- struct{}{}
 	eventually(t, "Codex CLI", func() bool { return slices.Equal(world.shownSince(0), []string{"Codex CLI"}) })
@@ -381,8 +387,17 @@ small_image = false
 		t.Fatalf("precondition: Discord showed %q, want only Codex CLI", got)
 	}
 
+	start := len(world.log())
 	reloadConfig(t, manager, configPath, strings.Replace(codexOff, "[display]", "[display]\nelapsed_timer = false", 1))
-	eventually(t, "the clear and then Acme", func() bool { return slices.Equal(world.shownSince(1), []string{"", "Acme"}) })
+	eventually(t, "the display-only reload", func() bool { return strings.Contains(world.log()[start:], "config reloaded") })
+	// The writer has all this reload hands over. It logs no push that a later clear
+	// or activity supersedes, so after this line nothing changes any more.
+	accept()
+	eventually(t, "Acme to stay shown", func() bool { return strings.Contains(world.log()[start:], "presence push:") })
+	// Without a clear Acme replaced Codex CLI directly, which is as good.
+	if got := world.shownSince(1); !slices.Equal(got, []string{"", "Acme"}) && !slices.Equal(got, []string{"Acme"}) {
+		t.Errorf("after the reload Discord showed %q, want Acme last, once, with at most a clear before it", got)
+	}
 	stop()
 }
 
@@ -394,10 +409,11 @@ func TestReloadClearsBeforeItShowsAnotherTool(t *testing.T) {
 	config := func(pin, more string) string {
 		return "enabled = true\nscan_interval = \"1h\"\npin = \"" + pin + "\"\n" + acmeTool + more
 	}
-	// Before the fix the order depended on two goroutines and was wrong in about two
-	// of three rounds.
+	// Before the fix the order depended on two goroutines: a quarter to two thirds of
+	// the rounds were wrong with two or more cores, and none with one. On a single
+	// core this test passes without the fix: it cannot see the bug there.
 	const rounds = 20
-	writeWithoutSpacing(t)
+	writeSpacing(t, 0)
 	world := &fakeDaemonWorld{answer: func(activity presence.Activity) error {
 		if activity.Name == "Codex CLI" {
 			return refusal()
@@ -434,7 +450,7 @@ func TestReloadClearsBeforeItShowsAnotherTool(t *testing.T) {
 // allows again is shown without waiting for a scan (#981).
 func TestToolAllowedAgainNeedsNoScan(t *testing.T) {
 	const on = "enabled = true\nscan_interval = \"1h\"\n" + acmeTool
-	writeWithoutSpacing(t)
+	writeSpacing(t, 0)
 	world := &fakeDaemonWorld{gate: make(chan struct{})}
 	finishScans := sync.OnceFunc(func() { close(world.gate) })
 	world.startTool(101, "acme")

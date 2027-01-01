@@ -1088,6 +1088,10 @@ writes 15 s apart. The reload path hands the writer a clear in two cases:
    `TestReloadClearsBeforeItShowsAnotherTool`). The loop checks what Discord shows once more after the
    hand-over, because the writer may have started or lost an older write in between. If that check
    finds a forbidden tool, it clears and hands the same activity over again.
+   The writer can start a write before the loop reads `Shown` in `send`. The loop then drops the
+   detection of the older tool, so a later reload that forbids that tool sends no clear, and the new
+   activity replaces it directly (proven with a pause at that point; seen in about 1 of 500 `-race`
+   runs without one).
 
 The writer carries out a clear when it is free: an open connect or write returns first. When
 neither case applies, Discord keeps what it shows until the next allowed write, which carries the
@@ -1140,6 +1144,9 @@ write for good (code 4000):
   first check and the hand-over, the clear of the second check can still land just after the new
   activity was written; that tool then returns 15 s later. It needs a write spacing that has already
   passed. Read from the code, not seen in a run.
+- *Open question, not proven: a forbidden tool that stays.* In 2 of 100 runs of a review of #1048, on
+  the code before that fix, a forbidden tool stayed for the whole run when its successor was refused
+  twice. It was never seen after the fix, and the cause is not known.
 - *A reload forbids B during its write, and B is refused.* The clear meant for B lands after the
   call returns and removes A, which is still allowed. A returns with the next write, which the
   write spacing does not delay: the gap is one connect and one write. Before #981 there was no gap.
