@@ -1,0 +1,148 @@
+name: Measure 1118
+
+on:
+  pull_request:
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        timeout-minutes: 5
+        run: |
+          systemctl --version | head -n 1
+          go build -o "$HOME/.local/bin/termp" ./cmd/termp
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          cat >"$RUNNER_TEMP/lib.sh" <<'EOF'
+          folder="$HOME/.config/systemd/user"
+          unit="$folder/termp.service"
+          aside="$HOME/aside"
+          sc() { timeout 10 systemctl --user "$@" 2>&1; }
+          daemons() { pgrep -f "^$HOME/.local/bin/termp start" | paste -sd' ' || true; }
+          ask() { # every answer on one line
+            local a e s
+            a=$(sc is-active termp.service) && a="$a(0)" || a="$a($?)"
+            e=$(sc is-enabled termp.service) && e="$e(0)" || e="$e($?)"
+            s=$(sc show -p LoadState,ActiveState,SubState,UnitFileState,FragmentPath termp.service | paste -sd' ')
+            echo "  [$1] is-active=$a | is-enabled=$e | $s | daemon=$([ -n "$(daemons)" ] && echo yes || echo no)"
+          }
+          blocker=
+          block() {
+            mkdir -p "$aside"
+            case $1 in
+              loop-unit) blocker="$unit"; rm "$unit"; ln -s termp.service "$unit" ;;
+              loop-user) blocker="$folder"; mv "$folder" "$aside/x"; ln -s user "$folder" ;;
+              loop-systemd) blocker="${folder%/*}"; mv "$blocker" "$aside/x"; ln -s systemd "$blocker" ;;
+              file-user) blocker="$folder"; mv "$folder" "$aside/x"; echo mine >"$folder" ;;
+              dangling-user) blocker="$folder"; mv "$folder" "$aside/x"; ln -s "$HOME/missing" "$folder" ;;
+              deleted) blocker=; rm "$unit" ;;
+            esac
+          }
+          unblock() {
+            [ -z "$blocker" ] || rm -f "$blocker"
+            if [ -e "$aside/x" ]; then mv "$aside/x" "$blocker"; fi
+            blocker=
+          }
+          clean() {
+            unblock
+            sc stop termp.service >/dev/null || true
+            pkill -9 -f "^$HOME/.local/bin/termp start" || true
+            rm -f "$unit" "$folder/default.target.wants/termp.service"
+            sc daemon-reload || true
+            sc reset-failed termp.service >/dev/null || true
+          }
+          install_running() {
+            timeout 20 termp autostart install >/dev/null 2>&1 || echo "  INSTALL FAILED"
+            for _ in $(seq 40); do
+              p=$(daemons)
+              if [ -n "$p" ] && grep -qsw -- "$p" "$XDG_RUNTIME_DIR/termp.pid"; then return; fi
+              sleep 0.1
+            done
+            echo "  NO DAEMON AFTER INSTALL"
+          }
+          login() { # what a login does: read the units again and start what default.target wants
+            sc daemon-reload || true
+            sc start default.target || true
+            sleep 0.7
+            echo "  [$1] default.target wants it: $(sc show -p Wants --value default.target | grep -c 'termp.service' || true); daemon=$([ -n "$(daemons)" ] && echo yes || echo no)"
+          }
+          EOF
+
+      - name: Answers and systemctl calls
+        if: ${{ !cancelled() }}
+        timeout-minutes: 9
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          set +e
+          clean
+          echo "=== control: installed, stopped, then the login steps"
+          install_running; ask installed; sc stop termp.service; login "after stop, not blocked"
+          for shape in loop-unit loop-user loop-systemd file-user dangling-user deleted; do
+            for reload in no yes; do
+              echo "=== $shape, reload=$reload: answers"
+              clean; install_running; block $shape
+              [ $reload = no ] || echo "  daemon-reload: '$(sc daemon-reload)'"
+              ask blocked
+              kill -9 $(daemons); sleep 1; ask "1 s after kill -9 of the daemon"
+              for call in "stop" "disable --now" "disable"; do
+                echo "--- $shape, reload=$reload: systemctl --user $call"
+                clean; install_running; block $shape
+                [ $reload = no ] || sc daemon-reload
+                out=$(sc $call termp.service); code=$?
+                echo "  exit $code: $out"
+                sleep 0.5; ask "after $call"
+                login "login, still blocked"
+                unblock
+                login "login, blocker gone and folder put back"
+                echo "  links: $(ls "$folder/default.target.wants" 2>&1 | paste -sd' ')"
+              done
+            done
+          done
+          exit 0
+
+      - name: What termp does
+        if: ${{ !cancelled() }}
+        timeout-minutes: 14
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          set +e
+          for shape in loop-unit loop-user loop-systemd file-user dangling-user deleted; do
+            for reload in no yes; do
+              for command in status stop "autostart uninstall" "autostart uninstall --force" "uninstall --all --yes" "autostart disable" "setup off"; do
+                [ "$reload" = no ] || [ "$command" != "autostart uninstall --force" ] || continue
+                echo "=== $shape, reload=$reload: termp $command"
+                clean; install_running; block $shape
+                [ $reload = no ] || sc daemon-reload
+                mkdir -p "$HOME/.config/termp"; echo 'start_at_login = true' >"$HOME/.config/termp/config.toml"
+                if [ "$command" = "setup off" ]; then
+                  (for key in ' ' '\r' '\r' '\r'; do sleep 1; printf "$key"; done; sleep 3; printf '\r'; sleep 1) |
+                    TERM=screen timeout 20 script -qec 'stty rows 40 cols 200; termp setup' termp.out >/dev/null
+                  code=$?
+                  tr -d '\r' <termp.out | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -aE "Autostart|skipped" | sort -u | sed 's/^/  | /'
+                else
+                  timeout 20 termp $command </dev/null >termp.out 2>&1; code=$?
+                  if [ "$command" = status ]; then sed -n '/^Autostart/,/^$/p' termp.out | sed 's/^/  | /'
+                  else grep -avE '^  (shell completion|config|state|presence state|update cache|log|rotated|runtime|start-at)' termp.out | sed 's/^/  | /'; fi
+                fi
+                echo "  exit $code; config: $([ -e "$HOME/.config/termp/config.toml" ] && echo kept || echo gone)"
+                ask after
+                [ "$command" != status ] || continue
+                sleep 2; ask "2 s later"
+                login "login, still blocked"
+              done
+            done
+          done
+          exit 0
