@@ -276,8 +276,9 @@ and no job is loaded (no login session, as over ssh); when `schtasks` refuses `/
 install cannot use the definition's path: its folder is not there after the failure, as with a link that
 leads nowhere or a file in the way. "autostart could not be checked, so it was left as it is" is
 said only for an error that proves it: `disable` could not connect and printed nothing before that,
-`daemon-reload` failed and the unit was put back, or `launchctl` refused to unload. The service
-layer has no typed answer for that, so its error text decides. An unknown text gives the careful
+`daemon-reload` failed and the unit was put back, `launchctl` refused to unload, or the definition
+cannot be removed, which is refused before any change (`State.Unremovable`, #1056). Except for the
+last, the service layer has no typed answer for that, so its error text decides. An unknown text gives the careful
 message while the live state is unknown; when it is known, an unknown text is a failed setup with
 the config restored, on every OS. The careful message, for a change that began
 (`SetupSkipAutostartError.Unfinished`, "not finished" on the screen), says that autostart may be on
@@ -300,8 +301,10 @@ and a new Windows task that does not run. Setup has no time limit of its own for
 never answers.
 `termp uninstall --all` asks `autostartRemovalRefusal` before it stops the daemon, so a refused
 removal leaves the daemon running and prints only the refusal. The question is also asked with
-`--force`, where only a definition folder that cannot be read refuses (#923). It is answered
-from `DefinitionState()`, so on macOS and Linux it makes no service-manager call; on Windows
+`--force`, where only a definition folder that cannot be read (#923) or a definition that cannot be
+removed refuses (#1056; termp's own definition refuses for that too, without `--force`). It is answered
+from `DefinitionState()`, so on macOS and Linux it makes no service-manager call, except the
+read-only status queries when termp's own definition cannot be removed; on Windows
 only Task Scheduler knows whose task it is, so it costs one `Status()` there (two `schtasks
 /Query` calls for an existing task, one for none).
 The explicit commands' refusals are composed without asking the service manager, so they
@@ -310,6 +313,8 @@ keep their `--force` advice even when it cannot be reached.
 definition (a file, and a link to one), follows what it advises and runs it again (#1005). Where a
 forced uninstall could not remove the file (locked on macOS, or in a folder the user cannot write
 to), it holds that no command is advised; `termp stop` then names only `termp autostart status`.
+`TestUninstallRefusesBeforeItChangesAnything` runs every removing command there, setup included, holds
+that nothing was changed and no daemon stopped, does what the text says and runs it again (#1056).
 After a forced uninstall that had to leave a folder at the definition's path (`State.FolderLeft`)
 the first line is "turned autostart off: <path>" instead of "removed autostart: <path>".
 `TestAutostartMatrix` runs every autostart-touching command against every definition state

@@ -388,10 +388,10 @@ autostart install --force
     done / Warning: termpw.exe was not found at "LAUNCHER", so autostart was installed with the termp.exe fallback. A console window will briefly appear at every logon; closing it before it hides stops Discord presence. Place termpw.exe beside termp.exe, then run `termp autostart install` again. For source installs, run `go build -ldflags="-H=windowsgui" ./cmd/termpw` and copy termpw.exe beside termp.exe
     calls: /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
 autostart uninstall
-    error: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    error: schtasks delete failed: exit status 1: ERROR: Access is denied.; the task is not running any more, but is still set up
     calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: unchanged
 autostart uninstall --force
-    error: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    error: schtasks delete failed: exit status 1: ERROR: Access is denied.; the task is not running any more, but is still set up
     calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: unchanged
 autostart enable
     enabled: autostart active
@@ -400,10 +400,10 @@ autostart disable
     disabled: autostart paused (re-enable with: termp autostart enable)
     calls: /Query /NH, /Query /XML, /Change /DISABLE, /End, /Query /NH, /Query /XML; definition: rewritten
 setup, start at login off -> off
-    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: schtasks delete failed: exit status 1: ERROR: Access is denied.; the task is not running any more, but is still set up
     calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login on -> off
-    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: start at login is still on and was not removed: schtasks delete failed: exit status 1: ERROR: Access is denied.; the task is not running any more, but is still set up
     calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH, /Query /NH, /Query /XML; definition: unchanged
 setup, start at login off -> on
     Autostart: installed / config: saved with start_at_login = true
@@ -412,10 +412,10 @@ setup, start at login on -> on
     Autostart: installed / config: saved with start_at_login = true
     calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /XML, /Query /NH, /Create, /Run, /Query /NH, /Query /XML; definition: unchanged
 uninstall --all
-    Stopped daemon (pid 4242). / (config kept) / error: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    Stopped daemon (pid 4242). / (config kept) / error: schtasks delete failed: exit status 1: ERROR: Access is denied.; the task is not running any more, but is still set up
     calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: unchanged
 uninstall --all --force
-    Stopped daemon (pid 4242). / (config kept) / error: schtasks delete failed: exit status 1: ERROR: Access is denied.
+    Stopped daemon (pid 4242). / (config kept) / error: schtasks delete failed: exit status 1: ERROR: Access is denied.; the task is not running any more, but is still set up
     calls: /Query /NH, /Query /XML, /Query /NH, /Query /XML, /End, /Delete, /Query /NH; definition: unchanged
 
 ## windows: no task, changes are denied

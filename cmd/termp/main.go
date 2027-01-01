@@ -716,7 +716,8 @@ func setupLeavesFailedStep(state, live service.State, err error, removing bool) 
 	case removing:
 		// After any other answer than these, `systemctl disable --now` may have done a part. Without systemd
 		// as init it removes the enablement link and prints so first, and only then misses the bus.
-		unchanged = state.Installed && (begins("launchctl ") || errors.Is(err, exec.ErrNotFound) ||
+		// A definition that cannot be removed is refused before any change (#1056).
+		unchanged = state.Installed && (state.Unremovable || begins("launchctl ") || errors.Is(err, exec.ErrNotFound) ||
 			strings.Contains(err.Error(), ": Failed to connect to "))
 	case begins("cannot replace launch agent before unloading the existing job"):
 		// Without a login session launchctl refuses this, but says for sure that no job is loaded.
@@ -1947,7 +1948,7 @@ func printStopSuccess(pid int, state service.State) {
 		// No command that removes it is offered: it may fail too while the service manager gives no answer (#830),
 		// and does while the definition's folder cannot be read (#923).
 		fmt.Println("Autostart could not be checked, so the daemon may start again if autostart is on; run \"termp autostart status\" to see why.")
-	case state.Unremovable:
+	case state.ForeignTask && state.Unremovable:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why.")
 	case state.ForeignTask:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")

@@ -241,7 +241,7 @@ func (s windowsService) Uninstall(force bool) (State, error) {
 		if exists, queryErr := s.taskExists(context.Background()); queryErr == nil && !exists {
 			return State{Supported: true, Path: TaskName, Loaded: "false", Enabled: "false"}, nil
 		}
-		return State{Supported: true, Path: TaskName}, fmt.Errorf("schtasks delete failed: %w: %s", err, strings.TrimSpace(string(out)))
+		return State{Supported: true, Path: TaskName}, fmt.Errorf("schtasks delete failed: %w: %s; the task is not running any more, but is still set up", err, strings.TrimSpace(string(out)))
 	}
 	return s.Status(), nil
 }

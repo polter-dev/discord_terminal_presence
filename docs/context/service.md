@@ -33,16 +33,27 @@ the file or the link, never the linked file.
 that is termp's own gets no advice: a plain install still fails with "permission denied".
 Where the removal would fail as well, a refusal names no command and says what to change first
 (`cannotRemove`): "termp cannot change or remove it: it is locked; unlock <path> first" or "... it is
-in a folder you cannot write to (<folder>); make that folder writable first". The folder is asked with
+in a folder you cannot write to (<folder>); make that folder writable first", or, for a folder that is
+itself locked, "... it is in a locked folder (<folder>); unlock that folder first". The folder is asked with
 `access(2)`, which changes nothing (`isUnwritable`); the macOS lock (`chflags uchg` or `schg`, Finder's
 "Locked") is a flag in the file's `lstat` (`isLocked`), so a link to a locked file, which can be
 removed, still gets the uninstall advice. This holds for a file that cannot be read, too.
 `State.Unremovable` carries it to `termp stop`, and the drop-in refusal then says only "remove them".
+It is not set for a folder at the definition's path, which a forced uninstall may leave in place.
+`Uninstall` asks the same question before its first changing call, with and without `--force` and for
+termp's own definition too (`removalRefusal`, #1056): it refuses, leaves the service as it is, and
+works once the text is followed. For a pipe this comes before the pipe is removed, so systemd is not
+asked about it. Before #1056 it turned the service off and then failed.
 Limits: Linux's immutable attribute needs an ioctl and is not read, and an append-only flag, an ACL
-that denies only deletion and a sticky folder are not seen, so the uninstall advice is wrong there. A
-writable file in a folder termp cannot write to keeps the advice "install or uninstall with --force",
-of which only the install works, in place. `uninstall --force` itself still turns the service off
-before it fails on the removal in all these cases. Anything else (an unreadable file, a pipe, a socket, a link to a folder
+that denies only deletion and a sticky folder are not seen, so the uninstall advice is wrong there.
+The removal then fails after the service is off, and the error says that (`removedTooLate`). A pipe,
+a socket or a device at the Linux unit path is removed first, so there nothing was turned off: the
+error is the plain one, and systemd is not asked. Only `TestPipeThatCannotBeRemovedKeepsSystemdOut`
+holds that; it runs the Linux code, but only on a macOS host, whose ACLs can deny a single deletion.
+Windows cannot know in advance either: when `schtasks /Delete` fails, the error adds that the task is
+not running any more, but is still set up. A writable foreign file in a folder termp cannot write to keeps the advice "install or uninstall with
+--force" in an unforced refusal: the install works at once, in place; the uninstall refuses, changes
+nothing and names the folder to make writable first. Anything else (an unreadable file, a pipe, a socket, a link to a folder
 or a device) cannot be read back for a rollback, so `install --force` refuses it too, before any
 service-manager call and without opening a pipe; the advice is "run `termp autostart uninstall
 --force` to remove it", which removes the file or the link, never what a link points at. Removing

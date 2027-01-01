@@ -375,12 +375,11 @@ func TestReadOnlyDefinitionAdviceWorks(t *testing.T) {
 					definition := env.definition()
 					text := run(t, env, name)
 					if kind.folder || kind.locked && !kind.link {
-						if strings.Contains(name, "uninstall") && commands[name].forced {
-							return // it fails and says why, without advice
-						}
 						path := env.manager.DefinitionState().Path
 						want := "; termp cannot change or remove it: it is locked; unlock " + path + " first"
-						if kind.folder {
+						if kind.folder && kind.locked {
+							want = "; termp cannot change or remove it: it is in a locked folder (" + filepath.Dir(path) + "); unlock that folder first"
+						} else if kind.folder {
 							want = "; termp cannot change or remove it: it is in a folder you cannot write to (" + filepath.Dir(path) + "); make that folder writable first"
 						}
 						if name != "status" && name != "stop" && !strings.Contains(text, want) ||
@@ -472,6 +471,18 @@ func TestForcedUninstallSaysFolderWasNotRemoved(t *testing.T) {
 				t.Errorf("output = %q, %v; want %q", out, err, want)
 			}
 		})
+	}
+}
+
+// closeFolder makes folder read-only until the test ends.
+func closeFolder(t *testing.T, folder string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root may change any folder")
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	if err := os.Chmod(folder, 0o555); err != nil {
+		t.Error(err)
 	}
 }
 
