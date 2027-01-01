@@ -29,6 +29,7 @@ type tabResult struct {
 // Enter records the last TAB but never runs the line: bash gets it as a comment.
 const (
 	bashRecord = `
+echo $$ > ~/pid
 HISTCONTROL= HISTTIMEFORMAT= N=-1 PS1='@$N@ '
 offers() { _termp_complete "$@"; OFFERED="${COMPREPLY[*]-}"; }
 complete -F offers termp
@@ -39,12 +40,14 @@ record() {
 PROMPT_COMMAND=record
 `
 	zshRecord = `
+echo $$ > ~/pid
 bindkey -e; setopt promptsubst; N=0 PS1='@$N@ '
 compadd() { local -a hits; builtin compadd -O hits "$@"; OFFERED+=($hits); builtin compadd "$@" }
 report() { print -r -- "$OFFERED" >> ~/tabs; print -r -- "$BUFFER" >> ~/tabs; OFFERED=(); BUFFER=; (( ++N )); zle accept-line }
 zle -N report; bindkey '^M' report
 `
 	fishRecord = `
+echo $fish_pid > ~/pid
 set -g N 0
 function fish_greeting; end
 function fish_prompt; echo -n "@$N@ "; end
@@ -58,7 +61,10 @@ while IFS= read -r keys; do
   zpty -r tab out "*@$((N++))@" || exit 1
   zpty -w -n tab "$keys"
 done < ~/keys
-zpty -r tab out "*@$N@"
+zpty -r tab out "*@$N@" || exit 1
+# Hang up and wait for the shell: bash writes ~/.bash_history as it ends (#1092).
+zpty -d tab
+while kill -0 $(<~/pid) 2>&-; do sleep 0.01; done
 `
 )
 
