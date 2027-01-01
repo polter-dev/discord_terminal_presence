@@ -105,6 +105,7 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 		}
 	}
 	// Such a service ends with its daemon, and its removal would then find nothing to turn off (#1118).
+	// A leftover link that cannot be removed is refused here, before the daemon is stopped (#1133).
 	serviceFirst := deps.blockedService != nil && deps.blockedService()
 	if serviceFirst {
 		if err := deps.removeAutostart(force, false); err != nil {

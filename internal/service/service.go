@@ -93,8 +93,10 @@ type State struct {
 	// Blocked says what is in the way of the systemd unit, so that there is no definition (Linux, #1118).
 	Blocked string
 	// FolderLeft: a forced Uninstall turned the service off, but left the folder at Path in place. On Linux also:
-	// any Uninstall removed the links that enable the unit, but left the link loop at Path (#1127).
+	// any Uninstall removed the links that enable the unit, with a link loop (#1127) or no unit at Path (#1133).
 	FolderLeft bool
+	// LinkLeft: the unit is gone and its service is off, but a link that enables it is still there (Linux, #1133).
+	LinkLeft bool
 	// Unremovable: termp can see that no Uninstall could remove the definition (#1005) or,
 	// on Linux, a link that enables it (#1094), so each refuses (#1056).
 	Unremovable bool

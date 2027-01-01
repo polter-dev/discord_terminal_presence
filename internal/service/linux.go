@@ -166,10 +166,11 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 		return State{Supported: true}, err
 	}
 	if _, err := os.Stat(path); noDefinition(err) {
-		if !errors.Is(err, syscall.ELOOP) || status.Enabled != "unknown" || len(enablementLinks(path)) == 0 {
+		// A link loop in the unit's own place leaves the links that enabled the unit within reach (#1127).
+		besideLoop := errors.Is(err, syscall.ELOOP) && status.Enabled == "unknown" && len(enablementLinks(path)) > 0
+		if !besideLoop && !status.LinkLeft {
 			return status, nil
 		}
-		// A link loop in the unit's own place leaves the links that enabled the unit within reach (#1127).
 		if reason := cannotDisable(path, true); reason != "" {
 			return status, errors.New("autostart was not turned off; " + reason)
 		}
@@ -438,6 +439,9 @@ func (s linuxService) status(ctx context.Context, live bool) State {
 		state.Enabled, state.Loaded, elsewhere = s.activationState(ctx)
 	}
 	if state.Loaded != "active" && state.Loaded != "activating" {
+		_, err := os.Stat(state.Path)
+		gone := errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) // Uninstall looks for a loop itself
+		state.LinkLeft = gone && !elsewhere && len(enablementLinks(state.Path)) > 0
 		return state
 	}
 	// is-enabled has an answer for a unit that systemd finds in another folder; that one is not touched.
