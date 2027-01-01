@@ -345,6 +345,12 @@ autostart could not be checked; setup, on or off, saves the choices, exits 0 and
 not be checked, so it was left as it is" with the same text.
 `TestSystemdIsNotAskedAboutPipeInDropInFolder` runs every command there, removes what the text names
 and runs it again.
+A regular drop-in that changes what the unit runs counts the same in each of the user's systemd folders
+that systemd applies (#1122): every command does and says what it does for one beside the unit, with the
+real path, and one that is harmless there is harmless everywhere.
+`TestDropInInOtherFolderIsReadLikeOneBesideTheUnit` and `TestHarmlessDropInInOtherFolderChangesNothing`
+hold that for every command and folder, and `TestDropInInOtherFolderAdviceWorks` that removing the file and
+`autostart uninstall --force` both work. "Check 9" in `linux-systemd.yml` shows it with the real systemd.
 After a forced uninstall that had to leave a folder at the definition's path (`State.FolderLeft`)
 the first line is "turned autostart off: <path>" instead of "removed autostart: <path>".
 `TestAutostartMatrix` runs every autostart-touching command against every definition state

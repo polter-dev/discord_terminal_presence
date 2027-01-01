@@ -157,9 +157,8 @@ folders in the table below, with `notAFile` (a `stat`): a pipe, a socket, a devi
 one. The cost is one listing (one failed open when the folder is missing) and one `stat` for each of
 the 18 drop-in folders and three `stat` calls per `.conf` entry each time. `StatusContext` does it
 twice, `termp status` three times (it asks `DefinitionState` first), and no context ends it early (nor
-did one before #1108). It is linear: without the other folders a `StatusContext` took 0.11 ms on a Mac
-(0.05 ms before #1108), with 100 entries in each of the 16 other drop-in folders 10 ms, with 1,000 in
-each 106 ms.
+did one before #1108). It is linear. Since #1122 the files are also read for ownership; the measured times
+are with that rule, below.
 Measured on systemd 259 (run 53070189372), with a unit that exists, in the unit's own folder:
 - `termp.service.d/x.conf` as a pipe, a link to one, or a pipe in a folder that `termp.service.d`
   links to: `is-enabled` blocks the manager; for a service that is off `is-active` does already.
@@ -898,17 +897,52 @@ hold no drop-ins and give no message.
 `os.ReadDir` opens with `O_DIRECTORY`, so a pipe there is
 refused at once instead of waited on. An unforced uninstall that succeeds stays silent, as it was
 for an owned unit before #830; with a folder that cannot be listed it is refused.
-For ownership the content of drop-ins is read only in the unit's own `termp.service.d`. Of those in
-`service.d/` and in the user's other unit folders (`~/.local/share/systemd/user`,
-`$XDG_RUNTIME_DIR/systemd/user/termp.service.d` from `systemctl edit --runtime`,
-`~/.config/systemd/user.control` and its runtime twin from `systemctl set-property`, and the rest of
-the table above) only the type is checked (#1081, #1108), and in the folders that need root
-(`/etc/systemd/user`, `/run/systemd/user`, `/usr/lib`) nothing is. They do take effect: a regular
-`termp.service.d/x.conf` or `service.d/x.conf` with another `ExecStart=` in any of the user's other
-folders but the three generator ones, which a `daemon-reload` empties, changed what
-`systemctl --user show -p ExecStart` gives for termp's unit, and beside the `termp.service.d` ones
-`termp status` still said "Installed yes" (systemd 259, run 53074485041). `systemctl --user
-cat` would show them but needs a live user manager, and is not called.
+The same reading covers the user's other drop-in folders (#1122): `service.d` beside the unit, and
+`termp.service.d` and `service.d` in the folders of the first table row above, among them
+`$XDG_RUNTIME_DIR/systemd/user` (`systemctl edit --runtime`) and the two `user.control` folders
+(`systemctl set-property`). `dropInPlaces` is the one list of folders, for this and for the type check,
+which still comes first. Measured on systemd 259 (run 53081783549), termp as it was before #1122, a regular
+`x.conf` with `ExecStart=` and `ExecStart=/usr/bin/sleep 300`, after `daemon-reload` and a restart:
+
+| Folder | `termp.service.d` | `service.d` |
+|---|---|---|
+| `~/.config/systemd/user` (the unit's own) | runs `sleep 300`, "not verified" | runs `sleep 300`, read as termp's own |
+| `~/.config/systemd/user.control`, `~/.local/share/systemd/user`, and `user.control`, `transient` and `user` in `$XDG_RUNTIME_DIR/systemd` | runs `sleep 300`, read as termp's own | the same |
+
+With either of them in `~/.local/share` a plain `autostart uninstall` removed the unit without `--force` or
+a word about the drop-in. The three generator folders are not read, because a `daemon-reload` empties them
+(run 53074485041). Also measured, between the unit's folder and one other: systemd orders the files by name
+alone, whichever folder each is in. Of files with one name it takes one: `~/.config/systemd/user.control`
+before the unit's folder, that before `$XDG_RUNTIME_DIR/systemd/user` and `~/.local/share`, and the one in
+`~/.local/share/systemd/user/termp.service.d` before the one in `service.d` beside the unit. A link to the
+null device, a dangling link or a folder hides the same name in a lower folder too. In a folder with mode 0
+systemd sees nothing.
+
+termp does not follow that order. THE RULE is conservative: each folder, read by itself, must leave termp
+as the only command, as the unit's own `termp.service.d` always had to, and a later drop-in undoes an
+earlier one only within one folder and only when no file name of that folder is also in another
+(`sameNameTwice`). Without that last condition a harmless `user.control/termp.service.d/z.conf` hides the
+`z.conf` that restores termp's command, and `sleep 300` runs (measured). What it costs: a `--force`, or the
+removal of the named file, where a drop-in is undone from another folder, hidden by one in a higher folder,
+or hidden by a null link, and where it is undone within its own folder but one of that folder's file names
+also exists in another folder, whichever of the two systemd takes. What the
+unit's own folder accepts is accepted in the others.
+A folder that cannot be listed refuses only beside the unit, as before; systemd cannot list another one
+either. A file that cannot be read refuses in each.
+The texts are those for the unit's own folder, with the file's real path. An install refuses beside a
+leftover drop-in of any of these folders as above, and the warning of a forced uninstall also names those
+elsewhere that would make a new unit not provably termp's own (not the harmless ones, which it names only
+beside the unit).
+Cost for termp's own unit, `StatusContext` on a Mac: 0.15 ms with none of the folders (as before), 0.5 ms
+with the 11 empty, 0.8 ms with one file in each, 27 ms with 100 in each (12 ms before). Neither the number
+nor the size of drop-ins has a limit, as before #1122 for the unit's own folder.
+NOT covered: the folders that need root (`/etc/systemd/user`, `/run/systemd/user`, `/usr/lib`), those of
+`XDG_CONFIG_DIRS` and `XDG_DATA_DIRS`, a manager whose environment differs from termp's, and any systemd
+but 259. `systemctl --user cat` would show those but needs a live user manager, and is not called.
+NOT measured: where `user.control` and `transient` in `$XDG_RUNTIME_DIR/systemd` stand in systemd's order
+(the rule does not depend on it). Unproven: termp's own command set twice, across two folders, reads as own,
+although systemd would probably refuse to start a unit with two commands; no other program runs then, and it
+was the same before #1122.
 `TestSystemdReleasedUnitsStayOwned` holds every escaping the released template produced.
 `definition()` reads the unit and the launchd plist through `usage.ReadStateFile` (a
 non-blocking open, a regular file of at most 1 MiB), because `termp status` calls it before

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/polter-dev/discord_terminal_presence/internal/service"
+	"github.com/polter-dev/discord_terminal_presence/internal/terminaltext"
 )
 
 // atUnitPath is a running, enabled unit of termp's own whose file was replaced by what create makes.
@@ -378,22 +379,34 @@ func TestSystemdIsAskedBesideHarmlessDropInEntries(t *testing.T) {
 // A drop-in may have any name, and the home folder too: no raw character of it may be printed.
 func TestPipeInDropInFolderIsNamedWithoutRawCharacters(t *testing.T) {
 	const hostile = "a\x1b[31mb\nFORGED\u202ec"
-	for _, command := range matrixCommands() {
-		t.Run(command.name, func(t *testing.T) {
-			env := newMatrixEnv(t, "linux", inDropInFolder(func(t *testing.T, env *matrixEnv) {
-				env.home = filepath.Join(env.home, hostile)
-				t.Setenv("HOME", env.home)
-				matrixLinux(matrixUnit("", ""), "", true)(t, env)
-			}, makePipe, "termp.service.d/"+hostile+".conf"))
-			var cell matrixCell
-			command.run(t, env, &cell)
-			text := cell.text
-			if before, refusal, failed := strings.Cut(text, "error: "); failed {
-				text = before + terminalError(errors.New(refusal)) // as main prints it
-			}
-			if strings.ContainsAny(text, "\x1b\u202e") || strings.Contains(text, "\nFORGED") || command.name != "stop" && !strings.Contains(text, "FORGED") {
-				t.Errorf("output = %q, want the name without raw characters", text)
-			}
-		})
+	for name, test := range map[string]struct {
+		create func(t *testing.T, path string) error
+		folder string
+	}{
+		"pipe": {makePipe, "termp.service.d/"},
+		"file in another folder": {func(_ *testing.T, path string) error { return os.WriteFile(path, []byte(matrixOtherCommand), 0o644) },
+			"../../../.local/share/systemd/user/termp.service.d/"}, // #1122
+	} {
+		for _, command := range matrixCommands() {
+			t.Run(name+"/"+command.name, func(t *testing.T) {
+				t.Setenv("XDG_DATA_HOME", "")
+				env := newMatrixEnv(t, "linux", inDropInFolder(func(t *testing.T, env *matrixEnv) {
+					env.home = filepath.Join(env.home, hostile)
+					t.Setenv("HOME", env.home)
+					matrixLinux(matrixUnit("", ""), "", true)(t, env)
+				}, test.create, test.folder+hostile+".conf"))
+				var cell matrixCell
+				command.run(t, env, &cell)
+				text := cell.text
+				if before, refusal, failed := strings.Cut(text, "error: "); failed {
+					text = before + terminalError(errors.New(refusal)) // as main prints it
+				} else if message, warned := strings.CutPrefix(text, "done / Warning: "); warned {
+					text = terminaltext.SanitizeSingleLine(message) // as install prints it
+				}
+				if strings.ContainsAny(text, "\x1b\u202e") || strings.Contains(text, "\nFORGED") || command.name != "stop" && !strings.Contains(text, "FORGED") {
+					t.Errorf("output = %q, want the name without raw characters", text)
+				}
+			})
+		}
 	}
 }
