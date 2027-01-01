@@ -78,7 +78,9 @@ func pressTabs(t *testing.T, name string, lines []cursorLine, options ...string)
 	t.Helper()
 	shell, _, _ := strings.Cut(name, " ")
 	path, zsh := findShell(t, shell), findShell(t, "zsh") // zsh also gives the others a terminal
+	review := startRev(t)
 	bin, home := buildTermp(t), t.TempDir()
+	review.home = home
 	script, err := completionScript("zsh")
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +95,8 @@ func pressTabs(t *testing.T, name string, lines []cursorLine, options ...string)
 		"zsh fpath":  zshFromFpath + zshRecord,
 		"zsh source": zshFromSource + zshRecord,
 	}[name]
+	driver, extra := revDriver(shell)
+	startup += extra
 	arguments := map[string]string{
 		"bash": " --noprofile --rcfile ~/.zshrc -i",
 		"fish": " --init-command 'source ~/.zshrc' -i",
@@ -116,12 +120,14 @@ func pressTabs(t *testing.T, name string, lines []cursorLine, options ...string)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, zsh, "-f", "-c", driveTerminal, "zsh", path+arguments)
+	command := exec.CommandContext(ctx, zsh, "-f", "-c", driver, "zsh", path+arguments)
 	command.WaitDelay = time.Second
 	command.Dir = home
 	command.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + home, "ZDOTDIR=" + home, "TERM=dumb", "LC_ALL=C.UTF-8"}
+	began := time.Now()
 	out, runErr := command.CombinedOutput()
+	review.returned(time.Since(began))
 	recorded, err := os.ReadFile(filepath.Join(home, "tabs"))
 	records := strings.Split(strings.TrimSuffix(string(recorded), "\n"), "\n")
 	if runErr != nil || err != nil || len(records) != 2*len(lines) {
