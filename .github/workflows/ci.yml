@@ -5,11 +5,18 @@ on:
 
 jobs:
   test:
-    name: Loop of #1092 (ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
+    name: Loop of 1092 (${{ matrix.os }}, ${{ matrix.variant }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, variant: before}
+          - {os: ubuntu-latest, variant: after}
+          - {os: macos-latest, variant: after}
     env:
-      TERMP_REQUIRE_SHELL: fish zsh
+      TERMP_REQUIRE_SHELL: ${{ matrix.os == 'ubuntu-latest' && 'fish zsh' || '' }}
       LIVE: bash_live_cursor_table
     steps:
       - name: Check out repository
@@ -21,14 +28,23 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Control
+        if: matrix.variant == 'before'
+        run: |
+          sed -i -e '/^zpty -d tab$/d' -e '/^while kill -0 .*done$/d' cmd/termp/completion_cursor_test.go
+          git diff --stat
+
       - name: Install fish and zsh
+        if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fish zsh
-          fish --version
+
+      - name: Prepare
+        run: |
+          sed -n '/driveTerminal = /,/^`/p' cmd/termp/completion_cursor_test.go
           zsh --version
           bash --version | head -1
-          nproc
           go test -c -o /tmp/warm ./cmd/termp
           cat > /tmp/summary.sh <<'EOF'
           for log in "$@"; do
@@ -46,9 +62,9 @@ jobs:
           EOF
 
       - name: Natural, no load
-        if: always()
+        if: always() && matrix.variant == 'after' && matrix.os == 'ubuntu-latest'
         run: |
-          go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$LIVE\$" -v -count=200 -timeout 30m > /tmp/natural.log 2>&1 || true
+          go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$LIVE\$" -v -count=200 -timeout 15m > /tmp/natural.log 2>&1 || true
           sh /tmp/summary.sh /tmp/natural.log
           grep -aE 'RemoveAll cleanup|DIAG1092' /tmp/natural.log | grep -aA1 'RemoveAll cleanup' | head -20
 
@@ -56,7 +72,7 @@ jobs:
         if: always()
         run: |
           for i in 1 2 3 4 5 6 7 8; do
-            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$LIVE\$" -v -count=100 -timeout 30m > /tmp/load$i.log 2>&1 &
+            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$LIVE\$" -v -count=100 -timeout 15m > /tmp/load$i.log 2>&1 &
           done
           wait
           cat /tmp/load?.log > /tmp/load.log
@@ -64,12 +80,12 @@ jobs:
           grep -aE 'RemoveAll cleanup|DIAG1092' /tmp/load.log | grep -aA1 'RemoveAll cleanup' | head -20
 
       - name: Natural, the other live shells, eight at once
-        if: always()
+        if: always() && matrix.variant == 'after'
         run: |
           for shell in fish_live zsh_fpath_cursor_table zsh_source_cursor_table bash_errexit; do
             count=100; test $shell = bash_errexit && count=10
             for i in 1 2; do
-              go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$shell\$" -v -count=$count -timeout 30m > /tmp/other-$shell$i.log 2>&1 &
+              go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$shell\$" -v -count=$count -timeout 15m > /tmp/other-$shell$i.log 2>&1 &
             done
           done
           wait
@@ -78,16 +94,28 @@ jobs:
             sh /tmp/summary.sh /tmp/$shell.log
           done
 
+      - name: Natural, fish watched after the cleanup
+        if: always() && matrix.variant == 'after' && matrix.os == 'ubuntu-latest'
+        env:
+          TERMP_DIAG1092: linger
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do
+            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^fish_live\$" -v -count=50 -timeout 15m > /tmp/linger$i.log 2>&1 &
+          done
+          wait
+          cat /tmp/linger?.log > /tmp/linger.log
+          sh /tmp/summary.sh /tmp/linger.log
+
       - name: Settled, every live shell
-        if: always()
+        if: always() && matrix.variant == 'after' && matrix.os == 'ubuntu-latest'
         env:
           TERMP_DIAG1092: settle
         run: |
           for shell in bash_live_cursor_table bash_live_every_cursor bash_errexit zsh_fpath_cursor_table zsh_source_cursor_table zsh_fpath_every_cursor fish_live zsh_fpath; do
-            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$shell\$" -v -count=5 -timeout 30m > /tmp/settle-$shell.log 2>&1 || true
+            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^$shell\$" -v -count=5 -timeout 15m > /tmp/settle-$shell.log 2>&1 || true
             sh /tmp/summary.sh /tmp/settle-$shell.log
           done
-          go test ./cmd/termp -run '^TestZshCompletesOnFirstTab$' -v -count=10 -timeout 30m > /tmp/settle-first-tab.log 2>&1 || true
+          go test ./cmd/termp -run '^TestZshCompletesOnFirstTab$' -v -count=10 -timeout 15m > /tmp/settle-first-tab.log 2>&1 || true
           sh /tmp/summary.sh /tmp/settle-first-tab.log
 
       - name: Every failure line

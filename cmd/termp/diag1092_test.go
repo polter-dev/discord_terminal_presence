@@ -27,6 +27,11 @@ func startDiag1092(t *testing.T) *diag1092 {
 		for procState(d.pid) != "" && time.Since(d.at) < 20*time.Second {
 			time.Sleep(200 * time.Microsecond)
 		}
+		if os.Getenv("TERMP_DIAG1092") == "linger" {
+			procs := homeProcs(d.home)
+			time.Sleep(300 * time.Millisecond)
+			t.Logf("DIAG1092 linger procs=%q still=%q", procs, homeProcs(d.home))
+		}
 		t.Logf("DIAG1092 cleanup left=%q removed_after=%v shell_gone_after=%v late=%q", left, removed, time.Since(d.at), homeNames(d.home))
 	})
 	return d
