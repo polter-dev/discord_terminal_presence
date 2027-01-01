@@ -142,6 +142,82 @@ jobs:
           }
           EOF
 
+      - name: "Measure 1122"
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 9
+        run: |
+          set +e
+          . "$RUNNER_TEMP/lib.sh"
+          set +e
+          check=measure
+          cfg="$HOME/.config/systemd"; data="$HOME/.local/share/systemd/user"; run="$XDG_RUNTIME_DIR/systemd"
+          t=termp.service.d; s=service.d
+          exe="$HOME/.local/bin/termp"
+          put() { # path kind
+            mkdir -p "${1%/*}"
+            case $2 in
+              sleep300) printf '[Service]\nExecStart=\nExecStart=/usr/bin/sleep 300\n' >"$1" ;;
+              sleep400) printf '[Service]\nExecStart=\nExecStart=/usr/bin/sleep 400\n' >"$1" ;;
+              own) printf '[Service]\nExecStart=\nExecStart=%s start --foreground\n' "$exe" >"$1" ;;
+              harmless) printf '[Service]\nEnvironment=MEASURE=1\n' >"$1" ;;
+              unreadable) printf '[Service]\nExecStart=\nExecStart=/usr/bin/sleep 300\n' >"$1"; chmod 0 "$1" ;;
+              null) ln -s /dev/null "$1" ;;
+              dangling) ln -s /nonexistent/x "$1" ;;
+              folder) mkdir "$1" ;;
+            esac
+          }
+          m() { # title, then path kind pairs; removed afterwards
+            echo "=== CASE $1"; shift
+            clean >/dev/null 2>&1
+            termp autostart install </dev/null >install.out 2>&1 || cat install.out
+            want "$on" install >/dev/null
+            paths=()
+            while [ $# -gt 0 ]; do put "$1" "$2"; paths+=("$1"); echo "PUT $2 $1"; shift 2; done
+            [ -z "$closed" ] || chmod 0 "$closed"
+            sc daemon-reload || echo "RELOAD failed"
+            sc show -p ExecStart -p DropInPaths termp.service 2>&1 | cut -c1-400
+            sc reset-failed termp.service
+            sc restart termp.service || echo "RESTART failed"
+            main=$(sc show -p MainPID --value termp.service)
+            echo "RUNS $(ps -o args= -p "$main")"
+            bounded status >all.out 2>&1
+            grep -E '^ +(Installed|Loaded|Message)' all.out | cut -c1-400
+            if [ -n "$after" ]; then bounded $after; ls -l "$unit" "${paths[@]}" 2>&1; fi
+            [ -z "$closed" ] || chmod 755 "$closed"
+            for path in "${paths[@]}"; do rm -rf "$path"; rmdir "${path%/*}" 2>/dev/null; done
+          }
+          closed=; after=
+          m "no drop-in"
+          for dir in "$cfg/user" "$cfg/user.control" "$data" "$run/user.control" "$run/transient" "$run/user"; do
+            for name in $t $s; do m "one: $dir/$name" "$dir/$name/x.conf" sleep300; done
+          done
+          m "same name, own 300 data 400" "$cfg/user/$t/x.conf" sleep300 "$data/$t/x.conf" sleep400
+          m "same name, own 300 user.control 400" "$cfg/user/$t/x.conf" sleep300 "$cfg/user.control/$t/x.conf" sleep400
+          m "same name, own 300 run/user 400" "$cfg/user/$t/x.conf" sleep300 "$run/user/$t/x.conf" sleep400
+          m "same name, termp.service.d 300 in data, service.d 400 in own" "$data/$t/x.conf" sleep300 "$cfg/user/$s/x.conf" sleep400
+          m "null in own masks data" "$cfg/user/$t/x.conf" null "$data/$t/x.conf" sleep300
+          m "order: data a 300, own z 400" "$data/$t/a.conf" sleep300 "$cfg/user/$t/z.conf" sleep400
+          m "order: own a 300, data z 400" "$cfg/user/$t/a.conf" sleep300 "$data/$t/z.conf" sleep400
+          m "order: termp.service.d a 300, service.d z 400" "$cfg/user/$t/a.conf" sleep300 "$cfg/user/$s/z.conf" sleep400
+          m "order: service.d a 300, termp.service.d z 400" "$cfg/user/$s/a.conf" sleep300 "$cfg/user/$t/z.conf" sleep400
+          m "undone in own" "$cfg/user/$t/a.conf" sleep300 "$cfg/user/$t/z.conf" own
+          for kind in harmless null dangling folder; do
+            m "undone in own, the undoing one hidden by $kind in user.control" "$cfg/user/$t/a.conf" sleep300 "$cfg/user/$t/z.conf" own "$cfg/user.control/$t/z.conf" $kind
+          done
+          m "undone in own, harmless with another name in data" "$cfg/user/$t/a.conf" sleep300 "$cfg/user/$t/z.conf" own "$data/$t/m.conf" harmless
+          m "unreadable file in data" "$data/$t/x.conf" unreadable
+          closed="$data/$t"
+          m "folder with mode 0 in data" "$data/$t/x.conf" sleep300
+          closed=; after="autostart uninstall"
+          m "plain uninstall, data" "$data/$t/x.conf" sleep300
+          m "plain uninstall, data service.d" "$data/$s/x.conf" sleep300
+          m "plain uninstall, own" "$cfg/user/$t/x.conf" sleep300
+          after="autostart uninstall --force"
+          m "forced uninstall, own" "$cfg/user/$t/x.conf" sleep300
+          clean >/dev/null 2>&1
+          echo "MEASURED ALL"
+          exit 1 # nothing below is wanted here
+
       - name: "Check 1: install, status, disable, enable, stop and uninstall"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 3
