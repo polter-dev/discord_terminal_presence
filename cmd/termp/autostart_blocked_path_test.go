@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,6 +112,8 @@ func (s blockedShape) build(t *testing.T, home string) string {
 	case "link through a file":
 		matrixFile(t, filepath.Join(home, "target"), []byte("mine"))
 		link(filepath.Join(home, "target/sub"), path)
+	case "link loop":
+		link(path, path)
 	case "dangling link":
 		link(filepath.Join(home, "target/sub"), path)
 	}
@@ -292,6 +295,69 @@ func TestLoadedJobBelowABlockedPathIsAnOrphan(t *testing.T) {
 					}
 					if out, err := captureStdout(t, func() error { return install([]string{"--force"}) }); err != nil {
 						t.Errorf("termp autostart install fails: %q", matrixOutcome(out, err))
+					}
+				})
+			}
+		}
+	}
+}
+
+// An install below a blocked path says what blocks it, as enable and disable do, and setup that
+// ends with start at login on still keeps the other choices and quotes the same sentence (#1089).
+func TestInstallNamesWhatBlocksTheDefinition(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd and systemd definitions name Unix paths")
+	}
+	const skipped = "Autostart: skipped (the reason is printed when setup exits) / config: saved with start_at_login = true / on exit: Warning: setup saved your config but skipped autostart: "
+	for _, test := range []struct {
+		goos, state, kept string // kept is what setup says about autostart
+		build             func(*testing.T, *matrixEnv)
+	}{
+		{"linux", "no unit", "start at login was not set up: ", matrixLinux(nil, "", true)},
+		{"darwin", "job not loaded", "start at login was not set up: ", matrixDarwin(nil, false, "")},
+		{"darwin", "job loaded", "autostart was left as it is: ", matrixDarwin(nil, true, "")},
+	} {
+		loop := blockedShape{"link loop", map[string]string{"linux": ".config", "darwin": "Library/LaunchAgents"}[test.goos], ": file exists"}
+		for _, shape := range append(blockedShapes(test.goos), loop) {
+			for _, command := range matrixCommands() {
+				says, listed := map[string]string{"autostart install": "", "autostart install --force": "", "setup, start at login off -> on": skipped + test.kept}[command.name]
+				if !listed || shape.says == "" {
+					continue
+				}
+				t.Run(test.goos+"/"+test.state+"/"+command.name+"/"+shape.kind+" at "+shape.at, func(t *testing.T) {
+					var env *matrixEnv
+					var path string
+					cell := matrixRun(t, test.goos, matrixState{build: func(t *testing.T, e *matrixEnv) {
+						env = e
+						env.home = filepath.Join(env.home, "a\x1b[31m\n\u202eb") // must not be printed raw
+						t.Setenv("HOME", env.home)
+						test.build(t, env)
+						path = shape.build(t, env.home)
+					}}, command)
+					if shape.kind == "link loop" {
+						// Pins what #1084 is open for: the raw error, and a loaded job that setup does not see.
+						says = strings.Replace(says, "autostart was left as it is", "start at login was not set up", 1) + "mkdir "
+					}
+					_, err := env.manager.Install(env.exe, command.forced)
+					var cause *os.PathError
+					if !errors.As(err, &cause) {
+						t.Fatalf("Install() = %q, without the file error that caused it", err)
+					}
+					text := cell.text
+					if !command.setup {
+						text = terminalError(err) // as main prints it
+					}
+					if want := says + terminaltext.SanitizeSingleLine(path) + shape.says; text != want {
+						t.Errorf("printed %q\nwant    %q", text, want)
+					}
+					if cell.changes != "nothing" || cell.definition != "unchanged" {
+						t.Errorf("changing calls: %s, definition: %s; want no change", cell.changes, cell.definition)
+					}
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := env.manager.Install(env.exe, command.forced); err != nil {
+						t.Errorf("the install still fails with the path clear: %q", err)
 					}
 				})
 			}

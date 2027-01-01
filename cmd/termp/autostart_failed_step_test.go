@@ -94,10 +94,10 @@ func TestSetupAutostartStepFailures(t *testing.T) {
 		{"a file in the place of a folder", "linux", false, true, func(t *testing.T, env *matrixEnv) {
 			matrixLinux(nil, "", true)(t, env)
 			matrixFile(t, filepath.Join(env.home, ".config"), nil)
-		}, []string{"Autostart: skipped", "start_at_login = true", "start at login was not set up: mkdir "}},
+		}, []string{"Autostart: skipped", "start_at_login = true", "start at login was not set up: HOME/.config is not a folder; "}},
 		{"a link that leads nowhere above the plist of a loaded job", "darwin", false, true,
 			matrixDangling(filepath.Join("Library", "LaunchAgents"), matrixDarwin(nil, true, "")),
-			[]string{"Autostart: skipped", "start_at_login = true", "autostart was left as it is: mkdir "}},
+			[]string{"Autostart: skipped", "start_at_login = true", "autostart was left as it is: HOME/Library/LaunchAgents is a link that leads nowhere; "}},
 		{"the unit is a link through a file", "linux", false, true, func(t *testing.T, env *matrixEnv) {
 			matrixLinux(nil, "", true)(t, env)
 			matrixFile(t, filepath.Join(env.home, "file"), nil)
@@ -108,7 +108,7 @@ func TestSetupAutostartStepFailures(t *testing.T) {
 			if err := os.Symlink(filepath.Join(env.home, "file", "unit"), filepath.Join(folder, service.ServiceName)); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"Autostart: skipped", "start_at_login = true", "start at login was not set up: snapshot systemd unit definition: "}},
+		}, []string{"Autostart: skipped", "start_at_login = true", "start at login was not set up: HOME/.config/systemd/user/termp.service is a link that leads nowhere; "}},
 		{"the unit's folder is read-only and systemd gives no answer", "linux", true, false, unremovable("linux", closed),
 			leftAsItIs("make that folder writable first")},
 		{"the plist's folder is read-only and launchd gives no answer", "darwin", true, false, unremovable("darwin", closed),
