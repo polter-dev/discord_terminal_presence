@@ -55,6 +55,23 @@ jobs:
       - name: Completion in real shells
         run: go test ./cmd/termp -run '^TestCompletionOffersOnlyWordsTheCommandAccepts$' -v -count=1
 
+      # fish 4.0.0 to 4.0.2, which Debian 13 has, compares words wrongly (#1131); the runner's does not.
+      - name: Completion in Debian 13's fish
+        if: matrix.os == 'ubuntu-latest'
+        timeout-minutes: 10
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -v "$(go env GOMODCACHE):/go/pkg/mod:ro" -w /src \
+            -e TERMP_REQUIRE_SHELL=fish golang:1.24.13-trixie sh -euc '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends fish > /tmp/apt.log
+              fish --version
+              case "$(fish --version)" in
+                *" 4.0."[0-2]) ;;
+                *) echo "::error::this fish is not 4.0.0 to 4.0.2, so the step no longer covers #1131: use an image that has one, or remove the step"; exit 1 ;;
+              esac
+              go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts$/^fish$" -v -count=1
+            '
+
       # Verbose, so the log shows which sh and awk ran.
       - name: Installer in real shells
         run: go test . -run '^TestInstaller' -v -count=1
