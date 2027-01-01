@@ -116,6 +116,21 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 		{"darwin empty encoding", "darwin", strings.Replace(plistWith(ownArguments), "UTF-8", "", 1), ""},
 		{"darwin two byte order marks", "darwin", "\ufeff\ufeff" + plistWith(ownArguments), ""},
 		{"darwin byte order mark after the XML declaration", "darwin", strings.Replace(plistWith(ownArguments), "?>", "?>\ufeff", 1), ""},
+		{"darwin UTF-7 file, lower-case encoding", "darwin", `<?xml-x encoding="utf-7"?><!-- +AC0ALQA+- <plist><dict><key>Program</key><string>/opt/other/tool</string></dict></plist> --><plist><dict>` + ownArguments + `</dict></plist>`, ""},
+		// It ends a tag at the first ">", so it sees another program, or no program, in these (#1102).
+		{"darwin > in an attribute of the Program key", "darwin", plistWith(`<key>Program</key><string>/opt/other/tool</string><key a=">">Program</key><string>` + current + `</string>`), ""},
+		{"darwin > in a single-quoted attribute of the Program key", "darwin", plistWith(`<key>Program</key><string>/opt/other/tool</string><key a='>'>Program</key><string>` + current + `</string>`), ""},
+		{"darwin > in an attribute of the ProgramArguments key", "darwin", plistWith(strings.Replace(ownArguments, "<key>", `<key a=">">`, 1)), ""},
+		{"darwin > in an attribute of Program", "darwin", plistWith(`<key>Program</key><string a=">">` + current + `</string>`), ""},
+		{"darwin > in an attribute of the first ProgramArguments entry", "darwin", plistWith(strings.Replace(ownArguments, "<string>", `<string a=">">`, 1)), ""},
+		// It rejects these files.
+		{"darwin > in an attribute of the ProgramArguments array", "darwin", plistWith(strings.Replace(ownArguments, "<array>", `<array a=">">`, 1)), ""},
+		{"darwin > in an attribute of a nested key", "darwin", plistWith(ownArguments + `<key>EnvironmentVariables</key><dict><key a="/>">A</key><string>b</string></dict>`), ""},
+		{"darwin > in the version of the plist", "darwin", strings.Replace(plistWith(ownArguments), `"1.0">`, `">">`, 1), ""},
+		// It keeps the type of a value, and launchd.plist(5) asks for strings here (#1102).
+		{"darwin data as Program", "darwin", plistWith(`<key>Program</key><data>` + current + `</data><key>ProgramArguments</key><array><string>/opt/other/tool</string></array>`), ""},
+		{"darwin data as the first ProgramArguments entry", "darwin", plistWith(`<key>ProgramArguments</key><array><data>` + current + `</data><string>start</string></array>`), ""},
+		{"darwin data in ProgramArguments", "darwin", plistWith(strings.Replace(ownArguments, "<string>start</string>", "<data>AAAA</data>", 1)), ""},
 		// Apple's parser takes a key in an array as a string, so the first entry is what runs.
 		{"darwin key in ProgramArguments", "darwin", plistWith(`<key>ProgramArguments</key><array><string>/opt/other/tool</string><key>Program</key><string>` + current + `</string></array>`), ""},
 		{"darwin key in ProgramArguments, unknown element after it", "darwin", plistWith(strings.Replace(ownArguments, "</array>", "<key>Program</key><string>/opt/other/tool</string><foo/></array>", 1)), ""},
@@ -264,6 +279,8 @@ WantedBy=default.target
 		{"darwin byte order mark", "darwin", current, "\ufeff" + plistWith(`<key>Program</key><string>`+current+`</string>`), ""},
 		{"darwin declaration in single quotes, processing instruction and short DOCTYPE", "darwin", current, `<?xml version='1.0' encoding='utf-8'?><?x y?><!DOCTYPE plist><plist><dict><key>Program</key><string>` + current + `</string></dict></plist>`, ""},
 		{"darwin CRLF line ends", "darwin", current, strings.ReplaceAll(plistWith(`<key>Program</key>`+"\n"+`<string>`+current+`</string>`), "\n", "\r\n"), ""},
+		// It reads past an attribute without a raw ">", and white space in a tag (#1102).
+		{"darwin attributes", "darwin", current, strings.Replace(plistWith("<key a='/\"\n'>Program</key ><string a=\"&gt;\">"+current+"</string>"), "<true/>", `<true a="b" />`, 1), ""},
 		// systemd keeps the white space too, also when it applies a drop-in (#1040).
 		{"linux file name ending in white space", "linux", current + " ", "[Service]\nExecStart=" + systemdEscapeExecArg(current+" ") + " start\n", "[Service]\nRestart=always\n"},
 		// Hand-written (#1040). macOS runs nothing from the first; systemd ignores this white space.

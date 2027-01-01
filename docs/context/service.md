@@ -636,13 +636,26 @@ All of this was judged by `plutil`. Real launchd on a runner agreed on keys afte
 inside keys and values and between elements, and the three rules (it refuses an empty `Program`). Not
 run there: a bare `dict`, a comment after `</plist>`, a key without a value, a nested `plist`, a `key` in an
 array, a processing instruction, a carriage return.
+Apple's parser also ends every tag at the first `>`, in an attribute's quotes or not, so
+`<key a=">">Program</key>` is another key for it, and a plist that runs another program read as termp's own.
+`launchAgentToken` refuses a start tag with such a `>` anywhere in the file (#1102); Go's decoder refuses
+attributes in an end tag itself. Other attributes are read past, as Apple's parser does, and `&gt;` in one
+is fine. No termp version, `plutil` or Python's `plistlib` writes an attribute but `version="1.0"`. The
+price is that a hand-written plist that runs termp and has such a `>` in a place where it does no harm
+needs `--force`.
+`Program` must be a `string` and `ProgramArguments` an array of only `string` elements (#1102), as
+launchd.plist(5) says. Before, a `Program` of type `data` with termp's path in it read as own, also beside
+`ProgramArguments` that name another program; whether launchd runs those was not tried. Apple's parser
+accepts other types there, so a hand-written plist that runs termp with an `integer` argument needs `--force`.
 Remaining gaps, the same before #1053: the reader does not validate the file, so a plist that names termp
-as its program reads as own although Apple's parser rejects it or sees something else, when it has:
-a DOCTYPE or another declaration between elements; stray text between elements; CDATA between elements;
-a second value for a key, or a value without a key; an unknown or prefixed element; an integer, date or
-other scalar with a wrong value; a nested key without a value; or a `Program` of type `data`. No termp
+as its program reads as own although Apple's parser rejects it, when it has:
+a DOCTYPE or another declaration between elements; stray text between elements; CDATA between elements or
+in a `data`; a second value for a key, or a value without a key; an unknown or prefixed element; an integer,
+date, `true` or other scalar with a wrong value or none; a nested key without a value; an empty `plist` deeper
+in the file; or a character reference with many leading zeros (`&#x0000000074;`) or for a surrogate. No termp
 version writes any of these. To reach one, a user must edit by hand a plist that names termp as the
-program; a plain `uninstall` then removes it without `--force`.
+program; a plain `uninstall` then removes it without `--force`. In the comparison for #1102 no plist read
+as own for which `plutil` yields another program or none.
 In a unit file systemd ignores the same white space as termp, around a line, a key and a
 value (read in the v255 source, not run). A hand-written plist whose program path ends in `/` or `/.` reads as own only when the rest
 of it is the running termp's own path: through a different link to the same file it read as own
