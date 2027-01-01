@@ -1,0 +1,18 @@
+termp $c
+termp 'start'
+termp "autostart" install
+termp auto\start
+termp -v
+termp install
+termp -v --verbose start
+termp --verbose uninstall
+termp --verbose autostart uninstall
+termp foo install
+termp settings
+termp update
+termp watch
+X=1 termp start
+command termp autostart install
+sudo termp start
+termp status; termp start
+echo autostart | termp start
