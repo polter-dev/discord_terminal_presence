@@ -397,16 +397,20 @@ jobs:
           done
           exit "$failed"
 
-      - name: "Check 7: no command makes systemd open a pipe in a drop-in folder (#1081)"
+      - name: "Check 7: no command makes systemd open a pipe in a drop-in folder (#1081, #1108)"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 6
         run: |
           . "$RUNNER_TEMP/lib.sh"
           target="$HOME/drop-in-pipe"
           mkfifo "$target"
-          for kind in pipe link service.d; do
+          for kind in pipe link service.d ~/.config/systemd/user.control ~/.local/share/systemd/user \
+            "$XDG_RUNTIME_DIR"/systemd/{user.control,transient,user,generator.early,generator,generator.late}; do
             dropin="$unit.d/x.conf"
-            [ "$kind" != service.d ] || dropin="${unit%/*}/service.d/x.conf"
+            case $kind in
+              service.d) dropin="${unit%/*}/service.d/x.conf" ;;
+              /*) dropin="$kind/termp.service.d/x.conf" ;; # the user's other unit folders (#1108)
+            esac
             reason="systemd drop-in $dropin is a pipe, not a file, so systemd was not asked about termp.service; remove it"
             for command in status stop "setup to on" "setup to off" "autostart install" "autostart install --force" \
               "autostart enable" "autostart disable" "autostart uninstall" "autostart uninstall --force" \
