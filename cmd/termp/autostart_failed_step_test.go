@@ -51,6 +51,9 @@ func TestSetupAutostartStepFailures(t *testing.T) {
 			matrixLinux(nil, "", true)(t, env)
 			matrixFile(t, filepath.Join(env.home, ".config"), nil)
 		}, []string{"Autostart: skipped", "start_at_login = true", "start at login was not set up: mkdir "}},
+		{"a link that leads nowhere above the plist of a loaded job", "darwin", false, true,
+			matrixDangling(filepath.Join("Library", "LaunchAgents"), matrixDarwin(nil, true, "")),
+			[]string{"Autostart: skipped", "start_at_login = true", "autostart was left as it is: mkdir "}},
 		{"the unit is a link through a file", "linux", false, true, func(t *testing.T, env *matrixEnv) {
 			matrixLinux(nil, "", true)(t, env)
 			matrixFile(t, filepath.Join(env.home, "file"), nil)

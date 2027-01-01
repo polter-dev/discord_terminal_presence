@@ -153,7 +153,8 @@ unloaded the job, or fail while launchd still has it. Without a plist `Loaded` i
 launchd does not answer, never "no". A plist path that is blocked by a file or by a link that leads
 nowhere is the same state while the job is loaded (#1055): `stop` and setup say and do the same, and
 `status` names what is in the way in place of `termp autostart install`, which cannot work there
-(`TestLoadedJobBelowABlockedPathIsAnOrphan`). Setup that ends with start at login on still fails there (#897).
+(`TestLoadedJobBelowABlockedPathIsAnOrphan`). Setup that ends with
+start at login on saves the choices there and leaves the job as it is (#897).
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
