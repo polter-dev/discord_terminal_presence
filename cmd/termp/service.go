@@ -269,7 +269,7 @@ func uninstallAutostart(force, stopAfter bool) error {
 
 // autostartRemovalRefusal returns the refusal a removal would end in, or nil. The service
 // layer refuses before it changes anything. It refuses a forced one only when the definition's
-// folder cannot be read (#923), or the definition cannot be removed (#1056).
+// folder cannot be read (#923), a drop-in is a pipe (#1081), or the definition cannot be removed (#1056).
 func autostartRemovalRefusal(force bool) error {
 	manager := newAutostartManager()
 	state := manager.DefinitionState()

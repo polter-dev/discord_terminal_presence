@@ -132,6 +132,14 @@ jobs:
             bounded autostart install || bad "autostart install failed"
             want "$on" "autostart install"
           }
+          # Asks nothing about termp.service, for which systemd would open the pipe.
+          answers() { timeout 5 systemctl --user show -p Version >/dev/null 2>&1; }
+          setup_with() { # the keys, as a person types them; "screen" is not asked for its colours
+            echo "\$ termp setup"
+            (for key in "$1" '\r' '\r' '\r'; do sleep 1; printf "$key"; done; sleep 4; printf '\r'; sleep 1) |
+              TERM=screen timeout 20 script -qec 'stty rows 40 cols 200; termp setup' termp.out >/dev/null || return 1
+            grep -a "skipped autostart" termp.out
+          }
           EOF
 
       - name: "Check 1: install, status, disable, enable, stop and uninstall"
@@ -332,20 +340,12 @@ jobs:
           done
           exit "$failed"
 
-      # Last: a termp that makes systemd open the pipe blocks the user manager.
+      # Last, as is check 7: a termp that makes systemd open the pipe blocks the user manager.
       - name: "Check 6: no command makes systemd open a pipe at the unit path (#1031)"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 8
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          # Asks nothing about termp.service, for which systemd would open the pipe.
-          answers() { timeout 5 systemctl --user show -p Version >/dev/null 2>&1; }
-          setup_with() { # the keys, as a person types them; "screen" is not asked for its colours
-            echo "\$ termp setup"
-            (for key in "$1" '\r' '\r' '\r'; do sleep 1; printf "$key"; done; sleep 4; printf '\r'; sleep 1) |
-              TERM=screen timeout 20 script -qec 'stty rows 40 cols 200; termp setup' termp.out >/dev/null || return 1
-            grep -a "skipped autostart" termp.out
-          }
           pipe="$HOME/pipe"
           mkfifo "$pipe"
           reason="termp.service is a pipe, not a file, so systemd was not asked about it"
@@ -392,6 +392,62 @@ jobs:
                 if [ "$command" != stop ] && [ "$now" != "$before" ]; then bad "it changed '$before' to '$now'"; fi
                 rm -f "$unit" # before clean names the unit: for a link even `systemctl stop` opens the pipe
               done
+            done
+          done
+          exit "$failed"
+
+      - name: "Check 7: no command makes systemd open a pipe in a drop-in folder (#1081)"
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 6
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          target="$HOME/drop-in-pipe"
+          mkfifo "$target"
+          for kind in pipe link service.d; do
+            dropin="$unit.d/x.conf"
+            [ "$kind" != service.d ] || dropin="${unit%/*}/service.d/x.conf"
+            reason="systemd drop-in $dropin is a pipe, not a file, so systemd was not asked about termp.service; remove it"
+            for command in status stop "setup to on" "setup to off" "autostart install" "autostart install --force" \
+              "autostart enable" "autostart disable" "autostart uninstall" "autostart uninstall --force" \
+              "uninstall --all --yes" "uninstall --all --yes --force"; do
+              if [ "$kind" != pipe ] && [ "$command" != status ] && [ "$command" != "autostart uninstall --force" ]; then continue; fi
+              check="check 7, $kind, $command"
+              echo "--- $kind: $command ---"
+              clean
+              install_running
+              mkdir -p "${dropin%/*}"
+              if [ "$kind" = link ]; then ln -s "$target" "$dropin"; else mkfifo "$dropin"; fi
+              before="$(ls -ld --time-style=full-iso "$unit" "$dropin") $(daemons)"
+              exit=0
+              case $command in
+                "setup to off") setup_with ' ' || exit=$? ;;
+                "setup to on") setup_with '' || exit=$? ;;
+                *) bounded $command || exit=$? ;;
+              esac
+              if ! answers; then
+                bad "after termp $command systemctl --user does not answer within 5 s; nothing after this could count"
+                exit 1
+              fi
+              echo "the user manager answers after termp $command"
+              code=1
+              case $command in status | stop | setup*) code=0 ;; esac
+              [ "$exit" = "$code" ] || bad "exit $exit, want $code"
+              if [ "$command" != stop ]; then # which says that autostart could not be checked
+                grep -aqF "$reason" termp.out || bad "it does not say: $reason"
+                now="$(ls -ld --time-style=full-iso "$unit" "$dropin") $(daemons)"
+                [ "$now" = "$before" ] || bad "it changed '$before' to '$now'"
+              fi
+              rm "$dropin" # as the text says
+              rmdir "${dropin%/*}"
+              case $command in
+                stop | setup*) continue ;;
+                *) bounded $command || bad "$command failed after following the advice" ;;
+              esac
+              case $command in
+                *uninstall*) want "$off" "$command" ;;
+                *disable) want "loaded inactive disabled no-daemon" "$command" ;;
+                *) want "$on" "$command" ;;
+              esac
             done
           done
           exit "$failed"

@@ -84,6 +84,7 @@ type State struct {
 	Unchecked bool
 	// Unreadable comes with Unchecked when the user may not look into the definition's folder
 	// (macOS and Linux). No command can change a definition there, with --force either (#923).
+	// The same holds while a pipe among the unit's drop-ins keeps termp from asking systemd (#1081).
 	Unreadable bool
 	// Orphaned: launchd has the job loaded although its plist is gone (macOS, #1012) or its path is blocked (#1055).
 	// From Uninstall and Disable: it had, and they unloaded it.
