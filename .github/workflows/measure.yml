@@ -1,0 +1,156 @@
+name: Measure 1081
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  termp:
+    # Each termp command on a fresh runner, because a blocked user manager does not recover.
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        command: [stop, "setup to on", "setup to off", "autostart install --force", "autostart uninstall --force"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run one command with a pipe in the drop-in folder
+        timeout-minutes: 5
+        env:
+          COMMAND: ${{ matrix.command }}
+        run: |
+          go build -o "$HOME/.local/bin/termp" ./cmd/termp
+          export PATH="$HOME/.local/bin:$PATH"
+          unit="$HOME/.config/systemd/user/termp.service"
+          answers() { timeout 5 systemctl --user show -p Version >/dev/null 2>&1; }
+          timeout 30 termp autostart install
+          mkdir -p "$unit.d"
+          mkfifo "$unit.d/x.conf"
+          answers || { echo "MEASURE blocked before termp ran"; exit 1; }
+          key=''
+          [ "$COMMAND" != "setup to off" ] || key=' '
+          code=0
+          case $COMMAND in
+            setup*)
+              (for k in "$key" '\r' '\r' '\r'; do sleep 1; printf "$k"; done; sleep 4; printf '\r'; sleep 1) |
+                TERM=screen timeout 20 script -qec 'stty rows 40 cols 200; termp setup' termp.out >/dev/null || code=$? ;;
+            *) timeout -k 2 20 termp $COMMAND </dev/null || code=$? ;;
+          esac
+          if answers; then echo "MEASURE termp $COMMAND: exit $code; manager answers"; else
+            echo "MEASURE termp $COMMAND: exit $code; manager BLOCKED"; exit 1; fi
+
+  kinds:
+    # One kind of entry on a fresh runner; the calls stop at the first one that blocks the manager.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [pipe, pipe-stopped, link, folder-link, folder-is-pipe, harmless-names, socket, device, null-link, parent, data-home, runtime, no-unit, unit-deleted, quiet-link-loop]
+    steps:
+      - name: Ask systemd about a unit with this entry
+        timeout-minutes: 3
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          systemctl --version | head -n 1
+          user="$HOME/.config/systemd/user"
+          unit="$user/termp.service"
+          answers() { timeout 5 systemctl --user show -p Version >/dev/null 2>&1; }
+          mkdir -p "$user"
+          printf '[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=default.target\n' >"$unit"
+          [ "$KIND" != no-unit ] || rm "$unit"
+          systemctl --user daemon-reload
+          [ "$KIND" = no-unit ] || systemctl --user enable --now termp.service
+          [ "$KIND" != pipe-stopped ] || systemctl --user disable --now termp.service
+          [ "$KIND" != unit-deleted ] || rm "$unit"
+          folder="$unit.d"
+          case $KIND in
+            parent) folder="$user/service.d" ;;
+            data-home) folder="$HOME/.local/share/systemd/user/termp.service.d" ;;
+            runtime) folder="$XDG_RUNTIME_DIR/systemd/user/termp.service.d" ;;
+            folder-link) mkdir "$HOME/real"; ln -s "$HOME/real" "$folder" ;;
+            folder-is-pipe) mkfifo "$folder" ;;
+          esac
+          [ "$KIND" = folder-is-pipe ] || mkdir -p "$folder"
+          case $KIND in
+            folder-is-pipe) ;;
+            harmless-names) mkfifo "$folder/x.txt" "$folder/.x.conf" "$folder/conf" "$folder/x.conf~" "$folder/x.conf.bak"; mkdir "$folder/sub.conf"; mkfifo "$folder/sub.conf/y.conf" ;;
+            link) mkfifo "$HOME/target"; ln -s "$HOME/target" "$folder/x.conf" ;;
+            socket) (cd "$folder" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or die $!' x.conf) ;;
+            device) ln -s /dev/zero "$folder/x.conf" ;;
+            null-link) ln -s /dev/null "$folder/x.conf" ;;
+            quiet-link-loop) ln -s x.conf "$folder/x.conf" ;;
+            *) mkfifo "$folder/x.conf" ;;
+          esac
+          ls -laR "$folder"
+          for call in is-active is-enabled daemon-reload "restart" "disable --now" "enable --now"; do
+            code=0
+            target=termp.service
+            [ "$call" != daemon-reload ] || target=
+            out=$(timeout 10 systemctl --user $call $target 2>&1) || code=$?
+            if answers; then echo "MEASURE $KIND, systemctl --user $call: exit $code, '$out'; manager answers"; else
+              echo "MEASURE $KIND, systemctl --user $call: exit $code, '$out'; manager BLOCKED"; exit 1; fi
+          done
+
+  opened:
+    # Which regular files the user manager opens, as inotify sees it; nothing can block here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Watch every folder while systemd is asked
+        timeout-minutes: 3
+        run: |
+          systemctl --version | head -n 1
+          systemctl --user show -p UnitPath --value | tr ' ' '\n'
+          cat >watch.py <<'EOF'
+          import ctypes, os, select, struct, subprocess, time
+          home, run = os.environ["HOME"], os.environ["XDG_RUNTIME_DIR"]
+          user = home + "/.config/systemd/user"
+          os.makedirs(user, exist_ok=True)
+          unit = user + "/termp.service"
+          open(unit, "w").write("[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=default.target\n")
+          folders = [d + "/" + name for d in (user, home + "/.local/share/systemd/user", run + "/systemd/user",
+                                               home + "/.config/systemd/user.control", run + "/systemd/user.control", run + "/systemd/transient")
+                     for name in ("termp.service.d", "service.d", "termp.service.wants")]
+          for folder in folders:
+              os.makedirs(folder, exist_ok=True)
+              tag = folder.replace("/", "_")
+              # a later folder hides a file of the same name, so each has its own
+              for name in (tag + ".conf", tag + ".txt", "." + tag + ".conf", tag + ".conf~"):
+                  open(folder + "/" + name, "w").write("[Unit]\n")
+          libc = ctypes.CDLL(None, use_errno=True)
+          fd = libc.inotify_init1(os.O_NONBLOCK)
+          watched = {libc.inotify_add_watch(fd, f.encode(), 0x20): f for f in folders + [user]}
+          def events():
+              seen = []
+              while select.select([fd], [], [], 0.5)[0]:
+                  data = os.read(fd, 65536)
+                  while data:
+                      wd, mask, _, size = struct.unpack("iIII", data[:16])
+                      name = data[16:16 + size].rstrip(b"\0").decode()
+                      data = data[16 + size:]
+                      if name and not mask & 0x40000000:
+                          seen.append(watched[wd].replace(home, "HOME").replace(run, "RUNTIME") + "/" + name.replace(home.replace("/", "_"), "").replace(run.replace("/", "_"), ""))
+              return sorted(set(seen))
+          events()
+          def call(*args):
+              out = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=20)
+              print("MEASURE systemctl --user", *args, "exit", out.returncode, repr((out.stdout + out.stderr).strip()))
+              for name in events():
+                  print("    OPENED", name)
+          call("is-active", "termp.service"); call("is-enabled", "termp.service"); call("daemon-reload")
+          call("enable", "--now", "termp.service"); call("is-active", "termp.service"); call("is-enabled", "termp.service")
+          call("daemon-reload"); call("stop", "termp.service"); call("disable", "--now", "termp.service")
+          os.remove(unit)
+          print("--- without the unit file ---")
+          call("is-active", "termp.service"); call("is-enabled", "termp.service"); call("daemon-reload"); call("disable", "--now", "termp.service"); call("stop", "termp.service")
+          EOF
+          python3 watch.py
