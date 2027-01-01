@@ -1,0 +1,38 @@
+package main
+
+// Temporary diagnostic for #1092. Throwaway branch only.
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// diag1092 runs as soon as the driver has exited. An existing process may be a zombie.
+func diag1092(t *testing.T, shell, home string, start time.Time) {
+	took := time.Since(start).Round(time.Millisecond)
+	raw, _ := os.ReadFile(filepath.Join(home, "shellpid"))
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Logf("DIAG %s nopid took=%v", shell, took)
+		return
+	}
+	exists := syscall.Kill(pid, 0) == nil
+	state := "gone"
+	if stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		fields := strings.Fields(string(stat[strings.LastIndex(string(stat), ")")+1:]))
+		state = fields[0]
+	}
+	_, historyErr := os.Stat(filepath.Join(home, ".bash_history"))
+	driver, _ := os.ReadFile(filepath.Join(home, "pid"))
+	same := "none"
+	if len(driver) > 0 {
+		same = strconv.FormatBool(strings.TrimSpace(string(driver)) == strconv.Itoa(pid))
+	}
+	slow := took > 60*time.Second
+	t.Logf("DIAG %s exists=%v state=%s history=%v samepid=%s slow=%v | took=%v", shell, exists, state, historyErr == nil, same, slow, took)
+}
