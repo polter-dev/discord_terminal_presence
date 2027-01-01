@@ -984,15 +984,17 @@ func TestFishCompletionOffersVerboseOnlyWhereAccepted(t *testing.T) {
 	for _, command := range commandNames() {
 		// -h stops every command during flag parsing, so only a rejected -v is an error.
 		accepted := dispatchCommand(command, []string{"-v", "-h"}) == nil
-		if offered := slices.Contains(fishOptions(script, []string{command}), "--verbose"); offered != accepted {
+		if offered := slices.Contains(fishOptions(t, script, []string{command}), "--verbose"); offered != accepted {
 			t.Errorf("fish offers -v/--verbose for %q = %t, but the command accepts it = %t", command, offered, accepted)
 		}
 	}
 }
 
 // fishOptions evaluates the generated fish conditions against the words before
-// the cursor, so the check does not need fish installed.
-func fishOptions(script string, before []string) []string {
+// the cursor, so the check does not need fish installed. It compares whole words, as
+// __termp_seen does; fish's own helper does not in 4.0.0 to 4.0.2 (#1131).
+func fishOptions(t *testing.T, script string, before []string) []string {
+	t.Helper()
 	var options []string
 	for _, line := range strings.Split(script, "\n") {
 		rest, ok := strings.CutPrefix(line, "complete -c termp -n '")
@@ -1002,9 +1004,13 @@ func fishOptions(script string, before []string) []string {
 		condition, action, _ := strings.Cut(rest, "'")
 		matches := true
 		for _, clause := range strings.Split(condition, "; and ") {
-			names, negated := strings.CutPrefix(clause, "not ")
+			call, negated := strings.CutPrefix(clause, "not ")
+			names, ok := strings.CutPrefix(call, "__termp_seen ")
+			if !ok {
+				t.Fatalf("fish condition does not use __termp_seen: %s", line)
+			}
 			seen := false
-			for _, name := range strings.Fields(names)[1:] {
+			for _, name := range strings.Fields(names) {
 				seen = seen || slices.Contains(before, name)
 			}
 			matches = matches && seen != negated
@@ -1130,9 +1136,14 @@ var completionTable = []struct{ before, after, want string }{
 	{before: "autostart status -v", want: "-v --verbose -h --help"},
 	{before: "autostart status --verbose", want: "-v --verbose -h --help"},
 	{before: "autostart install", want: "--force -h --help"},
+	{before: "autostart install --force", want: "--force -h --help"},
+	{before: "--verbose autostart install", want: "--force -h --help"},
+	{before: "-v install", want: "--force -h --help"},
 	{before: "autostart uninstall", want: "--all --yes --force -h --help"},
 	{before: "autostart uninstall --all", want: "--all --yes --force -h --help"},
 	{before: "start", want: "-f --foreground -d --detach -v --verbose -h --help"},
+	{before: "-v start", want: "-f --foreground -d --detach -v --verbose -h --help"},
+	{before: "--verbose start", want: "-f --foreground -d --detach -v --verbose -h --help"},
 	{before: "config", want: "init -h --help"},
 	{before: "config", after: "init", want: "init -h --help"},
 	{before: "config init", want: initFlags},
@@ -1169,7 +1180,7 @@ func TestCompletionOffersOnlyWordsTheCommandAccepts(t *testing.T) {
 			var zshOffers func(before, after string) ([]string, string)
 			switch name {
 			case "fish conditions":
-				fishOffers = func(before string) []string { return fishOptions(script, strings.Fields(before)) }
+				fishOffers = func(before string) []string { return fishOptions(t, script, strings.Fields(before)) }
 			case "fish":
 				fishOffers = realFishOptions(t)
 			case "zsh fpath":

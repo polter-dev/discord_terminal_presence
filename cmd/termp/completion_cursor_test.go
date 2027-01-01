@@ -324,15 +324,18 @@ func TestCompletionTableMatchesTheParser(t *testing.T) {
 	previous := verbose
 	t.Cleanup(func() { verbose = previous })
 	for _, tt := range completionTable {
-		before := strings.Fields(tt.before)
-		if len(before) == 0 {
+		if tt.before == "" {
 			continue
+		}
+		command, before, _, err := parseRoot(strings.Fields(tt.before))
+		if err != nil {
+			t.Fatalf("termp %s: %v", tt.before, err)
 		}
 		for _, word := range strings.Fields(tt.want) {
 			// -h stops every command during flag parsing, so nothing runs.
-			args := append(slices.Clone(before[1:]), word, "-h")
-			if err := dispatchCommand(before[0], args); err != nil {
-				t.Errorf("termp %s: %v", fmt.Sprint(before[0], args), err)
+			args := append(slices.Clone(before), word, "-h")
+			if err := dispatchCommand(command, args); err != nil {
+				t.Errorf("termp %s: %v", fmt.Sprint(command, args), err)
 			}
 		}
 	}

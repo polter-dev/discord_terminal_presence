@@ -425,6 +425,20 @@ installs the distribution's fish and zsh and sets that to `fish zsh` (#811). Eac
 offered. Windows skips all three real shells. To run it locally with fish installed:
 `TERMP_REQUIRE_SHELL=fish go test ./cmd/termp -run TestCompletionOffersOnlyWordsTheCommandAccepts -v`.
 
+Every condition in the fish script calls `__termp_seen`, which the script defines itself: true
+when a whole word before the cursor is one of its arguments. fish has a helper for this,
+`__fish_seen_subcommand_from`, but in fish 4.0.0 to 4.0.2 (Debian 13, Alpine 3.22 and 3.23) it
+also matches the end of a word, so `termp autostart install` offered the flags of `uninstall`
+and `termp --verbose start` the actions of `autostart` (#1131). Do not use it, and do not
+redefine it: completions of other programs call it. `__termp_seen` asks `commandline -x`, as
+fish 4's helper does, and falls back to `-o` in fish 3, which has no `-x`. The Linux `Test` job
+runs the `fish` subtest a second time in a Debian 13 container, because the runner's fish does
+not have the bug; the step fails if that image's fish is no longer 4.0.0 to 4.0.2. The offers
+were also compared once with those of the old script, line by line, on fish 3.6.0, 3.7.0, 4.0.6,
+4.2.0 and 4.2.1: none differ. fish 4.0.0 and 4.0.1 were not run. `termp update` does not write
+completion files, so a `termp.fish` from before the fix keeps the bug until `termp setup` or
+the redirect writes it again.
+
 zsh runs an autoloaded file as the first call of its function, so the zsh script ends by
 calling `_termp` when `$zsh_eval_context[-1]` is `loadautofunc`, and registers it with
 `compdef` otherwise. Before, the first TAB of every session completed nothing (#831). The
