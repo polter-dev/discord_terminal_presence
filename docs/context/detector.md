@@ -71,7 +71,9 @@ effective UID changes from foreign to owned during one scan can be dropped one s
 earlier than under the old per-process reads; this follows the existing fail-closed
 direction and self-heals on the next scan. launchd starts a user's agents this way, so the
 owner re-check reads a process that became owned once more and fails only if the prefilter
-would still drop it (#1077).
+would still drop it (#1077). The scan and that test share the condition,
+`darwinUIDPrefilterDrops`. One test checks on a made-up record that it reads the effective uid,
+not the real or saved one, and another that the listing leaves out pid 1 (#1086).
 
 Ownership is resolved unconditionally in `enrich` (never skipped, never reordered after
 TTY), but once it is known to be `false` the enricher now returns immediately (#566):
