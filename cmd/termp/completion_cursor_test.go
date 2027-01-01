@@ -72,7 +72,9 @@ func pressTabs(t *testing.T, name string, lines []cursorLine, options ...string)
 	t.Helper()
 	shell, _, _ := strings.Cut(name, " ")
 	path, zsh := findShell(t, shell), findShell(t, "zsh") // zsh also gives the others a terminal
+	diagnostic := startDiag1092(t)
 	bin, home := buildTermp(t), t.TempDir()
+	diagnostic.home = home
 	script, err := completionScript("zsh")
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +94,7 @@ func pressTabs(t *testing.T, name string, lines []cursorLine, options ...string)
 		"fish": " --init-command 'source ~/.zshrc' -i",
 		"zsh":  " -d -i",
 	}[shell]
+	startup = map[bool]string{true: "echo $fish_pid > ~/pid\n", false: "echo $$ > ~/pid\n"}[shell == "fish"] + startup
 	version, _ := exec.Command(path, "--version").Output()
 	t.Logf("%s", strings.SplitN(string(version), "\n", 2)[0])
 	enter := "\r"
@@ -116,6 +119,7 @@ func pressTabs(t *testing.T, name string, lines []cursorLine, options ...string)
 	command.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + home, "ZDOTDIR=" + home, "TERM=dumb", "LC_ALL=C.UTF-8"}
 	out, runErr := command.CombinedOutput()
+	diagnostic.returned()
 	recorded, err := os.ReadFile(filepath.Join(home, "tabs"))
 	records := strings.Split(strings.TrimSuffix(string(recorded), "\n"), "\n")
 	if runErr != nil || err != nil || len(records) != 2*len(lines) {

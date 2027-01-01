@@ -43,7 +43,10 @@ zle -N zle-line-init
 func zshFirstTab(t *testing.T, startup string) func(before, after string) (options []string, line string) {
 	t.Helper()
 	zsh := findShell(t, "zsh")
+	diagnostic := startDiag1092(t)
 	bin, home := buildTermp(t), t.TempDir()
+	diagnostic.home = home
+	startup = "echo $$ >| ~/pid\n" + startup
 	script, err := completionScript("zsh")
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +68,7 @@ func zshFirstTab(t *testing.T, startup string) func(before, after string) (optio
 		command.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + home,
 			"ZDOTDIR=" + home, "TERM=dumb", "BEFORE=" + before, "AFTER=" + after}
 		out, runErr := command.CombinedOutput()
+		diagnostic.returned()
 		line, err := os.ReadFile(filepath.Join(home, "line"))
 		if err != nil {
 			t.Fatalf("zsh did not get past the first TAB: %v, %v\n%s", runErr, err, out)
