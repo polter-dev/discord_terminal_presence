@@ -474,6 +474,18 @@ func TestForcedUninstallSaysFolderWasNotRemoved(t *testing.T) {
 	}
 }
 
+// closeFolder makes folder read-only until the test ends.
+func closeFolder(t *testing.T, folder string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root may change any folder")
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	if err := os.Chmod(folder, 0o555); err != nil {
+		t.Error(err)
+	}
+}
+
 // lockFile sets the flag of `chflags uchg` on a file or folder of this test.
 func lockFile(t *testing.T, path string) {
 	t.Helper()

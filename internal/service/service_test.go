@@ -2889,7 +2889,7 @@ func TestWindowsUninstallSaysTheTaskWasEndedWhenDeleteFails(t *testing.T) {
 		},
 	}
 	_, err := (Manager{GOOS: "windows", Runner: runner, Executable: `C:\termp.exe`}).Uninstall(true)
-	const want = "schtasks delete failed: exit status 1: ERROR: Access is denied.; the running task was already ended, but the task is still set up"
+	const want = "schtasks delete failed: exit status 1: ERROR: Access is denied.; the task is not running any more, but is still set up"
 	if err == nil || err.Error() != want || !hasCall(runner.calls, "schtasks /End /TN "+TaskName) {
 		t.Errorf("Uninstall(force) error = %v, want %s; calls = %q", err, want, runner.calls)
 	}

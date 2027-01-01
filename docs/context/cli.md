@@ -275,8 +275,9 @@ and no job is loaded (no login session, as over ssh); when `schtasks` refuses `/
 install cannot use the definition's path: its folder is not there after the failure, as with a link that
 leads nowhere or a file in the way. "autostart could not be checked, so it was left as it is" is
 said only for an error that proves it: `disable` could not connect and printed nothing before that,
-`daemon-reload` failed and the unit was put back, or `launchctl` refused to unload. The service
-layer has no typed answer for that, so its error text decides. An unknown text gives the careful
+`daemon-reload` failed and the unit was put back, `launchctl` refused to unload, or the definition
+cannot be removed, which is refused before any change (`State.Unremovable`, #1056). Except for the
+last, the service layer has no typed answer for that, so its error text decides. An unknown text gives the careful
 message while the live state is unknown; when it is known, an unknown text is a failed setup with
 the config restored, on every OS. The careful message, for a change that began
 (`SetupSkipAutostartError.Unfinished`, "not finished" on the screen), says that autostart may be on

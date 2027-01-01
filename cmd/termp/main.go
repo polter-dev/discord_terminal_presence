@@ -716,7 +716,8 @@ func setupLeavesFailedStep(state, live service.State, err error, removing bool) 
 	case removing:
 		// After any other answer than these, `systemctl disable --now` may have done a part. Without systemd
 		// as init it removes the enablement link and prints so first, and only then misses the bus.
-		unchanged = state.Installed && (begins("launchctl ") || errors.Is(err, exec.ErrNotFound) ||
+		// A definition that cannot be removed is refused before any change (#1056).
+		unchanged = state.Installed && (state.Unremovable || begins("launchctl ") || errors.Is(err, exec.ErrNotFound) ||
 			strings.Contains(err.Error(), ": Failed to connect to "))
 	case begins("cannot replace launch agent before unloading the existing job"):
 		// Without a login session launchctl refuses this, but says for sure that no job is loaded.

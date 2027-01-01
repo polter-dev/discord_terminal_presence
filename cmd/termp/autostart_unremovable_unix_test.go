@@ -13,18 +13,6 @@ import (
 	"testing"
 )
 
-// closeFolder makes folder read-only until the test ends.
-func closeFolder(t *testing.T, folder string) {
-	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("root may change any folder")
-	}
-	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
-	if err := os.Chmod(folder, 0o555); err != nil {
-		t.Error(err)
-	}
-}
-
 func commandNamed(t *testing.T, name string) matrixCommand {
 	t.Helper()
 	for _, command := range matrixCommands() {

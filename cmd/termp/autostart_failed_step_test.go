@@ -25,6 +25,50 @@ func TestSetupAutostartStepFailures(t *testing.T) {
 		}
 	}
 	const put = "config: saved, then put back"
+	// silent runs termp's own service under a manager that answers no query.
+	silent := map[string]func(*testing.T, *matrixEnv){
+		"linux": matrixRefusing(matrixLinux(matrixUnit("", ""), "", true), func(call string) string {
+			if matrixIsQuery(call) {
+				return matrixBusError
+			}
+			return ""
+		}),
+		"darwin": matrixDarwin(matrixPlist(""), true, "Operation not permitted\n"),
+	}
+	// #1056: unremovable is refused before any change. With the manager answering, setup fails as
+	// TestUninstallRefusesBeforeItChangesAnything holds.
+	unremovable := func(goos string, obstacle func(t *testing.T, path string)) func(*testing.T, *matrixEnv) {
+		return func(t *testing.T, env *matrixEnv) {
+			silent[goos](t, env)
+			obstacle(t, service.Manager{GOOS: goos}.DefinitionState().Path)
+			answer := env.runner.answer
+			env.runner.answer = func(call string) (string, error) {
+				if !matrixIsQuery(call) {
+					t.Errorf("%q was run", call)
+				}
+				return answer(call)
+			}
+		}
+	}
+	closed := func(t *testing.T, path string) { closeFolder(t, filepath.Dir(path)) }
+	// failsLate is closed only once the service is off, which termp cannot see coming.
+	failsLate := func(goos string) func(*testing.T, *matrixEnv) {
+		return func(t *testing.T, env *matrixEnv) {
+			silent[goos](t, env)
+			path, answer := service.Manager{GOOS: goos}.DefinitionState().Path, env.runner.answer
+			env.runner.answer = func(call string) (string, error) {
+				if !matrixIsQuery(call) {
+					closed(t, path)
+				}
+				return answer(call)
+			}
+		}
+	}
+	leftAsItIs := func(advice string) []string {
+		return []string{"Autostart: left unchanged and may still be on", "start_at_login = false",
+			"autostart could not be checked, so it was left as it is: autostart definition HOME", advice}
+	}
+	const turnedOff = "setup failed: the service was turned off, but its definition is still in place: remove HOME"
 	for _, tt := range []struct {
 		name, goos string
 		from, to   bool
@@ -65,6 +109,17 @@ func TestSetupAutostartStepFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, []string{"Autostart: skipped", "start_at_login = true", "start at login was not set up: snapshot systemd unit definition: "}},
+		{"the unit's folder is read-only and systemd gives no answer", "linux", true, false, unremovable("linux", closed),
+			leftAsItIs("make that folder writable first")},
+		{"the plist's folder is read-only and launchd gives no answer", "darwin", true, false, unremovable("darwin", closed),
+			leftAsItIs("make that folder writable first")},
+		{"the plist's folder is locked and launchd gives no answer", "darwin", true, false,
+			unremovable("darwin", func(t *testing.T, path string) { lockFile(t, filepath.Dir(path)) }), leftAsItIs("unlock that folder first")},
+		{"the plist is locked and launchd gives no answer", "darwin", true, false, unremovable("darwin", lockFile),
+			leftAsItIs("it is locked; unlock HOME")},
+		// The service is off here, so nothing may be called left as it is.
+		{"the unit cannot be removed after the service is off", "linux", true, false, failsLate("linux"), []string{turnedOff, put}},
+		{"the plist cannot be removed after the service is off", "darwin", true, false, failsLate("darwin"), []string{turnedOff, put}},
 
 		{"systemd answers and refuses to enable", "linux", false, true, matrixRefusing(matrixLinux(nil, "", true), refuse("Failed to enable unit: Unit file is masked\n", "enable")),
 			[]string{"setup failed: systemctl enable failed", put}},

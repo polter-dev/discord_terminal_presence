@@ -46,9 +46,12 @@ works once the text is followed. For a pipe this comes before the pipe is remove
 asked about it. Before #1056 it turned the service off and then failed.
 Limits: Linux's immutable attribute needs an ioctl and is not read, and an append-only flag, an ACL
 that denies only deletion and a sticky folder are not seen, so the uninstall advice is wrong there.
-The removal then fails after the service is off, and the error says that (`removedTooLate`). Windows
-cannot know either: when `schtasks /Delete` fails, the error adds that the task was already ended. A
-writable foreign file in a folder termp cannot write to keeps the advice "install or uninstall with
+The removal then fails after the service is off, and the error says that (`removedTooLate`). A pipe,
+a socket or a device at the Linux unit path is removed first, so there nothing was turned off: the
+error is the plain one, and systemd is not asked. Only `TestPipeThatCannotBeRemovedKeepsSystemdOut`
+holds that; it runs the Linux code, but only on a macOS host, whose ACLs can deny a single deletion.
+Windows cannot know in advance either: when `schtasks /Delete` fails, the error adds that the task is
+not running any more, but is still set up. A writable foreign file in a folder termp cannot write to keeps the advice "install or uninstall with
 --force" in an unforced refusal: the install works at once, in place; the uninstall refuses, changes
 nothing and names the folder to make writable first. Anything else (an unreadable file, a pipe, a socket, a link to a folder
 or a device) cannot be read back for a rollback, so `install --force` refuses it too, before any
