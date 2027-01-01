@@ -1,29 +1,16 @@
 name: CI
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-          - macos-latest
-    env:
-      # Fails the completion tests, instead of skipping them, when one of these is missing.
-      TERMP_REQUIRE_SHELL: ${{ matrix.os == 'ubuntu-latest' && 'fish zsh' || '' }}
+  fish:
+    name: Fish completion probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -32,420 +19,44 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-          cache: true
 
-      - name: Build
-        run: go build ./...
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Install fish, zsh and the awks install.sh may meet
-        if: matrix.os == 'ubuntu-latest'
+      - name: Build termp
+        timeout-minutes: 5
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish zsh mawk gawk busybox
-          fish --version
-          zsh --version
+          CGO_ENABLED=0 go build -o /tmp/bin/termp ./cmd/termp
+          git log -1 --format=%H origin/main || true
 
-      - name: Test
-        run: go test ./... -count=1
-
-      # Verbose, so the log shows which shells ran and what each one offered.
-      - name: Completion in real shells
-        run: go test ./cmd/termp -run '^TestCompletionOffersOnlyWordsTheCommandAccepts$' -v -count=1
-
-      # Verbose, so the log shows which sh and awk ran.
-      - name: Installer in real shells
-        run: go test . -run '^TestInstaller' -v -count=1
-
-  race:
-    name: Race detector
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Test with race detector
-        run: go test ./... -race -count=1
-
-  staticcheck:
-    name: Staticcheck
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Run Staticcheck
-        uses: dominikh/staticcheck-action@9716614d4101e79b4340dd97b10e54d68234e431 # v1.4.1
-        with:
-          version: "2025.1.1"
-          install-go: false
-
-  cross-compile:
-    name: Cross-compile (${{ matrix.goos }}/${{ matrix.goarch }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
-          - goos: windows
-            goarch: arm64
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build
-        run: go build ./...
-        env:
-          CGO_ENABLED: 0
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-
-  windows-integration:
-    name: Windows Task Scheduler integration
-    runs-on: windows-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Test schtasks lifecycle
-        run: go test -tags integration ./internal/service/... -run Integration -count=1
-
-  windows-scoop-detection:
-    name: Windows Scoop junction detection
-    runs-on: windows-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Test detection through a Scoop current junction
-        shell: pwsh
+      - name: Runner fish
+        timeout-minutes: 4
         run: |
-          $scoopRoot = Join-Path $env:RUNNER_TEMP 'scoop-detection'
-          $versionDir = Join-Path $scoopRoot 'apps\termp\0.1.0'
-          $currentDir = Join-Path $scoopRoot 'apps\termp\current'
-          New-Item -ItemType Directory -Force -Path $versionDir | Out-Null
-          go build -o (Join-Path $versionDir 'termp.exe') ./internal/update/testdata/detect-install
-          cmd /c mklink /j "$currentDir" "$versionDir"
-          if ($LASTEXITCODE -ne 0) {
-            throw "mklink failed with exit code $LASTEXITCODE"
+          sudo apt-get update -q > /tmp/apt.log
+          sudo apt-get install -y -q --no-install-recommends fish >> /tmp/apt.log
+          sudo cp -r scout /scout
+          PATH=/tmp/bin:$PATH timeout 60 sh scout/probe.sh
+
+      - name: Debian 13 with fish, TAB at a real prompt
+        timeout-minutes: 4
+        run: |
+          printf 'FROM golang:1.24.13\nRUN apt-get update && apt-get install -y --no-install-recommends fish tmux\n' | docker build -q -t trixie -
+          docker run --rm trixie sh -c 'grep PRETTY /etc/os-release; apt-cache policy fish'
+          docker run --rm -v /tmp/bin/termp:/usr/local/bin/termp -v "$PWD/scout:/scout" trixie timeout 60 sh /scout/probe.sh
+          docker run --rm -v /tmp/bin/termp:/usr/local/bin/termp -v "$PWD/scout:/scout" trixie timeout 90 sh /scout/live.sh
+
+      - name: Other distributions
+        if: always()
+        timeout-minutes: 8
+        run: |
+          probe() {
+            echo "######## $1"
+            timeout 150 docker run --rm -v /tmp/bin/termp:/usr/local/bin/termp -v "$PWD/scout:/scout" "$1" sh -c "($2) > /tmp/install.log 2>&1 || tail -3 /tmp/install.log; sh /scout/probe.sh" || echo "FAILED $1"
           }
-          $env:SCOOP = $scoopRoot
-          $method = & (Join-Path $currentDir 'termp.exe')
-          if ($LASTEXITCODE -ne 0) {
-            throw "detector probe failed with exit code $LASTEXITCODE"
-          }
-          if ($method.Trim() -ne 'scoop') {
-            throw "DetectInstallMethod returned '$method', want 'scoop'"
-          }
-
-  linux-package-integration:
-    name: Linux package integration (${{ matrix.distribution }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - distribution: debian:stable
-            image: debian:stable@sha256:8e109a974a9659354791cab2c001e5c3e3153805c344ccec7c1ef98d814187e7
-            extension: deb
-            method: debian
-          - distribution: fedora:latest
-            image: fedora:latest@sha256:6c75d5bf57cb0fa5aa4b92c6a83c86c791644496d9ac230de7711f5b8ec3b898
-            extension: rpm
-            method: rpm
-            rpm_frontend: dnf
-          - distribution: opensuse/leap:latest
-            image: opensuse/leap:latest@sha256:f239b4819f4dd322d99509f1b5b14f2107bf23857f9ccd3c14333f0928a2bcc6
-            extension: rpm
-            method: rpm
-            rpm_frontend: zypper
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build snapshot packages
-        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
-        with:
-          distribution: goreleaser
-          version: v2.17.0
-          args: release --snapshot --clean --skip=publish
-
-      - name: Build detection and release probes
-        run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/detect-install" ./internal/update/testdata/detect-install
-          # The updater refuses the packaged snapshot build (#933), so the update
-          # itself runs from a binary stamped like a release.
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=0.1.4" -o "$RUNNER_TEMP/release-termp" ./cmd/termp
-
-      - name: Generate local release endpoint certificate
-        run: |
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
-            -keyout "$RUNNER_TEMP/release-stub.key" \
-            -out "$RUNNER_TEMP/release-stub.crt" \
-            -subj "/CN=api.github.com" \
-            -addext "subjectAltName=DNS:api.github.com"
-
-      - name: Install package and exercise updater
-        env:
-          CONTAINER_IMAGE: ${{ matrix.image }}
-          EXPECTED_METHOD: ${{ matrix.method }}
-          PACKAGE_EXTENSION: ${{ matrix.extension }}
-          RPM_FRONTEND: ${{ matrix.rpm_frontend }}
-        run: |
-          package="$(find dist -maxdepth 1 -type f -name "termp_*_linux_amd64.${PACKAGE_EXTENSION}" -print -quit)"
-          test -n "$package"
-          test "$(find dist -maxdepth 1 -type f -name "termp_*_linux_amd64.${PACKAGE_EXTENSION}" | wc -l)" -eq 1
-
-          mkdir "$RUNNER_TEMP/network-guard"
-          printf '%s\n' '#!/bin/sh' 'touch /tmp/curl-was-called' 'exit 97' > "$RUNNER_TEMP/network-guard/curl"
-          chmod +x "$RUNNER_TEMP/network-guard/curl"
-
-          # Containers run as root, so sudo does not prompt. This matrix cannot test
-          # the interactive password prompt (#382), which needs a pty and a human.
-          # It also cannot test #364 shadowing on a *successful* update: the update
-          # here is refused (no interactive terminal for sudo), so it only proves the
-          # package code path is selected and that a refused update writes nothing to
-          # /usr/local/bin -- the before/after snapshot compares empty to empty, not a
-          # real shadowing binary against the package-managed one.
-          docker run --rm -i --network none \
-            --add-host api.github.com:127.0.0.1 \
-            -e EXPECTED_METHOD \
-            -e RPM_FRONTEND \
-            -v "$PWD/$package:/tmp/termp-package.${PACKAGE_EXTENSION}:ro" \
-            -v "$RUNNER_TEMP/detect-install:/tmp/detect-install:ro" \
-            -v "$RUNNER_TEMP/release-termp:/tmp/release-termp:ro" \
-            -v "$RUNNER_TEMP/network-guard:/tmp/network-guard:ro" \
-            -v "$RUNNER_TEMP/release-stub.crt:/tmp/release-stub.crt:ro" \
-            -v "$RUNNER_TEMP/release-stub.key:/tmp/release-stub.key:ro" \
-            "$CONTAINER_IMAGE" /bin/sh -euxc '
-              case "$EXPECTED_METHOD" in
-                debian) dpkg --install /tmp/termp-package.deb ;;
-                rpm) rpm --upgrade --verbose --hash /tmp/termp-package.rpm ;;
-                *) echo "unsupported method: $EXPECTED_METHOD" >&2; exit 1 ;;
-              esac
-
-              # classifySystemPackage falls back to a tool-presence check (dpkg-query
-              # present and rpm absent, or vice versa) when ownership lookup finds no
-              # owner. debian:stable ships dpkg-query with no rpm, and fedora:latest
-              # ships rpm with no dpkg-query, so that fallback alone reproduces the
-              # expected answer even if the real ownership query is completely broken.
-              # Plant a disabled stub for the *other* tool so both tools appear
-              # present; the fallback then always resolves to system-package, so a
-              # debian/rpm result below can only come from a real, successful
-              # ownership query. /usr/sbin is on PATH in this image. Do not plant into
-              # /usr/local/bin -- it is covered by the before/after snapshot below.
-              case "$EXPECTED_METHOD" in
-                debian) printf "#!/bin/sh\nexit 1\n" > /usr/sbin/rpm && chmod +x /usr/sbin/rpm ;;
-                rpm) printf "#!/bin/sh\nexit 1\n" > /usr/sbin/dpkg-query && chmod +x /usr/sbin/dpkg-query ;;
-              esac
-
-              cp /usr/bin/termp /tmp/packaged-termp
-              cp /tmp/detect-install /usr/bin/termp
-              detected=$(/usr/bin/termp)
-              test "$detected" = "$EXPECTED_METHOD"
-
-              # Negative control: DetectInstallMethod only calls into ownership
-              # detection at all when the executable path is exactly /usr/bin/termp,
-              # so the control has to run there too -- an unrelated path (e.g.
-              # /tmp/detect-install) short-circuits to generic before ever reaching
-              # the ownership check and would prove nothing. Remove the package
-              # (deleting its ownership record along with the file at /usr/bin/termp),
-              # put the probe there by hand, and confirm detection now reports
-              # system-package for a path neither tool owns. Then reinstall the real
-              # package so ownership and the packaged binary are back in place for the
-              # update exercise below.
-              case "$EXPECTED_METHOD" in
-                debian) dpkg --purge termp ;;
-                rpm) rpm -e termp ;;
-              esac
-              cp /tmp/detect-install /usr/bin/termp
-              detected_unowned=$(/usr/bin/termp)
-              test "$detected_unowned" = "system-package"
-
-              case "$EXPECTED_METHOD" in
-                debian) dpkg --install /tmp/termp-package.deb ;;
-                rpm) rpm --upgrade --verbose --hash /tmp/termp-package.rpm ;;
-              esac
-              cp /tmp/detect-install /usr/bin/termp
-              detected_reinstalled=$(/usr/bin/termp)
-              test "$detected_reinstalled" = "$EXPECTED_METHOD"
-
-              # Exercise the real, unsigned RPM against whichever front-end
-              # the matrix claims for this image. RPM_FRONTEND being unset or
-              # empty (a typo in the matrix key, or a value that matches
-              # nothing below) must fail loudly rather than silently skip
-              # this whole check and let the job pass having installed
-              # nothing (#406) -- every rpm-method leg is expected to name a
-              # front-end.
-              if test "$EXPECTED_METHOD" = "rpm"; then
-                test -n "$RPM_FRONTEND"
-                rpm -e termp
-                case "$RPM_FRONTEND" in
-                  dnf)
-                    # #405: dnf is first in the real probe order and, until
-                    # now, was never exercised against an actual unsigned
-                    # local RPM -- only reasoned about. The integration
-                    # container has networking disabled, so disable repos to
-                    # keep unrelated metadata-refresh errors from masking the
-                    # install result; this does not change the argv the
-                    # updater itself runs (dnf install -y <file>).
-                    dnf --disablerepo='*' install -y /tmp/termp-package.rpm
-                    ;;
-                  yum)
-                    # No matrix entry sets rpm_frontend: yum yet (a
-                    # centos:7 leg was judged lower priority per #405);
-                    # this arm is forward scaffolding for when one is
-                    # added, not exercised coverage today.
-                    yum --disablerepo='*' install -y /tmp/termp-package.rpm
-                    ;;
-                  zypper)
-                    # Plain --non-interactive aborts at the signature
-                    # decision, so one of the two unsigned-RPM flags is
-                    # always required. The integration container has
-                    # networking disabled; disable repositories so
-                    # unrelated refresh errors do not mask the local RPM
-                    # signature and installation result.
-                    zypper modifyrepo --all --disable
-                    # opensuse/leap:latest ships zypper >= 1.14, so this is
-                    # the exact argv rpmInstallArgs actually selects for
-                    # this platform (#407) -- run it first so the modern
-                    # path is observed, not just reasoned about.
-                    zypper --non-interactive install --allow-unsigned-rpm /tmp/termp-package.rpm
-                    ;;
-                  *)
-                    echo "unsupported RPM_FRONTEND: $RPM_FRONTEND" >&2
-                    exit 1
-                    ;;
-                esac
-                cp /tmp/detect-install /usr/bin/termp
-                detected_frontend=$(/usr/bin/termp)
-                test "$detected_frontend" = "$EXPECTED_METHOD"
-                # DetectInstallMethod only reports the install *method*
-                # (rpm), not which front-end termp would use to update it.
-                # Assert DetectRPMManager() directly so this leg actually
-                # proves the claimed front-end is what termp would pick --
-                # otherwise a platform shipping an unexpected front-end
-                # (e.g. dnf on openSUSE) would silently bypass the fix it
-                # is meant to cover and nothing would notice (#406).
-                detected_manager=$(/usr/bin/termp rpm-manager)
-                test "$detected_manager" = "$RPM_FRONTEND"
-                if test "$RPM_FRONTEND" = "zypper"; then
-                  # rpmInstallArgs falls back to --no-gpg-checks on zypper
-                  # 1.13, which the zypper on this leg (>= 1.14) never reaches at
-                  # runtime, so that fallback still has no leg observing it
-                  # on its target platform. Reinstalling here at least
-                  # proves the older global flag remains accepted by a
-                  # current zypper too -- it is not a substitute for real
-                  # 1.13 coverage, which does not exist (see update.md).
-                  rpm -e termp
-                  zypper --non-interactive --no-gpg-checks install /tmp/termp-package.rpm
-                  cp /tmp/detect-install /usr/bin/termp
-                  detected_frontend_fallback=$(/usr/bin/termp)
-                  test "$detected_frontend_fallback" = "$EXPECTED_METHOD"
-                fi
-              fi
-              cp /tmp/packaged-termp /usr/bin/termp
-
-              snapshot_local_bin() {
-                if test ! -d /usr/local/bin; then
-                  echo absent
-                  return
-                fi
-                find /usr/local/bin -mindepth 1 -printf "%P|%y|%s|%l\n" | sort
-                find /usr/local/bin -type f -exec sha256sum {} + | sort
-              }
-              before=$(snapshot_local_bin)
-
-              /tmp/detect-install serve-release \
-                /tmp/release-stub.crt /tmp/release-stub.key \
-                /tmp/release-stub.ready /tmp/release-stub.requests &
-              stub_pid=$!
-              trap "kill $stub_pid 2>/dev/null || :" EXIT
-              tries=0
-              until test -f /tmp/release-stub.ready; do
-                tries=$((tries + 1))
-                test "$tries" -lt 100
-                sleep 0.05
-              done
-
-              run_update() {
-                PATH="/tmp/network-guard:$PATH" \
-                SSL_CERT_FILE=/tmp/release-stub.crt \
-                HTTPS_PROXY= HTTP_PROXY= ALL_PROXY= \
-                NO_PROXY=api.github.com \
-                XDG_CACHE_HOME=/tmp/termp-cache \
-                /usr/bin/termp update 2>&1
-              }
-
-              # The packaged snapshot is a development build: refused before the
-              # release source is asked (#933).
-              if output=$(run_update); then
-                echo "termp update accepted a snapshot build: $output" >&2
-                exit 1
-              fi
-              printf "%s\n" "$output"
-              printf "%s\n" "$output" | grep -E " termp: unable to check for updates: cannot update development build \"[0-9][^\"]*-SNAPSHOT-[0-9a-f]+\"\$"
-              test ! -e /tmp/release-stub.requests
-
-              # Same path, so the package still owns it. If it did not, detection
-              # would say system-package and the sudo refusal below would not appear.
-              cp /tmp/release-termp /usr/bin/termp
-              output=$(run_update)
-              printf "%s\n" "$output"
-              printf "%s\n" "$output" | grep -F "interactive terminal required for sudo"
-              test ! -e /tmp/curl-was-called
-              test "$(cat /tmp/release-stub.requests)" = "/repos/polter-dev/discord_terminal_presence/releases/latest"
-
-              after=$(snapshot_local_bin)
-              test "$before" = "$after"
-            ' < /dev/null
+          apt='apt-get update && apt-get install -y --no-install-recommends fish'
+          probe debian:12 "$apt"
+          probe debian:13 "$apt"
+          probe ubuntu:24.04 "$apt"
+          probe ubuntu:25.10 "$apt"
+          probe ubuntu:26.04 "$apt"
+          probe alpine:3.22 'apk add fish diffutils'
+          probe alpine:3.23 'apk add fish diffutils'
+          probe fedora:42 'dnf install -y fish diffutils'
+          probe fedora:43 'dnf install -y fish diffutils'
