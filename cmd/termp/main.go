@@ -1137,7 +1137,7 @@ func start(args []string) error {
 
 	configPath := config.DefaultPath()
 	manager, cfg, loadErr := newWatchedConfigManager(configPath, func(manager *config.Manager) {
-		startConfigWatchWithRetry(ctx, manager, configPath)
+		startConfigWatchWithRetry(ctx, manager, configPath, configWatchRetryInterval)
 	})
 	if loadErr != nil {
 		log.Print(startupConfigError(cfg.Path, loadErr))
@@ -1222,11 +1222,11 @@ const configWatchRetryInterval = 30 * time.Second
 // fixed, so this keeps retrying in the background instead of leaving the
 // daemon's "presence is off until the config is valid" startup message
 // permanently unfulfillable.
-func startConfigWatchWithRetry(ctx context.Context, manager *config.Manager, path string) {
+func startConfigWatchWithRetry(ctx context.Context, manager *config.Manager, path string, interval time.Duration) {
 	if tryStartConfigWatch(ctx, manager, path, log.Printf) {
 		return
 	}
-	go retryConfigWatch(ctx, manager, path, configWatchRetryInterval, log.Printf)
+	go retryConfigWatch(ctx, manager, path, interval, log.Printf)
 }
 
 // tryStartConfigWatch attempts to start the watcher once, logging any
@@ -1252,8 +1252,8 @@ func tryStartConfigWatch(ctx context.Context, manager *config.Manager, path stri
 // retryConfigWatch periodically retries starting the watch until it
 // succeeds or ctx is cancelled. interval is a parameter (rather than always
 // reading the configWatchRetryInterval constant) so tests can exercise
-// self-healing without a 30-second wait. logf reports the recovery; nil keeps
-// it quiet.
+// self-healing without a 30-second wait. logf reports the recovery, before
+// the reload.
 func retryConfigWatch(ctx context.Context, manager *config.Manager, path string, interval time.Duration, logf func(string, ...any)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -1266,9 +1266,7 @@ func retryConfigWatch(ctx context.Context, manager *config.Manager, path string,
 			// directory does not spam the log every interval; the first
 			// failure was already logged by startConfigWatchWithRetry.
 			if tryStartConfigWatch(ctx, manager, path, nil) {
-				if logf != nil {
-					logf("config watch recovered")
-				}
+				logf("config watch recovered")
 				// manager.Watch only reacts to changes from here
 				// on; it never loads the file that is already sitting on
 				// disk. In the #416 repro the user fixes the directory and
@@ -2945,12 +2943,23 @@ func watchLive(ctx context.Context, configPath string, lister detector.ProcessLi
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	var watching atomic.Bool
 	manager, cfg, loadErr := newWatchedConfigManager(configPath, func(manager *config.Manager) {
-		if !tryStartConfigWatch(ctx, manager, configPath, log.Printf) {
-			// No logger: the line would be written over the full-screen view.
-			go retryConfigWatch(ctx, manager, configPath, retryInterval, nil)
+		if tryStartConfigWatch(ctx, manager, configPath, log.Printf) {
+			watching.Store(true)
+			return
 		}
+		// Nothing is logged on recovery: the line would be written over the full-screen view.
+		// The reload after it updates the banner.
+		go retryConfigWatch(ctx, manager, configPath, retryInterval, func(string, ...any) { watching.Store(true) })
 	})
+	// A load that succeeds also without the watch must not remove the last warning.
+	banner := func(warning string) string {
+		if warning == "" && !watching.Load() {
+			return configWatchDisabledWarning
+		}
+		return warning
+	}
 	// A load error still yields a usable fail-closed manager. The warning is
 	// resolved here so it is checked before the deferred Close, and shown once
 	// the model exists below.
@@ -2972,13 +2981,11 @@ func watchLive(ctx context.Context, configPath string, lister detector.ProcessLi
 	}
 
 	model := tui.NewWatchModelWithConfig(cfg, time.Now)
-	if loadWarning != "" {
-		model.SetWarning(loadWarning)
-	}
+	model.SetWarning(banner(loadWarning))
 	program := tea.NewProgram(model, append(options, tea.WithAltScreen(), tea.WithContext(ctx))...)
 	detections := det.RunReadOnly(ctx)
 
-	go bridgeWatchActivities(ctx, manager, det, applied, detections, program, selectFallbackMessage(cfg.FallbackMessages))
+	go bridgeWatchActivities(ctx, manager, det, applied, detections, program, selectFallbackMessage(cfg.FallbackMessages), banner)
 	go bridgeWatchConnection(ctx, program, 5*time.Second)
 
 	_, err = program.Run()
@@ -3031,6 +3038,9 @@ func watchSnapshot(now time.Time) (string, []string, error) {
 const unsettledConfigWarning = "config could not be confirmed: the file was being written while termp read it, " +
 	"so this card reflects the newest partial copy and may not match what you saved; re-run once the save has finished"
 
+// configWatchDisabledWarning is shown by the live preview when it has nothing more specific to say.
+const configWatchDisabledWarning = "config watch disabled; changes may not show until termp can watch the config folder"
+
 func configLoadFallbackWarning(err error) string {
 	return fmt.Sprintf(`config load failed; presence is off until the config is valid; run "termp status" for details: %v`, err)
 }
@@ -3039,7 +3049,7 @@ type detectorReconfigurer interface {
 	Reconfigure(context.Context, *registry.Registry, detector.Config) error
 }
 
-func bridgeWatchActivities(ctx context.Context, manager *config.Manager, det detectorReconfigurer, applied detectionRuntime, detections <-chan detector.Detection, program *tea.Program, fallbackMessage string) {
+func bridgeWatchActivities(ctx context.Context, manager *config.Manager, det detectorReconfigurer, applied detectionRuntime, detections <-chan detector.Detection, program *tea.Program, fallbackMessage string, banner func(string) string) {
 	bridgeWatchActivityUpdates(ctx, manager.Reloads(), manager.WatchErrors(), det, applied, detections, func(cfg config.Config, detection detector.Detection) {
 		activity := buildActivity(cfg, detection, fallbackMessage)
 		name := ""
@@ -3048,7 +3058,7 @@ func bridgeWatchActivities(ctx context.Context, manager *config.Manager, det det
 		}
 		program.Send(tui.ActivityMsg{Activity: activity, FeaturedName: name})
 	}, func(warning string) {
-		program.Send(tui.WarningMsg(warning))
+		program.Send(tui.WarningMsg(banner(warning)))
 	})
 }
 
