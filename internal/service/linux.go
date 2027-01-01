@@ -36,7 +36,7 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 	}
 	if status.ForeignTask {
 		// Status reports a foreign unit as disabled and inactive; rollback needs the live state.
-		status.Enabled, status.Loaded = s.activationState(context.Background())
+		status.Enabled, status.Loaded, _ = s.activationState(context.Background())
 	}
 	path, err := systemdUnitPath()
 	if err != nil {
@@ -165,7 +165,18 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true}, err
 	}
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	if _, err := os.Stat(path); noDefinition(err) {
+		if !errors.Is(err, syscall.ELOOP) || status.Enabled != "unknown" || len(enablementLinks(path)) == 0 {
+			return status, nil
+		}
+		// A link loop in the unit's own place leaves the links that enabled the unit within reach (#1127).
+		if reason := cannotDisable(path, true); reason != "" {
+			return status, errors.New("autostart was not turned off; " + reason)
+		}
+		if err := removeEnablementLinks(path); err != nil {
+			return status, fmt.Errorf("autostart could not be turned off: %w", err)
+		}
+		status.FolderLeft, status.Message = true, status.Blocked
 		return status, nil
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
@@ -257,25 +268,39 @@ func (s linuxService) forceOff(path string, disableErr error) error {
 			return fmt.Errorf("the daemon may still be running (systemctl is-active says %q); run `systemctl --user stop %s` and try again%s", active, ServiceName, reason)
 		}
 	}
+	if err := removeEnablementLinks(path); err != nil {
+		return fmt.Errorf("the daemon is stopped, but would start again at login: %w; remove that link and try again", err)
+	}
+	return nil
+}
+
+func removeEnablementLinks(path string) error {
 	for _, link := range enablementLinks(path) {
 		if err := os.Remove(link); err != nil {
-			return fmt.Errorf("the daemon is stopped, but would start again at login: %w; remove that link and try again", err)
+			return err
 		}
 	}
 	return nil
 }
 
-// stopOrphan turns off the service of a unit whose path is blocked (#1118). systemd refuses to disable
-// it, but stops it. As on macOS it needs no --force, and what is in the way is the user's own and stays.
+// stopOrphan turns off the service of a unit whose path is blocked (#1118) or that is gone (#1127). systemd
+// refuses to disable the first, but stops it. As on macOS it needs no --force, and what is in the way is
+// the user's own and stays.
 func (s linuxService) stopOrphan(status State) (State, error) {
 	if reason := cannotDisable(status.Path, true); reason != "" {
 		return status, errors.New("autostart was not turned off; " + reason)
 	}
-	if err := s.forceOff(status.Path, nil); err != nil {
+	var disableErr error
+	if status.Blocked == "" { // systemd 259 then also forgets the unit; where it refuses, forceOff does the rest
+		if out, err := s.runner.Run("systemctl", "--user", "disable", "--now", ServiceName); err != nil {
+			disableErr = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	if err := s.forceOff(status.Path, disableErr); err != nil {
 		return status, fmt.Errorf("autostart could not be turned off: %w", err)
 	}
 	status.Loaded, status.Message = "inactive", status.Blocked
-	if !exists(status.Path) { // a folder is blocked, and the enablement link is out of reach as well
+	if status.Blocked != "" && !exists(status.Path) { // a folder is blocked, and the enablement link is out of reach as well
 		status.Message += "; if the folder that was there is put back, the daemon starts again at login: run this command again then"
 	}
 	return status, nil
@@ -395,6 +420,7 @@ func (s linuxService) definition() State {
 		return unreadableDefinition(state, "systemd unit", err)
 	} else if noDefinition(err) {
 		state.Blocked = blockedBy(path)
+		state.Unremovable = errors.Is(err, syscall.ELOOP) && cannotDisable(path, true) != ""
 	}
 	return state
 }
@@ -402,19 +428,25 @@ func (s linuxService) definition() State {
 // status asks systemd about a unit that is not provably termp's own only when live is set.
 func (s linuxService) status(ctx context.Context, live bool) State {
 	state := s.definition()
+	elsewhere := false
 	switch {
 	case state.Path == "":
 	case state.ForeignTask && !live:
 		state.Loaded, state.Enabled = "false", "false"
 	case notAFile(state.Path) != "", dropInsNotFiles(state.Path) != "":
 	default:
-		state.Enabled, state.Loaded = s.activationState(ctx)
+		state.Enabled, state.Loaded, elsewhere = s.activationState(ctx)
 	}
-	running := state.Loaded == "active" || state.Loaded == "activating"
+	if state.Loaded != "active" && state.Loaded != "activating" {
+		return state
+	}
 	// is-enabled has an answer for a unit that systemd finds in another folder; that one is not touched.
-	if state.Blocked != "" && running && state.Enabled == "unknown" {
+	if state.Blocked != "" && state.Enabled == "unknown" {
 		state.Orphaned = true
 		state.Message = "the systemd unit cannot be reached, but systemd still runs its service; run `termp autostart uninstall` to turn it off; " + state.Blocked
+	} else if _, err := os.Stat(state.Path); state.Blocked == "" && errors.Is(err, os.ErrNotExist) && !elsewhere {
+		state.Orphaned = true
+		state.Message = "the systemd unit is gone, but systemd still runs its service; run `termp autostart uninstall` to turn it off"
 	}
 	return state
 }
@@ -513,12 +545,16 @@ func (s linuxService) unverified(path string) string {
 	return ""
 }
 
-func (s linuxService) activationState(ctx context.Context) (enabled, active string) {
+// activationState asks systemd. found: it has a unit of this name, whose state may be a word that reads as
+// "unknown" here ("transient", "enabled-runtime"). For none the answer is "not-found", or a sentence in older versions.
+func (s linuxService) activationState(ctx context.Context) (enabled, active string, found bool) {
 	out, _ := runStatusCommand(ctx, s.runner, "systemctl", "--user", "is-enabled", ServiceName)
 	enabled = systemctlState(out, "enabled", "disabled", "static", "masked", "linked")
+	words := strings.Fields(string(out))
+	found = len(words) == 1 && words[0] != "not-found"
 	out, _ = runStatusCommand(ctx, s.runner, "systemctl", "--user", "is-active", ServiceName)
 	active = systemctlState(out, "active", "inactive", "failed", "activating", "deactivating")
-	return enabled, active
+	return enabled, active, found
 }
 
 func systemctlState(out []byte, documented ...string) string {

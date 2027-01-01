@@ -145,6 +145,7 @@ func (s blockedShape) build(t *testing.T, home string) string {
 
 // runningService is a service that systemd runs, with the answers measured on systemd 259 for a unit
 // whose path is blocked (#1118): `stop` works, `disable` is refused, and the service ends with its daemon.
+// For a unit that is only gone `disable` works while the link that enables it is there (#1127).
 func runningService(t *testing.T, env *matrixEnv) {
 	matrixLinux(nil, "", true)(t, env)
 	answer, running := env.runner.answer, true
@@ -161,6 +162,11 @@ func runningService(t *testing.T, env *matrixEnv) {
 		case strings.Contains(call, " is-enabled ") && errors.Is(statErr, os.ErrNotExist):
 			return "not-found\n", matrixExit(4)
 		case strings.Contains(call, " disable ") && statErr != nil:
+			link := filepath.Join(filepath.Dir(path), "default.target.wants", service.ServiceName)
+			if errors.Is(statErr, os.ErrNotExist) && os.Remove(link) == nil {
+				running = running && !strings.Contains(call, " --now ")
+				return "Removed '" + link + "'.\n", nil
+			}
 			return "Failed to disable unit: Unit termp.service does not exist\n", matrixExit(1)
 		case strings.Contains(call, " stop "), strings.Contains(call, " disable --now "):
 			running = false
@@ -175,7 +181,7 @@ func runningService(t *testing.T, env *matrixEnv) {
 // Something else in the place of the definition's folder, or of one above it, leaves no
 // definition, so enable and disable act as for a missing one. An install cannot work there, so
 // the text names the file (#913) or the link (#1061, #1084) instead of advising one. On Linux a link
-// loop is an error, as for uninstall, and disable leaves the daemon alone, unless the service runs (#1118).
+// loop is an error, and disable leaves the daemon alone, unless the service runs (#1118).
 func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("launchd and systemd definitions name Unix paths")
@@ -195,7 +201,8 @@ func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.
 		stopped + "autostart not installed (nothing to disable): " + blocked, "nothing", 1}
 	notInstalled := want{"autostart not installed; run: termp autostart install", "autostart not installed: " + blocked, "nothing", 0}
 	const putBack = "; if the folder that was there is put back, the daemon starts again at login: run this command again then"
-	serviceStopped := want{"", stopped + "disabled: stopped the systemd service, whose unit cannot be reached; " + blocked + putBack, "stop", 1}
+	serviceStopped := want{stopped + "disabled: stopped the systemd service, whose unit was already gone (set autostart up again with: termp autostart install)",
+		stopped + "disabled: stopped the systemd service, whose unit cannot be reached; " + blocked + putBack, "stop", 1}
 	const (
 		orphan = "autostart not enabled: the launchd plist is gone, but launchd still has its job loaded and restarts the daemon; run `termp autostart uninstall` to remove the job"
 		silent = "error: the launchd job dev.termp.daemon may still be loaded (launchd did not say) although its plist is gone, so the daemon may start again; run `launchctl bootout gui/501/dev.termp.daemon`, then run this command again"
@@ -221,8 +228,11 @@ func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.
 		for command, wanted := range map[string]want{"disable": test.disable, "enable": test.enable} {
 			for _, shape := range blockedShapes(test.goos) {
 				want, fails := wanted, test.goos == "linux" && shape.says == inCircle
-				if test.state == "still running" && command == "disable" && shape.says != "" {
+				if test.state == "still running" && command == "disable" {
 					want, fails = serviceStopped, false
+					if shape.says == "" { // no link enables it, so `disable` is refused here too (#1127)
+						want.changes = "disable --now, stop"
+					}
 					if strings.HasSuffix(shape.at, service.ServiceName) {
 						want.blocked = strings.TrimSuffix(want.blocked, putBack)
 					}

@@ -168,6 +168,11 @@ daemon, says that it may start again once the unit is put back. Setup that ends 
 service off before it stops the daemon (`blockedServiceRuns`), because the service ends with the daemon and
 nothing would then be found to turn off; when that fails the daemon and the config stay
 (`TestRunningServiceBelowABlockedUnitPath`, `TestBlockedServiceThatStaysOnIsNotCalledRemoved`).
+A service that runs although its unit is gone is treated the same (#1127, `TestRunningServiceWhoseUnitIsGone`):
+the texts say "whose unit was already gone" (`orphanTurnedOff`), as for a launchd plist, and the
+enablement link is removed. `enable` and setup to on are as before: the first advises an install, the second
+installs. Setup to off prints only "Autostart: removed", also where `uninstall` and `disable` warn that the
+daemon starts again once a folder is put back: it has no line for a warning after a removal that worked.
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
@@ -510,7 +515,10 @@ launchd job the same sentence replaces the install half of the advice, and `enab
 For a link loop, or a chain of too many links, the sentence is "<link> is a link that leads in a circle,
 or through too many links; remove it to set autostart up" (#1084). On macOS the commands act there as
 above; on Linux `enable` fails with it, and with the service not running `disable` fails with it and leaves
-the daemon alone, and `uninstall` and `uninstall --all` fail with the system's error (#1118 for a running one).
+the daemon alone (#1118 for a running one), while `uninstall` and `uninstall --all` find nothing to remove, as
+below a file (#1127). Beside a loop in the unit's own place they remove the link that enables the unit and say
+"turned autostart off: <path>" with the sentence as a "Warning:"; when its folder cannot be written they refuse
+before the daemon is stopped (`TestUninstallBelowABlockedPathWithTheServiceOff`).
 Permission errors and every other failure still end in exit 1.
 
 When something is at a data folder's path but it is not a folder or a link to one (a file, a pipe,
