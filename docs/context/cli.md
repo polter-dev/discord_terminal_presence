@@ -325,8 +325,9 @@ that nothing was changed and no daemon stopped, does what the text says and runs
 `*.wants` or `*.requires` folder (#1094). Setup, with start at login off, fails there and puts the config
 back when systemd answers, and saves the other choices ("could not be checked, so it was left as it is")
 when it does not; both say what to make writable.
-On Linux a pipe, a socket or a device among the unit's drop-ins makes every command refuse, forced or
-not, name the file and say to remove it, because termp never removes a drop-in (#1081). `status` shows
+On Linux a pipe, a socket or a device among the unit's drop-ins, in any of the user's systemd folders
+(#1108), makes every command refuse, forced or not, name the file and say to remove it, because termp
+never removes a drop-in (#1081). `status` shows
 Installed, Loaded and Enabled as "unknown" with that text; `stop` stops the daemon and says that
 autostart could not be checked; setup, on or off, saves the choices, exits 0 and says "autostart could
 not be checked, so it was left as it is" with the same text.

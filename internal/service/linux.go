@@ -402,14 +402,28 @@ func notAFile(path string) string {
 // dropInsNotFiles names the drop-ins that make systemd wait as a pipe at the unit path does (#1081),
 // "" for none. systemd opens the .conf files in termp.service.d, and those in service.d, which apply to
 // every service. termp removes no drop-in, so the message says what helps, for a forced command too.
-// shortcut: as systemdDropIns, it looks only in the unit's own folder, not in systemd's other ones
+// It looks in the folders of systemd's UnitPath that belong to the user (#1108), derived as systemd does.
+// shortcut: from termp's environment, as the unit path; the manager's may differ, `systemctl --user show -p UnitPath` tells
 func dropInsNotFiles(unitPath string) string {
+	own, data := filepath.Dir(unitPath), os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(data) {
+		home, _ := os.UserHomeDir()
+		data = filepath.Join(home, ".local", "share")
+	}
+	folders := []string{own, own + ".control", filepath.Join(data, "systemd", "user")}
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(runtimeDir) {
+		for _, name := range []string{"user.control", "transient", "user", "generator.early", "generator", "generator.late"} {
+			folders = append(folders, filepath.Join(runtimeDir, "systemd", name))
+		}
+	}
 	var found []string
-	for _, name := range []string{unitPath, filepath.Join(filepath.Dir(unitPath), "service")} {
-		dropIns, _ := systemdDropIns(name) // systemd cannot list it then either
-		for _, path := range dropIns {
-			if kind := notAFile(path); kind != "" {
-				found = append(found, fmt.Sprintf("systemd drop-in %s is %s, not a file", path, kind))
+	for _, folder := range folders {
+		for _, name := range []string{ServiceName, "service"} {
+			dropIns, _ := systemdDropIns(filepath.Join(folder, name)) // systemd cannot list it then either
+			for _, path := range dropIns {
+				if kind := notAFile(path); kind != "" {
+					found = append(found, fmt.Sprintf("systemd drop-in %s is %s, not a file", path, kind))
+				}
 			}
 		}
 	}

@@ -209,12 +209,30 @@ func TestSystemdIsNotAskedAboutPipeInDropInFolder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, test := range map[string]struct {
+	// inOtherFolder has XDG_DATA_HOME as given, and its runtime folder in HOME/run.
+	inOtherFolder := func(dataHome string) func(*testing.T, *matrixEnv) {
+		return func(t *testing.T, env *matrixEnv) {
+			own(t, env)
+			t.Setenv("XDG_DATA_HOME", strings.ReplaceAll(dataHome, "HOME", env.home))
+			t.Setenv("XDG_RUNTIME_DIR", filepath.Join(env.home, "run"))
+		}
+	}
+	// otherConfigHome reaches the unit through HOME/cfg/systemd/user, a link to its folder.
+	otherConfigHome := func(t *testing.T, env *matrixEnv) {
+		own(t, env)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(env.home, "cfg"))
+		if err := errors.Join(os.MkdirAll(filepath.Join(env.home, "cfg", "systemd"), 0o755),
+			os.Symlink(filepath.Join(env.home, ".config", "systemd", "user"), filepath.Join(env.home, "cfg", "systemd", "user"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type dropInCase struct {
 		build  func(*testing.T, *matrixEnv)
 		create func(t *testing.T, path string) error
 		names  []string
 		found  string
-	}{
+	}
+	tests := map[string]dropInCase{
 		"pipe":                    {own, makePipe, nil, "systemd drop-in " + dropIn + " is a pipe, not a file"},
 		"link to a pipe":          {own, linkTo(makePipe), nil, "systemd drop-in " + dropIn + " is a pipe, not a file"},
 		"socket":                  {own, makeSocket, nil, "systemd drop-in " + dropIn + " is a socket, not a file"},
@@ -227,7 +245,22 @@ func TestSystemdIsNotAskedAboutPipeInDropInFolder(t *testing.T) {
 		"folder of every service": {own, makePipe, []string{"service.d/x.conf"}, "systemd drop-in HOME/.config/systemd/user/service.d/x.conf is a pipe, not a file"},
 		"two pipes": {own, makePipe, []string{"service.d/x.conf", "termp.service.d/x.conf"},
 			"systemd drop-in " + dropIn + " is a pipe, not a file, and systemd drop-in HOME/.config/systemd/user/service.d/x.conf is a pipe, not a file"},
-	} {
+		"XDG_CONFIG_HOME": {otherConfigHome, makePipe, []string{"../../../cfg/systemd/user.control/termp.service.d/x.conf"},
+			"systemd drop-in HOME/cfg/systemd/user.control/termp.service.d/x.conf is a pipe, not a file"},
+		"XDG_DATA_HOME": {inOtherFolder("HOME/data"), makePipe, []string{"../../../data/systemd/user/termp.service.d/x.conf"},
+			"systemd drop-in HOME/data/systemd/user/termp.service.d/x.conf is a pipe, not a file"},
+		"relative XDG_DATA_HOME": {inOtherFolder("data"), makePipe, []string{"../../../.local/share/systemd/user/termp.service.d/x.conf"},
+			"systemd drop-in HOME/.local/share/systemd/user/termp.service.d/x.conf is a pipe, not a file"},
+	}
+	// #1108: systemd reads the drop-ins in the user's other unit folders as well.
+	for _, folder := range []string{".config/systemd/user.control", ".local/share/systemd/user", "run/systemd/user.control", "run/systemd/transient",
+		"run/systemd/user", "run/systemd/generator.early", "run/systemd/generator", "run/systemd/generator.late"} {
+		for _, name := range []string{"termp.service.d", "service.d"} {
+			path := folder + "/" + name + "/x.conf"
+			tests[path] = dropInCase{inOtherFolder(""), makePipe, []string{"../../../" + path}, "systemd drop-in HOME/" + path + " is a pipe, not a file"}
+		}
+	}
+	for name, test := range tests {
 		if test.names == nil {
 			test.names = []string{"termp.service.d/x.conf"}
 		}
@@ -248,6 +281,9 @@ func TestSystemdIsNotAskedAboutPipeInDropInFolder(t *testing.T) {
 			"setup, start at login on -> on":   skipped,
 			"uninstall --all":                  "(daemon left running) / (config kept) / " + refused,
 			"uninstall --all --force":          "(daemon left running) / (config kept) / " + refused,
+		}
+		if name == "XDG_CONFIG_HOME" {
+			want["status"] = strings.Replace(want["status"], "~/.config", "~/cfg", 1)
 		}
 		for _, command := range matrixCommands() {
 			t.Run(name+"/"+command.name, func(t *testing.T) {
@@ -270,8 +306,12 @@ func TestSystemdIsNotAskedAboutPipeInDropInFolder(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				configHome, dataHome, runtimeDir := os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_DATA_HOME"), os.Getenv("XDG_RUNTIME_DIR")
 				without := matrixRun(t, "linux", matrixState{build: test.build}, command)
 				t.Setenv("HOME", env.home)
+				t.Setenv("XDG_CONFIG_HOME", configHome)
+				t.Setenv("XDG_DATA_HOME", dataHome)
+				t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 				newAutostartManager = func() autostartManager { return env.manager }
 				if got := strings.ReplaceAll(runCell(t, env, command.name), env.exe, "EXE"); got != without.text || env.runner.summary(true) != without.calls {
 					t.Errorf("after following the advice:\n got: %s; calls: %s\nwant: %s; calls: %s", got, env.runner.summary(true), without.text, without.calls)
@@ -285,20 +325,38 @@ func TestSystemdIsNotAskedAboutPipeInDropInFolder(t *testing.T) {
 func TestSystemdIsAskedBesideHarmlessDropInEntries(t *testing.T) {
 	own := matrixLinux(matrixUnit("", ""), "", true)
 	file := func(_ *testing.T, path string) error { return os.WriteFile(path, []byte(matrixHarmlessDropIn), 0o644) }
+	// closed is a folder with mode 0 that holds a pipe at name: systemd cannot list it either.
+	closed := func(name string) func(t *testing.T, path string) error {
+		return func(t *testing.T, path string) error {
+			if os.Getuid() == 0 {
+				t.Skip("root can read a folder with mode 0")
+			}
+			pipe := filepath.Join(path, name)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(pipe), 0o755), makePipe(t, pipe)); err != nil {
+				return err
+			}
+			t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
+			return os.Chmod(path, 0)
+		}
+	}
 	for name, test := range map[string]struct {
 		create func(t *testing.T, path string) error
 		name   string
 	}{
-		"file":                   {file, "termp.service.d/x.conf"},
-		"file for every service": {file, "service.d/x.conf"},
-		"link to a file":         {linkTo(file), "termp.service.d/x.conf"},
-		"masked drop-in":         {func(_ *testing.T, path string) error { return os.Symlink(os.DevNull, path) }, "termp.service.d/x.conf"},
-		"pipe, other name":       {makePipe, "termp.service.d/x.txt"},
-		"pipe, hidden name":      {makePipe, "termp.service.d/.x.conf"},
-		"pipe as folder":         {makePipe, "termp.service.d"},
+		"file":                         {file, "termp.service.d/x.conf"},
+		"file for every service":       {file, "service.d/x.conf"},
+		"link to a file":               {linkTo(file), "termp.service.d/x.conf"},
+		"masked drop-in":               {func(_ *testing.T, path string) error { return os.Symlink(os.DevNull, path) }, "termp.service.d/x.conf"},
+		"pipe, other name":             {makePipe, "termp.service.d/x.txt"},
+		"pipe, hidden name":            {makePipe, "termp.service.d/.x.conf"},
+		"pipe as folder":               {makePipe, "termp.service.d"},
+		"file in another unit folder":  {file, "../../../.local/share/systemd/user/termp.service.d/x.conf"},
+		"pipe in a closed folder":      {closed("x.conf"), "../../../.local/share/systemd/user/termp.service.d"},
+		"pipe in a closed unit folder": {closed("termp.service.d/x.conf"), "../../../.local/share/systemd/user"},
 	} {
 		for _, command := range matrixCommands() {
 			t.Run(name+"/"+command.name, func(t *testing.T) {
+				t.Setenv("XDG_DATA_HOME", "") // the folder in the home
 				with := matrixState{build: func(t *testing.T, env *matrixEnv) {
 					own(t, env)
 					path := filepath.Join(env.home, ".config", "systemd", "user", test.name)

@@ -147,23 +147,49 @@ look into (#923), with "systemd drop-in <path> is a pipe, not a file, so systemd
 termp.service; remove it", every such file named. Once they are removed the same command works. It
 holds without a unit too, and comes before the removal of a pipe at the unit path. Checked are the
 entries `systemdDropIns` lists (`.conf`, not hidden, no folder, dangling link or link to the null
-device) in `termp.service.d` and in `service.d` beside it, which applies to every service, with
-`notAFile` (a `stat`): a pipe, a socket, a device, and a link to one. The cost is one listing of each
-folder and three `stat` calls per `.conf` entry each time; `StatusContext` does it twice. It is
-linear: 100,000 entries took 4.0 s on a Mac, 2.3 s before.
-Measured on systemd 259 (run 53070189372), with a unit that exists:
+device) in `termp.service.d` and in `service.d`, which applies to every service, of the nine unit
+folders in the table below, with `notAFile` (a `stat`): a pipe, a socket, a device, and a link to
+one. The cost is one listing (one failed open when the folder is missing) and one `stat` for each of
+the 18 drop-in folders and three `stat` calls per `.conf` entry each time. `StatusContext` does it
+twice, `termp status` three times (it asks `DefinitionState` first), and no context ends it early (nor
+did one before #1108). It is linear: without the other folders a `StatusContext` took 0.11 ms on a Mac
+(0.05 ms before #1108), with 100 entries in each of the 16 other drop-in folders 10 ms, with 1,000 in
+each 106 ms.
+Measured on systemd 259 (run 53070189372), with a unit that exists, in the unit's own folder:
 - `termp.service.d/x.conf` as a pipe, a link to one, or a pipe in a folder that `termp.service.d`
   links to: `is-enabled` blocks the manager; for a service that is off `is-active` does already.
 - `service.d/x.conf`: `is-enabled` answers, `daemon-reload` blocks.
-- A link to `/dev/zero`: `is-enabled` answers, `daemon-reload` never returns. A socket: every call
-  answers, some with "No such device or address"; it is refused by the rule of #1031.
+- A link to `/dev/zero`: `is-enabled` answers, `daemon-reload` did not return within its 10 s limit.
+  A socket: every call answers, some with "No such device or address"; it is refused by the rule of
+  #1031.
 - Not opened: `x.txt`, `.x.conf`, `x.conf~`, `x.conf.bak`, and a pipe in the folder's own place. A
   link to the null device and a link loop do no harm; a folder `x.conf` gives "Is a directory".
 - Without a unit file no call opens `termp.service.d`, but `daemon-reload` still opens `service.d`.
-- systemd opens the drop-ins of both folder names in its other unit folders too, and a pipe in
-  `~/.local/share/systemd/user/termp.service.d` or `$XDG_RUNTIME_DIR/systemd/user/termp.service.d`
-  blocks it. termp does NOT check those, nor `user.control`, `transient`, `/etc/systemd/user` and the
-  rest of systemd's `UnitPath`: as for ownership (below), it reads only the folder it writes to.
+
+systemd opens the drop-ins of both names in its other unit folders too (#1108). Every folder of the
+user manager's `UnitPath` that belongs to the user was measured with a pipe there and termp as it was
+before #1108 (systemd 259, runs 53074485041, 53074872479 and 53075082379, a fresh runner per cell):
+
+| Folder | pipe in `termp.service.d` | pipe in `service.d` |
+|---|---|---|
+| `~/.config/systemd/user.control`, `~/.local/share/systemd/user`, and `user.control`, `transient` and `user` in `$XDG_RUNTIME_DIR/systemd` | `status` blocks the manager; without a unit `autostart install` does | `status` of a running service answers; `uninstall --force`, and `install` without a unit, block it |
+| `generator.early`, `generator` and `generator.late` in `$XDG_RUNTIME_DIR/systemd` | `status` blocks it; without a unit nothing does | blocks only as in the next paragraph: a `daemon-reload` empties these folders, the pipe included |
+
+With the service off, `status` blocks on a pipe in `service.d` too, once systemd has looked at its
+folders again (measured after starting a new unit, in `user.control`, `transient` and the three
+generator folders under `$XDG_RUNTIME_DIR/systemd`; in `user` there at once). In a folder with mode 0
+systemd sees nothing and answers everything; termp cannot list it either, and neither refuses nor says
+anything about it.
+
+The folders come from termp's own `XDG_CONFIG_HOME` (through the unit path), `XDG_DATA_HOME` and
+`XDG_RUNTIME_DIR`, by systemd's rules: an empty or relative `XDG_DATA_HOME` means `~/.local/share`,
+and without `XDG_RUNTIME_DIR` its folders are left out. The manager has an environment of its own:
+where it differs from the shell's (`XDG_DATA_HOME` set in a shell's startup file), termp looks in
+another folder than systemd, as it always has for the unit. `systemctl --user show -p UnitPath` names
+the real ones, and is not called. NOT checked: the folders that need root (`/etc/systemd/user`,
+`/run/systemd/user`, `/usr/...`), folders added by `XDG_CONFIG_DIRS` or `XDG_DATA_DIRS`, and the
+drop-in folders of other units, for which a `daemon-reload` may block too (not measured). No systemd
+but 259 was measured.
 
 macOS has no such state: termp gives `launchctl` the label or a temporary plist, never such a path.
 
@@ -355,10 +381,13 @@ link to one. (5) With the
 unit file deleted by hand, `autostart uninstall`, `autostart disable`, `stop` and `uninstall --all
 --yes` each end the daemon for good, although systemd does restart a killed one. (6) With a pipe, or
 a link to one, at the unit path and the service running or off, the user manager still answers after
-every command, setup included, and the forced removals turn the service off (#1031). (7) The same
-with a pipe or a link to one in `termp.service.d`, and a pipe in `service.d`: every command leaves
-the files and the daemon as they were (`stop` ends the daemon), names the file, and works once it is
-removed (#1081). The job runs on `ubuntu-latest` only (systemd 259 in
+every command, setup included, and the forced removals turn the service off (#1031). (7) With a pipe
+in `termp.service.d` beside the unit the manager still answers after every command, setup included;
+each leaves the files and the daemon as they were and names the file (`stop` ends the daemon and does
+not name it), and each but `stop` and setup is run again once the file is removed, and works (#1081).
+For a link to a pipe there, a pipe in `service.d` beside it, and a pipe in `termp.service.d` in each
+of the eight other folders (#1108) only `status` and `autostart uninstall --force` are run. The job
+runs on `ubuntu-latest` only (systemd 259 in
 December 2026); what this page says of 249 and 255 comes from throwaway runs. It cannot show a real
 login, logout or reboot, a Discord client, or a distribution other than Ubuntu.
 Windows snapshot queries are best effort so an export or verbose-state query failure does
@@ -828,11 +857,17 @@ hold no drop-ins and give no message.
 `os.ReadDir` opens with `O_DIRECTORY`, so a pipe there is
 refused at once instead of waited on. An unforced uninstall that succeeds stays silent, as it was
 for an owned unit before #830; with a folder that cannot be listed it is refused.
-Drop-ins elsewhere
-(`/etc/systemd/user`, `/run`, `/usr/lib`, `~/.local/share/systemd/user`, `service.d/`,
-`$XDG_RUNTIME_DIR/systemd/user/termp.service.d` from `systemctl edit --runtime`, and
-`~/.config/systemd/user.control` and its runtime twin from `systemctl set-property`) are not
-seen; `systemctl --user cat` would show them but needs a live user manager, and is not called.
+For ownership the content of drop-ins is read only in the unit's own `termp.service.d`. Of those in
+`service.d/` and in the user's other unit folders (`~/.local/share/systemd/user`,
+`$XDG_RUNTIME_DIR/systemd/user/termp.service.d` from `systemctl edit --runtime`,
+`~/.config/systemd/user.control` and its runtime twin from `systemctl set-property`, and the rest of
+the table above) only the type is checked (#1081, #1108), and in the folders that need root
+(`/etc/systemd/user`, `/run/systemd/user`, `/usr/lib`) nothing is. They do take effect: a regular
+`termp.service.d/x.conf` or `service.d/x.conf` with another `ExecStart=` in any of the user's other
+folders but the three generator ones, which a `daemon-reload` empties, changed what
+`systemctl --user show -p ExecStart` gives for termp's unit, and beside the `termp.service.d` ones
+`termp status` still said "Installed yes" (systemd 259, run 53074485041). `systemctl --user
+cat` would show them but needs a live user manager, and is not called.
 `TestSystemdReleasedUnitsStayOwned` holds every escaping the released template produced.
 `definition()` reads the unit and the launchd plist through `usage.ReadStateFile` (a
 non-blocking open, a regular file of at most 1 MiB), because `termp status` calls it before
