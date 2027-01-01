@@ -1,0 +1,81 @@
+name: Measure
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Measure
+        timeout-minutes: 8
+        run: |
+          set +e
+          go build -o "$HOME/.local/bin/termp" ./cmd/termp
+          export PATH="$HOME/.local/bin:$PATH"
+          systemctl --version | head -n 1
+          user="$HOME/.config/systemd/user"
+          unit="$user/termp.service"
+          sc() { timeout 10 systemctl --user "$@"; }
+          tm() { echo "\$ termp $*"; timeout 30 termp "$@" </dev/null; echo "exit $?"; }
+          show() {
+            echo "state: load=$(sc show -p LoadState --value termp.service) active=$(sc is-active termp.service 2>&1) enabled=$(sc is-enabled termp.service 2>&1) daemons=[$(pgrep -f "^$HOME/.local/bin/termp start" | paste -sd' ')]"
+            ls -l "$user"/*.wants/ "$user"/*.requires/ "$HOME"/elsewhere/ 2>/dev/null | grep -F termp.service
+            if [ -e "$unit" ]; then echo "unit: there"; else echo "unit: gone"; fi
+          }
+          clean() {
+            sc stop termp.service 2>/dev/null
+            chmod -f 755 "$user"/*.wants "$user"/*.requires "$HOME/elsewhere"
+            rm -rf "$unit" "$user/default.target.wants" "$user/x.requires" "$user/a.wants" "$user/z.wants" "$HOME/elsewhere"
+            sc daemon-reload
+            sc reset-failed termp.service 2>/dev/null
+          }
+          for shape in plain linked linked-writable requires-only first-of-two last-of-two; do
+            for action in "systemctl" "autostart disable" "autostart uninstall" "uninstall --all --yes" "foreign systemctl" "foreign autostart uninstall --force" "foreign uninstall --all --yes --force"; do
+              case "$shape/$action" in
+                plain/*|linked*/*) ;;
+                */systemctl) ;;
+                *) continue ;;
+              esac
+              echo
+              echo "=== $shape: $action ==="
+              clean
+              termp autostart install >/dev/null 2>&1 || echo "install failed"
+              sleep 1
+              case $action in
+                foreign*) printf '[Service]\nExecStartPre=/bin/true\n' >>"$unit"; sc daemon-reload ;;
+              esac
+              wants="$user/default.target.wants"
+              case $shape in
+                plain) chmod 555 "$wants" ;;
+                linked) mv "$wants" "$HOME/elsewhere"; ln -s "$HOME/elsewhere" "$wants"; sc daemon-reload; chmod 555 "$HOME/elsewhere" ;;
+                linked-writable) mv "$wants" "$HOME/elsewhere"; ln -s "$HOME/elsewhere" "$wants"; sc daemon-reload ;;
+                requires-only) mkdir "$user/x.requires"; ln -s "$unit" "$user/x.requires/termp.service"; sc daemon-reload; chmod 555 "$user/x.requires" ;;
+                first-of-two) mkdir "$user/a.wants"; ln -s "$unit" "$user/a.wants/termp.service"; sc daemon-reload; chmod 555 "$user/a.wants" ;;
+                last-of-two) mkdir "$user/z.wants"; ln -s "$unit" "$user/z.wants/termp.service"; sc daemon-reload; chmod 555 "$user/z.wants" ;;
+              esac
+              echo "before:"; show
+              case $action in
+                *systemctl) echo "\$ systemctl --user disable --now termp.service"; sc disable --now termp.service; echo "exit $?" ;;
+                foreign*) tm ${action#foreign } ;;
+                *) tm $action ;;
+              esac
+              sleep 1
+              echo "after:"; show
+            done
+          done
+          clean
+          exit 0
