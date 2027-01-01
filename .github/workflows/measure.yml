@@ -18,39 +18,6 @@ jobs:
           name: termp
           path: termp
 
-  closed:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        name: [termp.service.d, service.d]
-        closed: [drop-in-folder, unit-folder]
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: termp
-      - name: A pipe in a folder with mode 0000
-        timeout-minutes: 3
-        run: |
-          set +e
-          mkdir -p ~/.local/bin; install -m 755 termp ~/.local/bin/termp; export PATH="$HOME/.local/bin:$PATH"
-          timeout 20 termp autostart install
-          folder="$HOME/.local/share/systemd/user"
-          mkdir -p "$folder/${{ matrix.name }}"; mkfifo "$folder/${{ matrix.name }}/x.conf"; ls -l "$folder/${{ matrix.name }}"
-          if [ "${{ matrix.closed }}" = unit-folder ]; then chmod 000 "$folder"; else chmod 000 "$folder/${{ matrix.name }}"; fi
-          look() {
-            if timeout 5 systemctl --user show -p Version >/dev/null 2>&1; then answer=answers; else answer=BLOCKED; fi
-            echo "MEASURE closed ${{ matrix.closed }}, pipe in ${{ matrix.name }}: after $1: manager $answer"
-            [ "$answer" = answers ] || exit 0
-          }
-          timeout -k 2 20 termp status >out 2>&1; code=$?; cat out; look "termp status (exit $code)"
-          timeout -k 2 10 systemctl --user daemon-reload; look "daemon-reload (exit $?)"
-          systemctl --user stop termp.service
-          timeout -k 2 20 termp status >out 2>&1; code=$?; cat out; look "termp status, service off (exit $code)"
-          timeout -k 2 20 termp autostart uninstall --force >out 2>&1; code=$?; cat out; look "termp autostart uninstall --force (exit $code)"
-
   off:
     needs: build
     runs-on: ubuntu-latest
@@ -58,20 +25,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        folder: [user.control, user, generator.early, generator, generator.late]
+        folder: [user.control, transient, generator.early, generator, generator.late]
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: termp
-      - name: A pipe for every service, termp's service off
+      - name: A pipe for every service, termp's service off, and systemd looks at its folders again
         timeout-minutes: 3
         run: |
           set +e
           mkdir -p ~/.local/bin; install -m 755 termp ~/.local/bin/termp; export PATH="$HOME/.local/bin:$PATH"
+          pipe="$XDG_RUNTIME_DIR/systemd/${{ matrix.folder }}/service.d/x.conf"
           timeout 20 termp autostart install
           timeout 10 systemctl --user disable --now termp.service
-          pipe="$XDG_RUNTIME_DIR/systemd/${{ matrix.folder }}/service.d/x.conf"
+          look() {
+            if timeout 5 systemctl --user show -p Version >/dev/null 2>&1; then answer=answers; else answer=BLOCKED; fi
+            there="pipe still there"; [ -p "$pipe" ] || there="pipe GONE"
+            echo "MEASURE $pipe, unit installed, service off: after $1: manager $answer; $there"
+            [ "$answer" = answers ] || exit 0
+          }
           mkdir -p "${pipe%/*}"; mkfifo "$pipe"; ls -l "$pipe"
-          timeout -k 2 20 termp status >out 2>&1; code=$?; cat out
-          if timeout 5 systemctl --user show -p Version >/dev/null 2>&1; then answer=answers; else answer=BLOCKED; fi
-          echo "MEASURE $pipe, unit installed, service off: after termp status (exit $code): manager $answer"
+          timeout -k 2 20 termp status >out 2>&1; look "termp status"
+          # A unit that systemd has not seen makes it read its folders again, without a daemon-reload.
+          printf '[Unit]\nDescription=new\n' >~/.config/systemd/user/new.target
+          timeout -k 2 10 systemctl --user start new.target; look "starting a new target (exit $?)"
+          timeout -k 2 20 termp status >out 2>&1; look "termp status after a new target"
+          timeout -k 2 20 termp autostart enable >out 2>&1; code=$?; cat out; look "termp autostart enable (exit $code)"
