@@ -251,6 +251,7 @@ jobs:
 
               before="$(state) $(daemons)"
               for action in install "install --force" enable disable uninstall; do
+                case "$kind $service $action" in "link-loop running disable" | "link-loop running uninstall") continue ;; esac # they turn it off: check 8
                 if bounded autostart $action; then bad "autostart $action succeeded"; fi
                 [ "$kind $action" != "link-loop uninstall" ] || advice='too many levels of symbolic links' # the system's error
                 grep -qF "$advice" termp.out || bad "autostart $action does not say: $advice"
@@ -338,6 +339,55 @@ jobs:
             bounded $command || bad "$command failed"
             want "* inactive none no-daemon" "$command"
             stays_off "$command"
+          done
+          exit "$failed"
+
+      - name: "Check 8: a running service whose unit path is blocked is named and turned off (#1118)"
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          folder="${unit%/*}"
+          for kind in link-loop file; do
+            for command in "setup to off" "autostart uninstall" "autostart disable" "uninstall --all --yes"; do # the last removes setup's config
+              check="check 8, $kind, $command"
+              echo "--- $kind: $command ---"
+              clean
+              install_running
+              if [ "$kind" = link-loop ]; then
+                rm "$unit"
+                ln -s termp.service "$unit"
+                blocked="$unit is a link that leads in a circle, or through too many links; remove it to set autostart up"
+              else
+                mv "$folder" "$HOME/user.aside"
+                echo mine >"$folder"
+                blocked="$folder is not a folder; move or remove it to set autostart up"
+              fi
+              want "loaded active none daemon" "blocking the unit path"
+              bounded status || bad "status failed"
+              grep -qF "systemd still runs its service; run \`termp autostart uninstall\` to turn it off; $blocked" termp.out || bad "status does not say so"
+              if [ "$command" = "setup to off" ]; then
+                setup_with ' ' || true # nothing is skipped
+              else
+                bounded $command || bad "$command failed"
+                grep -qF "stopped the systemd service, whose unit cannot be reached" termp.out || bad "$command does not say that it stopped the service"
+                grep -qF "$blocked" termp.out || bad "$command does not say: $blocked"
+              fi
+              want "* inactive none no-daemon" "$command"
+              if [ "$kind" = link-loop ]; then
+                [ -L "$unit" ] || bad "the user's link is gone"
+                if [ -L "$wants" ]; then bad "the link in default.target.wants is still there"; fi
+                rm "$unit" # as the text says
+              else
+                [ "$(cat "$folder")" = mine ] || bad "the user's file changed"
+                rm "$folder"
+                mv "$HOME/user.aside" "$folder"
+                bounded autostart uninstall || bad "autostart uninstall failed with the folder put back"
+                want "$off" "autostart uninstall with the folder put back"
+                if [ -L "$wants" ]; then bad "the link in default.target.wants is still there"; fi
+              fi
+              install_running
+            done
           done
           exit "$failed"
 

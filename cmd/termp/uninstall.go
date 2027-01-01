@@ -29,6 +29,7 @@ type uninstallRemovalTarget struct {
 
 type uninstallAllDeps struct {
 	autostartRefusal func(force bool) error // optional
+	blockedService   func() bool            // optional
 	stopDaemon       func(autostartWillRelaunch bool) (int, bool, error)
 	removeAutostart  func(bool, bool) error
 	removeCompletion func(completioninstall.HomeDirFunc) ([]string, error)
@@ -47,6 +48,7 @@ type uninstallAllDeps struct {
 func uninstallAll(force, yes bool) error {
 	deps := uninstallAllDeps{
 		autostartRefusal: autostartRemovalRefusal,
+		blockedService:   blockedServiceRuns,
 		stopDaemon:       stopRunningDaemon,
 		removeAutostart:  uninstallAutostart,
 		removeCompletion: completioninstall.UninstallAll,
@@ -102,6 +104,13 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 			return err
 		}
 	}
+	// Such a service ends with its daemon, and its removal would then find nothing to turn off (#1118).
+	serviceFirst := deps.blockedService != nil && deps.blockedService()
+	if serviceFirst {
+		if err := deps.removeAutostart(force, false); err != nil {
+			return err
+		}
+	}
 	// Autostart may bring the daemon back before it is removed; the second stop ends that one (#736).
 	stoppedPID, stopped, err := deps.stopDaemon(true)
 	if err != nil {
@@ -111,8 +120,10 @@ func uninstallAllWithDeps(force, yes bool, deps uninstallAllDeps) error {
 		fmt.Fprintf(deps.stdout, "Stopped daemon (pid %d).\n", stoppedPID)
 	}
 
-	if err := deps.removeAutostart(force, false); err != nil {
-		return err
+	if !serviceFirst {
+		if err := deps.removeAutostart(force, false); err != nil {
+			return err
+		}
 	}
 	restartedPID, restarted, err := deps.stopDaemon(false)
 	if err != nil {

@@ -110,6 +110,8 @@ type matrixEnv struct {
 	runner     *matrixRunner
 	manager    service.Manager
 	definition func() string // the definition as it is now, "" when there is none
+
+	daemonStopped func() // optional: what `uninstall --all` stopping the daemon does to the service (#1118)
 }
 
 type matrixState struct {
@@ -595,9 +597,13 @@ func matrixUninstallAll(force bool) func(*testing.T, *matrixEnv, *matrixCell) {
 		out, err := captureStdout(t, func() error {
 			return uninstallAllWithDeps(force, true, uninstallAllDeps{
 				autostartRefusal: autostartRemovalRefusal,
+				blockedService:   blockedServiceRuns,
 				stopDaemon: func(bool) (int, bool, error) {
 					wasRunning := running
 					running = false
+					if env.daemonStopped != nil {
+						env.daemonStopped()
+					}
 					return 4242, wasRunning, nil
 				},
 				removeAutostart:  uninstallAutostart,

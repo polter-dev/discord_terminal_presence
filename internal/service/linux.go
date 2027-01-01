@@ -158,6 +158,9 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	if status.ForeignTask && (!force || status.Unreadable) {
 		return status, linuxRefusal(status)
 	}
+	if status.Orphaned {
+		return s.stopOrphan(status)
+	}
 	path, err := systemdUnitPath()
 	if err != nil {
 		return State{Supported: true}, err
@@ -254,6 +257,22 @@ func (s linuxService) forceOff(path string, disableErr error) error {
 	return nil
 }
 
+// stopOrphan turns off the service of a unit whose path is blocked (#1118). systemd refuses to disable
+// it, but stops it. As on macOS it needs no --force, and what is in the way is the user's own and stays.
+func (s linuxService) stopOrphan(status State) (State, error) {
+	if reason := cannotDisable(status.Path, true); reason != "" {
+		return status, errors.New("autostart was not turned off; " + reason)
+	}
+	if err := s.forceOff(status.Path, nil); err != nil {
+		return status, fmt.Errorf("autostart could not be turned off: %w", err)
+	}
+	status.Loaded, status.Message = "inactive", status.Blocked
+	if !exists(status.Path) { // a folder is blocked, and the enablement link is out of reach as well
+		status.Message += "; if the folder that was there is put back, the daemon starts again at login: run this command again then"
+	}
+	return status, nil
+}
+
 // enablementLinks lists the links beside the unit at path by which systemd starts it at login.
 func enablementLinks(path string) []string {
 	folder := filepath.Dir(path)
@@ -302,6 +321,9 @@ func (s linuxService) Disable() (State, error) {
 	if status.ForeignTask {
 		return status, linuxRefusal(status)
 	}
+	if status.Orphaned {
+		return s.stopOrphan(status)
+	}
 	path, err := systemdUnitPath()
 	if err != nil {
 		return State{Supported: true}, err
@@ -328,7 +350,7 @@ func (s linuxService) Enable() (State, error) {
 		return State{Supported: true}, err
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		status.Message = blockedBy(path)
+		status.Message, status.Orphaned = blockedBy(path), false // it changes nothing and says only what is in the way
 		return status, nil
 	} else if err != nil {
 		return State{Supported: true, Path: path}, nameBlocker(path, err)
@@ -360,6 +382,8 @@ func (s linuxService) definition() State {
 		state.Unremovable = cannotRemove(path, state.ForeignTask) != ""
 	} else if errors.Is(err, os.ErrPermission) {
 		return unreadableDefinition(state, "systemd unit", err)
+	} else if noDefinition(err) {
+		state.Blocked = blockedBy(path)
 	}
 	return state
 }
@@ -374,6 +398,12 @@ func (s linuxService) status(ctx context.Context, live bool) State {
 	case notAFile(state.Path) != "", dropInsNotFiles(state.Path) != "":
 	default:
 		state.Enabled, state.Loaded = s.activationState(ctx)
+	}
+	running := state.Loaded == "active" || state.Loaded == "activating"
+	// is-enabled has an answer for a unit that systemd finds in another folder; that one is not touched.
+	if state.Blocked != "" && running && state.Enabled == "unknown" {
+		state.Orphaned = true
+		state.Message = "the systemd unit cannot be reached, but systemd still runs its service; run `termp autostart uninstall` to turn it off; " + state.Blocked
 	}
 	return state
 }
