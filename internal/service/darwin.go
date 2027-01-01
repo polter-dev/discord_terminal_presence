@@ -493,7 +493,7 @@ func launchAgentExecutable(plist []byte) (string, error) {
 	otherBefore, inJob, afterJob, ended, valueDue := false, false, false, false, false
 	for {
 		from := decoder.InputOffset()
-		token, err := decoder.Token()
+		token, err := launchAgentToken(plist, decoder)
 		if err == io.EOF {
 			break
 		}
@@ -543,6 +543,8 @@ func launchAgentExecutable(plist []byte) (string, error) {
 					return "", err
 				}
 			}
+		case key == "Program" && name != "string":
+			return "", fmt.Errorf("launchd Program is not a string")
 		case key == "Program":
 			if program, err = launchAgentText(plist, decoder, start); err != nil {
 				return "", fmt.Errorf("parse launchd Program: %w", err)
@@ -586,6 +588,17 @@ func mayPrecedePlist(token xml.Token, raw []byte) bool {
 	return true
 }
 
+// launchAgentToken returns the next token. Apple's parser ends a tag at the first ">", also in an
+// attribute's quotes, so it reads on elsewhere than Go's decoder after a tag that holds another (#1102).
+func launchAgentToken(plist []byte, decoder *xml.Decoder) (xml.Token, error) {
+	from := decoder.InputOffset()
+	token, err := decoder.Token()
+	if _, isStart := token.(xml.StartElement); isStart && bytes.IndexByte(plist[from:decoder.InputOffset()-1], '>') >= 0 {
+		return nil, fmt.Errorf("a tag holds a > in an attribute")
+	}
+	return token, err
+}
+
 // launchAgentText reads the element that start opened to its end and returns its own text. As in
 // Apple's parser, only an array or a dict may hold a comment or another element (#1053).
 func launchAgentText(plist []byte, decoder *xml.Decoder, start xml.StartElement) (string, error) {
@@ -594,7 +607,7 @@ func launchAgentText(plist []byte, decoder *xml.Decoder, start xml.StartElement)
 	container := isContainer(start) // whether the innermost open element is one
 	for depth := 1; ; {
 		from := decoder.InputOffset()
-		token, err := decoder.Token()
+		token, err := launchAgentToken(plist, decoder)
 		if err != nil {
 			return "", err
 		}
@@ -633,7 +646,7 @@ func launchAgentText(plist []byte, decoder *xml.Decoder, start xml.StartElement)
 
 func launchAgentFirstProgramArgument(plist []byte, decoder *xml.Decoder) (string, error) {
 	for {
-		token, err := decoder.Token()
+		token, err := launchAgentToken(plist, decoder)
 		if err != nil {
 			return "", fmt.Errorf("parse launchd ProgramArguments: %w", err)
 		}
@@ -648,7 +661,7 @@ func launchAgentFirstProgramArgument(plist []byte, decoder *xml.Decoder) (string
 			return "", fmt.Errorf("launchd ProgramArguments is not an array")
 		}
 		for executable := ""; ; {
-			token, err := decoder.Token()
+			token, err := launchAgentToken(plist, decoder)
 			if err != nil {
 				return "", fmt.Errorf("parse launchd ProgramArguments array: %w", err)
 			}
@@ -658,11 +671,9 @@ func launchAgentFirstProgramArgument(plist []byte, decoder *xml.Decoder) (string
 				switch {
 				case err != nil:
 					return "", fmt.Errorf("parse launchd ProgramArguments array: %w", err)
-				case element.Name.Local == "key":
-					return "", fmt.Errorf("launchd ProgramArguments holds a key")
-				case executable != "": // only the first value counts
 				case element.Name.Local != "string":
-					return "", fmt.Errorf("launchd ProgramArguments first value is not a string")
+					return "", fmt.Errorf("launchd ProgramArguments holds something other than a string")
+				case executable != "": // only the first value counts
 				case value == "":
 					return "", fmt.Errorf("launchd ProgramArguments executable is empty")
 				default:
