@@ -75,14 +75,14 @@ func folderToOpen(path string) string {
 // that can be read and written. Removing the file by hand is not advised: launchd would keep
 // running a loaded job.
 func definitionAdvice(path string) string {
-	if isFolder(path) {
+	if isFolder(path) && cannotRemove(path, true) == "" {
 		return "it is a folder, so run `termp autostart uninstall --force`, then move or remove the folder yourself if it is still there"
 	}
 	readable := opens(path, os.O_RDONLY)
 	if readable && opens(path, os.O_WRONLY) {
 		return ""
 	}
-	if reason := cannotRemove(path); reason != "" {
+	if reason := cannotRemove(path, true); reason != "" { // termp's own gets no advice
 		return reason
 	}
 	if readable {
@@ -91,11 +91,12 @@ func definitionAdvice(path string) string {
 	return "run `termp autostart uninstall --force` to remove it"
 }
 
-// cannotRemove says why an uninstall would fail to remove the definition at path, and what
-// to change first. It is "" when termp cannot tell, and for a folder, which may be left in place.
-func cannotRemove(path string) string {
+// cannotRemove says why an uninstall would fail to remove the definition at path, or on Linux a link
+// that enables it, and what to change first. It is "" when termp cannot tell. A folder at path may be
+// left in place. foreign: it is not provably termp's own.
+func cannotRemove(path string, foreign bool) string {
 	if isFolder(path) {
-		return ""
+		return cannotDisable(path, foreign)
 	}
 	if info, err := os.Lstat(path); err == nil && isLocked(info) {
 		return fmt.Sprintf("termp cannot change or remove it: it is locked; unlock %s first", path)
@@ -106,13 +107,13 @@ func cannotRemove(path string) string {
 		}
 		return fmt.Sprintf("termp cannot change or remove it: it is in a folder you cannot write to (%s); make that folder writable first", folder)
 	}
-	return ""
+	return cannotDisable(path, foreign)
 }
 
 // removalRefusal refuses an uninstall that could not remove the definition at path, before it
 // turns anything off (#1056).
 func removalRefusal(status State, path string) error {
-	reason := cannotRemove(path)
+	reason := cannotRemove(path, status.ForeignTask)
 	if reason == "" {
 		return nil
 	}

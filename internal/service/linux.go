@@ -246,20 +246,40 @@ func (s linuxService) forceOff(path string, disableErr error) error {
 			return fmt.Errorf("the daemon may still be running (systemctl is-active says %q); run `systemctl --user stop %s` and try again%s", active, ServiceName, reason)
 		}
 	}
-	folder := filepath.Dir(path)
-	for _, pattern := range []string{"*.wants/", "*.requires/"} {
-		links, _ := fs.Glob(os.DirFS(folder), pattern+ServiceName)
-		for _, link := range links {
-			link = filepath.Join(folder, link)
-			if _, err := os.Readlink(link); err != nil {
-				continue // systemd ignores anything but a link here
-			}
-			if err := os.Remove(link); err != nil {
-				return fmt.Errorf("the daemon is stopped, but would start again at login: %w; remove that link and try again", err)
-			}
+	for _, link := range enablementLinks(path) {
+		if err := os.Remove(link); err != nil {
+			return fmt.Errorf("the daemon is stopped, but would start again at login: %w; remove that link and try again", err)
 		}
 	}
 	return nil
+}
+
+// enablementLinks lists the links beside the unit at path by which systemd starts it at login.
+func enablementLinks(path string) []string {
+	folder := filepath.Dir(path)
+	var links []string
+	for _, pattern := range []string{"*.wants/", "*.requires/"} {
+		found, _ := fs.Glob(os.DirFS(folder), pattern+ServiceName)
+		for _, link := range found {
+			link = filepath.Join(folder, link)
+			if _, err := os.Readlink(link); err == nil { // systemd ignores anything but a link here
+				links = append(links, link)
+			}
+		}
+	}
+	return links
+}
+
+// cannotDisable says why an uninstall would fail to remove an enablement link, and what to change
+// first, "" when termp sees no such link (#1094). For termp's own unit systemd removes them: it fails
+// at a folder it cannot write to, but leaves the links in a folder that is itself a link, and succeeds.
+func cannotDisable(path string, foreign bool) string {
+	for _, link := range enablementLinks(path) {
+		if folder := filepath.Dir(link); (foreign || isFolder(folder)) && isUnwritable(folder) {
+			return fmt.Sprintf("termp cannot remove the link that starts it at login (%s): it is in a folder you cannot write to (%s); make that folder writable first", link, folder)
+		}
+	}
+	return ""
 }
 
 func isBenignSystemctlDisableError(out []byte) bool {
@@ -337,7 +357,7 @@ func (s linuxService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
-		state.Unremovable = cannotRemove(path) != ""
+		state.Unremovable = cannotRemove(path, state.ForeignTask) != ""
 	} else if errors.Is(err, os.ErrPermission) {
 		return unreadableDefinition(state, "systemd unit", err)
 	}
