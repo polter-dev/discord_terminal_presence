@@ -636,7 +636,7 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 			jobUnknown = serviceStateUnknown(live)
 			return live.Orphaned || jobUnknown, nil
 		}
-		return state.Installed || state.ForeignTask || state.Orphaned, nil // Linux: a blocked unit's service still runs (#1118)
+		return state.Installed || state.ForeignTask || state.Orphaned, nil // Linux: the service of a blocked or missing unit still runs (#1118, #1127)
 	}
 	model := tui.NewSetupModel(cfg, save, installAutostart, uninstallAutostart, validatedExe, autostartInstalled)
 	shell := completioninstall.DetectShell(os.Getenv("SHELL"))
@@ -1960,9 +1960,13 @@ func printStopSuccess(pid int, state service.State) {
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why.")
 	case state.ForeignTask:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")
-	case state.Orphaned && state.Blocked != "":
+	case state.Orphaned && noSystemdUnit(state):
 		// The service ends with the daemon (#1118), so nothing is left that could be removed now.
-		fmt.Printf("The daemon may start again: its systemd unit cannot be reached (%s), but starts the daemon at login if it is put back; run \"termp autostart uninstall\" then to remove it.\n", terminaltext.SanitizeSingleLine(state.Blocked))
+		where := "is gone"
+		if state.Blocked != "" {
+			where = "cannot be reached (" + terminaltext.SanitizeSingleLine(state.Blocked) + ")"
+		}
+		fmt.Printf("The daemon may start again: its systemd unit %s, but starts the daemon at login if it is put back; run \"termp autostart uninstall\" then to remove it.\n", where)
 	case state.Orphaned:
 		fmt.Println("The daemon will start again: its launchd plist is gone, but launchd still has the job loaded; run \"termp autostart uninstall\" to remove the job.")
 	case serviceWillRelaunch(state):

@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,6 +154,213 @@ func TestBlockedServiceThatStaysOnIsNotCalledRemoved(t *testing.T) {
 					t.Errorf("printed %q\nwant    %q", text, want+test.want)
 				}
 			})
+		}
+	}
+}
+
+// #1127: the same with the unit only missing. systemd then does disable it, and removes the link that
+// enabled it. A link that leads nowhere in the unit's place is no unit either.
+func TestRunningServiceWhoseUnitIsGone(t *testing.T) {
+	const (
+		off      = "removed autostart: stopped the systemd service, whose unit was already gone (binary was not removed)"
+		setupOff = "Autostart: removed / config: saved with start_at_login = false"
+		setupOn  = "Autostart: installed / config: saved with start_at_login = true"
+		all      = off + " / Stopped daemon (pid 4242). / Removed config: CONFIG / All termp-created data was removed. The binary is still installed."
+	)
+	for command, want := range map[string]struct{ text, changes string }{
+		"status": {"Supported yes / Installed no / Loaded active / Enabled unknown / Path ~/.config/systemd/user/termp.service / " +
+			"Message the systemd unit is gone, but systemd still runs its service; run `termp autostart uninstall` to turn it off", "nothing"},
+		"stop": {"stopped (pid 1234) / The daemon may start again: its systemd unit is gone, but starts the daemon at login if it is put back; " +
+			`run "termp autostart uninstall" then to remove it. / (accepts a relaunch by autostart: true)`, "nothing"},
+		"autostart uninstall":              {off, "disable --now"},
+		"autostart uninstall --force":      {off, "disable --now"},
+		"autostart disable":                {"disabled: stopped the systemd service, whose unit was already gone (set autostart up again with: termp autostart install)", "disable --now"},
+		"autostart enable":                 {"autostart not installed; run: termp autostart install", "nothing"},
+		"setup, start at login off -> off": {setupOff, "disable --now"},
+		"setup, start at login on -> off":  {setupOff, "disable --now"},
+		"setup, start at login off -> on":  {setupOn, "daemon-reload, enable --now"}, // which was right before
+		"setup, start at login on -> on":   {setupOn, "daemon-reload, enable --now"},
+		"uninstall --all":                  {all, "disable --now"},
+		"uninstall --all --force":          {all, "disable --now"},
+	} {
+		for _, kind := range []string{"gone", "dangling link"} {
+			t.Run(command+"/"+kind, func(t *testing.T) {
+				env, unit, link := serviceWithoutUnit(t)
+				if kind == "dangling link" {
+					if err := os.Symlink(unit+".gone", unit); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var cell matrixCell
+				commandNamed(t, command).run(t, env, &cell)
+				text := strings.Replace(want.text, "CONFIG", terminaltext.SanitizeSingleLine(filepath.Join(env.home, "config", "termp")), 1)
+				if cell.text != text || env.runner.summary(false) != want.changes {
+					t.Errorf("changing calls: %s; printed\n     %q\nwant %q", env.runner.summary(false), cell.text, text)
+				}
+				turnsOff := strings.Contains(want.changes, "disable --now")
+				if command == "status" { // do what it says; what the others advise is done below
+					for _, advised := range adviceIn(cell.text) {
+						if out, err := captureStdout(t, advised.run); err != nil {
+							t.Errorf("advised `%s`, which fails: %q", advised.command, matrixOutcome(out, err))
+						}
+					}
+					turnsOff = true
+				}
+				if turnsOff {
+					if state := env.manager.Status(); state.Loaded != "inactive" || state.Orphaned {
+						t.Errorf("the service still runs: %+v", state)
+					}
+					if _, err := os.Readlink(link); err == nil {
+						t.Error("the enablement link is still there")
+					}
+				}
+				if text := runCell(t, env, "autostart install"); text != "done" {
+					t.Errorf("termp autostart install: %q", text)
+				}
+				if text := runCell(t, env, "autostart uninstall"); text != "removed autostart: "+terminaltext.SanitizeSingleLine(unit)+" (binary was not removed)" {
+					t.Errorf("termp autostart uninstall with a unit put back: %q", text)
+				}
+				if _, err := os.Lstat(unit); err == nil || env.manager.Status().Loaded != "inactive" {
+					t.Errorf("the unit or its service is left: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// serviceWithoutUnit is an enabled service that systemd runs although its unit is gone, in a home whose
+// name must not be printed raw.
+func serviceWithoutUnit(t *testing.T) (env *matrixEnv, unit, link string) {
+	t.Helper()
+	env = newMatrixEnv(t, "linux", matrixState{build: func(t *testing.T, env *matrixEnv) {
+		env.home = filepath.Join(env.home, "a\x1b[31m\n\u202eb")
+		t.Setenv("HOME", env.home)
+		runningService(t, env)
+	}})
+	unit = env.manager.DefinitionState().Path
+	return env, unit, enablementLinkFor(t, unit)
+}
+
+func enablementLinkFor(t *testing.T, unit string) string {
+	t.Helper()
+	link := filepath.Join(filepath.Dir(unit), "default.target.wants", service.ServiceName)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Symlink(unit, link)); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+// Where that service cannot be turned off for good, nothing is called removed and the daemon and config
+// stay; a folder that prevents it is named before any change.
+func TestServiceWhoseUnitIsGoneThatStaysOnIsNotCalledRemoved(t *testing.T) {
+	for name, test := range map[string]struct {
+		prevent func(t *testing.T, env *matrixEnv, folder string)
+		want    string
+		changes string
+	}{
+		"systemd refuses": {func(_ *testing.T, env *matrixEnv, _ string) {
+			answer := env.runner.answer
+			env.runner.answer = func(call string) (string, error) {
+				if !matrixIsQuery(call) {
+					return "Access denied\n", matrixExit(1)
+				}
+				return answer(call)
+			}
+		}, "autostart could not be turned off: the daemon may still be running (systemctl is-active says \"active\"); run `systemctl --user stop termp.service` and try again; " +
+			"systemctl disable failed: exit status 1: Access denied; systemctl stop failed: exit status 1: Access denied", "disable --now, stop"},
+		"read-only folder of the enablement link": {func(t *testing.T, _ *matrixEnv, folder string) { closeFolder(t, folder) },
+			"autostart was not turned off; termp cannot remove the link that starts it at login (FOLDER/termp.service): " +
+				"it is in a folder you cannot write to (FOLDER); make that folder writable first", "nothing"},
+	} {
+		for command, want := range map[string]string{"autostart uninstall": "error: ", "autostart uninstall --force": "error: ", "autostart disable": "error: ",
+			"uninstall --all": "(daemon left running) / (config kept) / error: ", "uninstall --all --force": "(daemon left running) / (config kept) / error: ",
+			"setup, start at login on -> off": "setup failed: "} {
+			t.Run(name+"/"+command, func(t *testing.T) {
+				env, _, link := serviceWithoutUnit(t)
+				test.prevent(t, env, filepath.Dir(link))
+				stopDaemonAfterAutostart = func() (int, bool, error) { t.Error("the daemon was stopped"); return 0, false, nil }
+				var cell matrixCell
+				commandNamed(t, command).run(t, env, &cell)
+				// main sanitizes an error as it prints it, and setup puts " + " for its newlines.
+				text := strings.NewReplacer(filepath.Dir(link), "FOLDER", strings.ReplaceAll(filepath.Dir(link), "\n", " + "), "FOLDER").Replace(cell.text)
+				if !strings.HasPrefix(text, want+test.want) || env.runner.summary(false) != test.changes {
+					t.Errorf("changing calls: %s; printed %q\nwant    %q", env.runner.summary(false), text, want+test.want)
+				}
+				if _, err := os.Readlink(link); err != nil {
+					t.Errorf("the enablement link was removed: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// #1127: with the service not running, a removal below a link loop ends as below a file in the way, where
+// it printed the system's error, and `uninstall --all` had stopped the daemon before it did. The links
+// beside a loop in the unit's own place are removed.
+func TestUninstallBelowABlockedPathWithTheServiceOff(t *testing.T) {
+	const nothing = "autostart not installed (nothing to remove)"
+	all := func(result string) string {
+		return "Stopped daemon (pid 4242). / " + result + " / Removed config: CONFIG / All termp-created data was removed. The binary is still installed."
+	}
+	for _, reachable := range []bool{true, false} {
+		for _, enabled := range []bool{true, false} {
+			for _, shape := range blockedShapes("linux") {
+				if shape.says == "" || enabled && (shape.says != inCircle || !strings.HasSuffix(shape.at, service.ServiceName)) {
+					continue
+				}
+				for _, command := range []string{"autostart uninstall", "autostart uninstall --force", "uninstall --all", "uninstall --all --force"} {
+					t.Run(fmt.Sprintf("%s/%s at %s/enabled %t/systemd answers %t", command, shape.kind, shape.at, enabled, reachable), func(t *testing.T) {
+						env := newMatrixEnv(t, "linux", matrixState{build: func(t *testing.T, env *matrixEnv) {
+							env.home = filepath.Join(env.home, "a\x1b[31m\n\u202eb") // must not be printed raw
+							t.Setenv("HOME", env.home)
+							matrixLinux(nil, "", reachable)(t, env)
+						}})
+						path := shape.build(t, env.home)
+						blocker, unit, link := fileAt(path), env.manager.DefinitionState().Path, ""
+						want := nothing
+						if enabled {
+							link = enablementLinkFor(t, unit)
+							want = "turned autostart off: UNIT (binary was not removed) / Warning: UNIT" + inCircle
+						}
+						if strings.Contains(command, "--all") {
+							want = all(want)
+						}
+						want = strings.NewReplacer("UNIT", terminaltext.SanitizeSingleLine(unit),
+							"CONFIG", terminaltext.SanitizeSingleLine(filepath.Join(env.home, "config", "termp"))).Replace(want)
+
+						if enabled { // a folder that prevents it is named before the daemon is stopped
+							closed := filepath.Dir(link)
+							closeFolder(t, closed)
+							text := runCell(t, env, command)
+							refusal := "error: autostart was not turned off; termp cannot remove the link that starts it at login ("
+							if strings.Contains(command, "--all") {
+								refusal = "(daemon left running) / (config kept) / " + refusal
+							}
+							if !strings.HasPrefix(text, refusal) {
+								t.Errorf("printed %q\nwant    %q", text, refusal)
+							}
+							if err := os.Chmod(closed, 0o755); err != nil { // as it says
+								t.Fatal(err)
+							}
+						}
+						var cell matrixCell
+						env.runner.calls = nil
+						commandNamed(t, command).run(t, env, &cell)
+						if cell.text != want || env.runner.summary(false) != "nothing" {
+							t.Errorf("changing calls: %s; printed\n     %q\nwant %q", env.runner.summary(false), cell.text, want)
+						}
+						if _, err := os.Readlink(link); err == nil {
+							t.Error("the enablement link is still there")
+						}
+						if now := fileAt(path); now != blocker {
+							t.Errorf("what is in the way changed from %q to %q", blocker, now)
+						}
+						if text := runCell(t, env, "autostart uninstall"); text != nothing {
+							t.Errorf("a second uninstall: %q", text)
+						}
+					})
+				}
+			}
 		}
 	}
 }

@@ -251,15 +251,19 @@ jobs:
 
               before="$(state) $(daemons)"
               for action in install "install --force" enable disable uninstall; do
-                case "$kind $service $action" in "link-loop running disable" | "link-loop running uninstall") continue ;; esac # they turn it off: check 8
+                case "$kind $service $action" in "link-loop running disable" | "link-loop "*" uninstall") continue ;; esac # they turn it off: below and check 8
                 if bounded autostart $action; then bad "autostart $action succeeded"; fi
-                [ "$kind $action" != "link-loop uninstall" ] || advice='too many levels of symbolic links' # the system's error
                 grep -qF "$advice" termp.out || bad "autostart $action does not say: $advice"
               done
               now="$(state) $(daemons)"
               [ "$now" = "$before" ] || bad "the refused commands changed the state from '$before' to '$now'"
 
               if [ "$kind" = link-loop ]; then
+                if [ "$service" = stopped ]; then # still enabled by the link (#1127)
+                  bounded autostart uninstall || bad "autostart uninstall failed"
+                  grep -qF "Warning: $advice" termp.out || bad "autostart uninstall does not say: $advice"
+                  if [ -L "$wants" ]; then bad "the link in default.target.wants is still there"; fi
+                fi
                 rm "$unit"
               else
                 forced_uninstall
@@ -342,7 +346,7 @@ jobs:
           done
           exit "$failed"
 
-      - name: "Check 8: a running service whose unit path is blocked is named and turned off (#1118)"
+      - name: "Check 8: a running service whose unit path is blocked, or whose unit is gone, is named and turned off (#1118, #1127)"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 3
         run: |
@@ -388,6 +392,29 @@ jobs:
               fi
               install_running
             done
+          done
+
+          for command in "setup to off" "autostart uninstall" "autostart disable" "uninstall --all --yes"; do
+            check="check 8, no unit, $command"
+            echo "--- no unit (#1127): $command ---"
+            clean
+            install_running
+            rm "$unit"
+            want "loaded active none daemon" "deleting the unit"
+            bounded status || bad "status failed"
+            grep -qF "the systemd unit is gone, but systemd still runs its service; run \`termp autostart uninstall\` to turn it off" termp.out || bad "status does not say so"
+            if [ "$command" = "setup to off" ]; then
+              setup_with ' ' || true # nothing is skipped
+            else
+              bounded $command || bad "$command failed"
+              grep -qF "stopped the systemd service, whose unit was already gone" termp.out || bad "$command does not say that it stopped the service"
+            fi
+            want "$off" "$command"
+            if [ -L "$wants" ]; then bad "the link in default.target.wants is still there"; fi
+            wanted=$(sc show -p Wants --value default.target)
+            echo "default.target wants: $wanted"
+            if [[ " $wanted " == *" termp.service "* ]]; then bad "default.target still wants it after $command"; fi
+            install_running
           done
           exit "$failed"
 

@@ -13,8 +13,9 @@ import (
 )
 
 // #1118: systemd keeps running a service whose unit path is blocked. Only `stop` ends it: systemd refuses
-// to disable it. An unreadable folder stays the unknown state (#923), and a unit that systemd finds in
-// another folder is not termp's to stop.
+// to disable it. For a unit that is only gone `disable` is tried first (#1127), which here, where no link
+// enables it, is refused too. An unreadable folder stays the unknown state (#923), and a unit that systemd
+// finds in another folder is not termp's to stop. A service that is just starting is on as well.
 func TestSystemdRunningServiceBelowABlockedPath(t *testing.T) {
 	loop := func(t *testing.T, path string) error { return os.Symlink(path, path) }
 	file := func(t *testing.T, path string) error { return os.WriteFile(path, []byte("mine"), 0o644) }
@@ -43,8 +44,12 @@ func TestSystemdRunningServiceBelowABlockedPath(t *testing.T) {
 		{"dangling link", ".config/systemd/user", dangling, "", true},
 		{"dangling link", ".config/systemd", dangling, "", true},
 		{"dangling link", ".config", dangling, "", true},
-		{"dangling link", unit, dangling, "", false}, // an install replaces it
-		{"no unit", ".config/systemd/user/other.service", file, "", false},
+		{"dangling link", unit, dangling, "", true}, // no unit either (#1127)
+		{"no unit", ".config/systemd/user/other.service", file, "", true},
+		{"link loop, service starting", unit, loop, "", true},
+		{"no unit, service starting", ".config/systemd/user/other.service", file, "", true},
+		{"no unit, and a unit in another folder", ".config/systemd/user/other.service", file, "enabled\n", false},
+		{"no unit, and a unit made by systemd-run", ".config/systemd/user/other.service", file, "transient\n", false},
 		{"unreadable folder", ".config/systemd/user", closed, "", false},
 		{"link into an unreadable folder", ".config/systemd/user", func(t *testing.T, path string) error {
 			return errors.Join(closed(t, path+".closed"), os.Symlink(path+".closed/user", path))
@@ -64,7 +69,7 @@ func TestSystemdRunningServiceBelowABlockedPath(t *testing.T) {
 					t.Fatal(err)
 				}
 				runner := newSystemdRunner(t, 259, filepath.Join(home, unit), true, false)
-				manager := Manager{GOOS: "linux", Runner: &enabledElsewhere{runner, test.enabled}, Executable: systemdTestExe}
+				manager := Manager{GOOS: "linux", Runner: &answers{runner, test.enabled, strings.Contains(test.name, "starting")}, Executable: systemdTestExe}
 
 				state := manager.Status()
 				if state.Orphaned != test.orphaned || state.Installed {
@@ -79,35 +84,54 @@ func TestSystemdRunningServiceBelowABlockedPath(t *testing.T) {
 					t.Errorf("state = %+v, error = %v", state, err)
 				}
 				if runner.running == stops || slices.Contains(runner.calls, "systemctl --user stop "+ServiceName) != stops ||
-					slices.Contains(runner.calls, "systemctl --user disable --now "+ServiceName) {
-					t.Errorf("service running: %t, calls = %q; want it stopped: %t, without disable", runner.running, runner.calls, stops)
+					slices.Contains(runner.calls, "systemctl --user disable --now "+ServiceName) != (stops && state.Blocked == "") {
+					t.Errorf("service running: %t, calls = %q; want it stopped: %t, and disable only without a unit", runner.running, runner.calls, stops)
 				}
 			})
 		}
 	}
 }
 
-// enabledElsewhere gives answer, when there is one, for is-enabled.
-type enabledElsewhere struct {
+// answers gives enabled, when it is not "", for is-enabled, and "activating" for a running service that is starting.
+type answers struct {
 	*systemdRunner
-	answer string
+	enabled  string
+	starting bool
 }
 
-func (r *enabledElsewhere) Run(name string, args ...string) ([]byte, error) {
-	if r.answer != "" && args[1] == "is-enabled" {
-		return []byte(r.answer), nil
+func (r *answers) Run(name string, args ...string) ([]byte, error) {
+	if r.enabled != "" && args[1] == "is-enabled" {
+		return []byte(r.enabled), nil
+	}
+	if r.starting && r.running && args[1] == "is-active" {
+		return []byte("activating\n"), simulatedExitError{code: 3}
 	}
 	return r.systemdRunner.Run(name, args...)
 }
 
-// The links that enable a unit are removed when only the unit itself is out of reach, and a folder that
-// prevents it is named before the service is stopped, as for a unit termp can read (#1056, #1094).
+// The links that enable a unit are removed when only the unit itself is out of reach, or gone (#1127), and a
+// folder that prevents it is named before the service is stopped, as for a unit termp can read (#1056, #1094).
 func TestSystemdBlockedUnitIsNoLongerEnabled(t *testing.T) {
+	t.Run("link loop", func(t *testing.T) { testNoLongerEnabled(t, 259, true, false) })
+	t.Run("no unit", func(t *testing.T) { testNoLongerEnabled(t, 259, false, false) })
+	t.Run("no unit, systemd 255 refuses to disable it", func(t *testing.T) { testNoLongerEnabled(t, 255, false, false) })
+	t.Run("no unit, the folder of the links is a link", func(t *testing.T) { testNoLongerEnabled(t, 255, false, true) })
+}
+
+func testNoLongerEnabled(t *testing.T, version int, loop, linked bool) {
 	path := filepath.Join(fakeHome(t), ".config", "systemd", "user", ServiceName)
-	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.Symlink(path, path)); err != nil {
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if loop {
+		err = errors.Join(err, os.Symlink(path, path))
+	}
+	if linked {
+		outside := t.TempDir()
+		err = errors.Join(err, os.Symlink(outside, filepath.Join(filepath.Dir(path), "default.target.wants")))
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	runner := newSystemdRunner(t, 259, path, true, true)
+	runner := newSystemdRunner(t, version, path, true, true)
 	manager := Manager{GOOS: "linux", Runner: runner, Executable: systemdTestExe}
 	wants := filepath.Dir(runner.link())
 	if syscall.Geteuid() != 0 {
@@ -127,7 +151,7 @@ func TestSystemdBlockedUnitIsNoLongerEnabled(t *testing.T) {
 		t.Error(err)
 	}
 	runner.checkOff(t)
-	if _, err := os.Readlink(path); err != nil {
+	if _, err := os.Readlink(path); loop && err != nil {
 		t.Errorf("the user's link is gone: %v", err)
 	}
 }

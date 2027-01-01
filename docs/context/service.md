@@ -304,7 +304,11 @@ links; remove it to set autostart up" in `Install`, `Enable` and `Disable`, also
 place (#1084). On macOS it is a blocked path like the others (`noDefinition`), and a successful
 `Uninstall` of a loaded job repeats that sentence, because the link is the user's own and stays. On Linux
 `Enable` still fails there and changes nothing, and so does `Disable` unless the service runs (#1118,
-below); with no service running `Uninstall` prints the system's raw error. Windows
+below). With no service running `Uninstall` finds nothing to remove there, as for the other blocked paths
+(#1127). Only beside a loop in the unit's own place are the links that enable the unit within reach: it
+removes them without asking systemd, unless `is-enabled` had an answer (then they enable a unit of another
+folder), and returns `FolderLeft` and the sentence above. `definition()` marks such a link in a folder that
+cannot be written as `Unremovable`, so `uninstall --all` refuses before it stops the daemon. Windows
 has no such case: its install creates no folder, only a temporary file for the task XML. A permission error is refused
 earlier (#923, above); every
 other `os.Stat` error is still returned. The
@@ -342,11 +346,19 @@ answer: an answer means that systemd reads the unit from another folder, which i
 enablement links it can reach, `cannotDisable` is asked before any change, what is in the way stays, and the
 returned `Message` names it and, for a blocked folder, says to run the command again once the folder is back.
 `Enable` and `Install` are unchanged, an unreadable folder stays the unknown state (#923), and with the
-service not active every command does what it did. Not covered: a unit that is only missing while its service
-is active gets no message and setup still says "already disabled" (nothing blocks the path), and with the
-service inactive below a link loop `uninstall`, also a second one, prints the raw error.
-`TestSystemdRunningServiceBelowABlockedPath` and, for the commands,
-`TestRunningServiceBelowABlockedUnitPath` give the measured answers from a script.
+service not active every command does what it did.
+A unit that is only gone (deleted by hand, or a dangling link in its place) while its service is active or
+activating is `Orphaned` too, without `Blocked` (#1127). Measured on systemd 259, before and after a
+`daemon-reload`: `is-enabled` says "not-found" (exit 4); `disable --now` exits 0, stops the service and
+removes the link, and after it `default.target` no longer wants the unit, which after `stop` alone it still
+did. So `stopOrphan` runs `disable --now` first, then `forceOff`, because without a link, and on
+systemd 255 with one (above), `disable` is refused. `is-enabled` is the test for "another folder" here as
+well, by any answer of one word (`found`): "transient" and "enabled-runtime" read as "unknown" in `Enabled`.
+As for a launchd job without a plist no `--force` is needed (#1012): termp cannot prove whose service it is,
+only that it has termp's unit name. With the service off nothing changed: a link left beside a missing unit
+stays, and starts nothing.
+`TestSystemdRunningServiceBelowABlockedPath` and, for the commands, `TestRunningServiceBelowABlockedUnitPath`
+and `TestRunningServiceWhoseUnitIsGone` give the measured answers from a script.
 On macOS launchd keeps running a loaded job whose plist was deleted by hand, and `KeepAlive`
 restarts its daemon, so a missing plist does not mean that autostart is off (#1012). `Uninstall`
 (forced or not) and `Disable` then ask `launchctl print` (`removeOrphan`). A job that is not loaded
@@ -371,9 +383,7 @@ not ask and reports a missing plist as not loaded, as it does a foreign one. An 
 over a missing plist asks first, unloads the old job the same way before it writes anything (an
 unknown answer does not stop an install), and fails with a rollback when launchd does not have the
 new job afterwards. `InstallDefinition` (setup beside a running daemon) only writes the plist.
-"Check 6" in `.github/workflows/macos-launchd.yml` runs this against the real launchd. The
-Linux `Uninstall` and `Disable` return early for a missing unit too, but on a real systemd the daemon
-then ends for good (point 5 of the systemd coverage below).
+"Check 6" in `.github/workflows/macos-launchd.yml` runs this against the real launchd.
 Tests set the uid with `Manager.UID`, never through a package variable: the probe that `status`
 leaves behind on a timeout still reads the uid after its test has moved on, which was a data race.
 macOS is the only platform whose activating install unloads the running job before writing
@@ -405,7 +415,8 @@ Real systemd coverage comes from `.github/workflows/linux-systemd.yml` (#1020): 
 uninstall, and no daemon in the 15 s after uninstall. (2) An install over a read-only unit changes
 nothing, and one whose `systemctl enable` fails puts the previous unit back and starts it again. (3)
 For each unit that cannot be read, a link loop and a dangling link: the refused commands change
-nothing (`disable` and `uninstall` beside a loop with the service running are not refused, see 8); the forced uninstall, with the service running and with it stopped but enabled, ends the
+nothing (not refused beside a loop: `uninstall`, which also with the service stopped removes the enablement
+link, #1127, and `disable` with it running, see 8); the forced uninstall, with the service running and with it stopped but enabled, ends the
 daemon, leaves no enablement link and clears the unit path (a folder with contents stays); and a new
 install works afterwards. (4) The warning of #942, for a drop-in folder that is unreadable and for a
 link to one. (5) With the
@@ -420,7 +431,8 @@ For a link to a pipe there, a pipe in `service.d` beside it, and a pipe in `term
 of the eight other folders (#1108) only `status` and `autostart uninstall --force` are run. (8) With a
 link loop at the unit or a file in the place of its folder and the service running, `status` says so,
 setup to off, `autostart uninstall`, `autostart disable` and `uninstall --all` each end the service, and
-after removing what is in the way an install works (#1118). The job runs on `ubuntu-latest` only (systemd 259 in
+after removing what is in the way an install works (#1118). The same with the unit deleted, and then
+`default.target` does not want it (#1127). The job runs on `ubuntu-latest` only (systemd 259 in
 December 2026); what this page says of 249 and 255 comes from throwaway runs. It cannot show a real
 login, logout or reboot, a Discord client, or a distribution other than Ubuntu.
 Windows snapshot queries are best effort so an export or verbose-state query failure does

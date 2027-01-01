@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 
@@ -226,7 +227,7 @@ func uninstallAction(args []string) (bool, error) {
 func uninstallAutostart(force, stopAfter bool) error {
 	manager := newAutostartManager()
 	preState := manager.DefinitionState()
-	if stopAfter || preState.Blocked == "" { // `uninstall --all` has just asked systemd about a blocked unit
+	if stopAfter || !noSystemdUnit(preState) { // `uninstall --all` has just asked systemd about a missing unit
 		preState = manager.Status()
 	}
 	wasInstalled := preState.Installed || preState.ForeignTask
@@ -248,17 +249,17 @@ func uninstallAutostart(force, stopAfter bool) error {
 		}
 	}
 	if state.Orphaned {
-		result := "removed autostart: unloaded the launchd job, whose plist was already gone"
+		result := "removed autostart"
 		if state.Blocked != "" {
-			result = "turned autostart off: stopped the systemd service, whose unit cannot be reached"
+			result = "turned autostart off"
 		}
-		fmt.Println(result + " (binary was not removed)")
+		fmt.Printf("%s: %s (binary was not removed)\n", result, orphanTurnedOff(state))
 		if state.Message != "" {
 			fmt.Printf("Warning: %s\n", terminaltext.SanitizeSingleLine(state.Message))
 		}
 		return nil
 	}
-	if !wasInstalled {
+	if !wasInstalled && !state.FolderLeft {
 		fmt.Println("autostart not installed (nothing to remove)")
 		return nil
 	}
@@ -296,10 +297,27 @@ func autostartRemovalRefusal(force bool) error {
 	return err
 }
 
-// blockedServiceRuns reports a systemd service that runs while the path of its unit is blocked (#1118).
+// blockedServiceRuns reports a systemd service that runs while the path of its unit is blocked (#1118) or
+// the unit is gone (#1127).
 func blockedServiceRuns() bool {
 	manager := newAutostartManager()
-	return manager.DefinitionState().Blocked != "" && manager.Status().Orphaned
+	return noSystemdUnit(manager.DefinitionState()) && manager.Status().Orphaned
+}
+
+// noSystemdUnit reports that termp sees no unit file, so that only systemd knows whether its service runs.
+func noSystemdUnit(state service.State) bool {
+	return filepath.Base(state.Path) == service.ServiceName && !state.Installed && !state.ForeignTask
+}
+
+// orphanTurnedOff says what was done about a service that ran without a definition that can be read.
+func orphanTurnedOff(state service.State) string {
+	switch {
+	case state.Blocked != "":
+		return "stopped the systemd service, whose unit cannot be reached"
+	case noSystemdUnit(state):
+		return "stopped the systemd service, whose unit was already gone"
+	}
+	return "unloaded the launchd job, whose plist was already gone"
 }
 
 func disable(args []string) error {
@@ -325,16 +343,12 @@ func disable(args []string) error {
 	if stopped {
 		fmt.Printf("stopped daemon (pid %d)\n", stoppedPID)
 	}
-	if state.Orphaned && state.Blocked != "" {
-		fmt.Printf("disabled: stopped the systemd service, whose unit cannot be reached; %s\n", terminaltext.SanitizeSingleLine(state.Message))
-		return nil
-	}
 	if state.Orphaned {
 		if state.Message != "" {
-			fmt.Printf("disabled: unloaded the launchd job, whose plist was already gone; %s\n", terminaltext.SanitizeSingleLine(state.Message))
+			fmt.Printf("disabled: %s; %s\n", orphanTurnedOff(state), terminaltext.SanitizeSingleLine(state.Message))
 			return nil
 		}
-		fmt.Println("disabled: unloaded the launchd job, whose plist was already gone (set autostart up again with: termp autostart install)")
+		fmt.Printf("disabled: %s (set autostart up again with: termp autostart install)\n", orphanTurnedOff(state))
 		return nil
 	}
 	if !state.Installed && state.Message != "" {

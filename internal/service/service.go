@@ -87,12 +87,13 @@ type State struct {
 	// The same holds while a pipe among the unit's drop-ins keeps termp from asking systemd (#1081).
 	Unreadable bool
 	// Orphaned: launchd has the job loaded although its plist is gone (macOS, #1012) or its path is blocked (#1055, #1084).
-	// On Linux: systemd runs the service although the unit's path is blocked (#1118).
+	// On Linux: systemd runs the service although the unit's path is blocked (#1118) or the unit is gone (#1127).
 	// From Uninstall and Disable: it had, and they unloaded it, or stopped the service.
 	Orphaned bool
 	// Blocked says what is in the way of the systemd unit, so that there is no definition (Linux, #1118).
 	Blocked string
-	// FolderLeft: a forced Uninstall turned the service off, but left the folder at Path in place.
+	// FolderLeft: a forced Uninstall turned the service off, but left the folder at Path in place. On Linux also:
+	// any Uninstall removed the links that enable the unit, but left the link loop at Path (#1127).
 	FolderLeft bool
 	// Unremovable: termp can see that no Uninstall could remove the definition (#1005) or,
 	// on Linux, a link that enables it (#1094), so each refuses (#1056).
