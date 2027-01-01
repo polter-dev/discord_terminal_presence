@@ -259,6 +259,8 @@ func TestPresenceOffAndOnAgain(t *testing.T) {
 	back := time.Now()
 	reloadConfig(t, manager, configPath, on)
 	eventually(t, "both tools to be saved", func() bool { return len(savedAnchors(t)) == 2 })
+	// The detector saves before the loop takes the detection and counts its tools.
+	eventually(t, "the loop to take the detection", func() bool { return strings.Count(world.log(), "scan result: featured=") == 2 })
 	anchors := savedAnchors(t)
 	if !anchors["claude-code"].Equal(started) {
 		t.Errorf("start time after off and on = %v, want %v", anchors["claude-code"], started)
