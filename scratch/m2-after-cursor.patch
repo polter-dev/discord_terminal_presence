@@ -1,0 +1,5 @@
+--- a/cmd/termp/main.go
++++ b/cmd/termp/main.go
+@@ -1021 +1021 @@
+-    set -l words (commandline -pxc 2>/dev/null; or commandline -poc) # fish 3 has no -x
++    set -l words (commandline -px 2>/dev/null; or commandline -po) # fish 3 has no -x

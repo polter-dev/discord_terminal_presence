@@ -1,0 +1,5 @@
+--- a/cmd/termp/main.go
++++ b/cmd/termp/main.go
+@@ -1024 +1024 @@
+-        contains -- $word $argv; and return
++        string match -qr -- (string escape --style=regex -- $word)'$' $argv; and return
