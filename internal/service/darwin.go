@@ -497,7 +497,7 @@ func launchAgentExecutable(plist []byte) (string, error) {
 	otherBefore, inJob, afterJob, ended, valueDue := false, false, false, false, false
 	for {
 		from := decoder.InputOffset()
-		token, err := launchAgentToken(plist, decoder)
+		token, err := launchAgentToken(plist, decoder, root == "" || ended) // the checks below say more there
 		if err == io.EOF {
 			break
 		}
@@ -594,11 +594,26 @@ func mayPrecedePlist(token xml.Token, raw []byte) bool {
 
 // launchAgentToken returns the next token. Apple's parser ends a tag at the first ">", also in an
 // attribute's quotes, so it reads on elsewhere than Go's decoder after a tag that holds another (#1102).
-func launchAgentToken(plist []byte, decoder *xml.Decoder) (xml.Token, error) {
+// It rejects a file with an element that no plist has or, where textAllowed is false, with text or a
+// declaration (#1115).
+func launchAgentToken(plist []byte, decoder *xml.Decoder, textAllowed bool) (xml.Token, error) {
 	from := decoder.InputOffset()
 	token, err := decoder.Token()
-	if _, isStart := token.(xml.StartElement); isStart && bytes.IndexByte(plist[from:decoder.InputOffset()-1], '>') >= 0 {
-		return nil, fmt.Errorf("a tag holds a > in an attribute")
+	raw := plist[from:decoder.InputOffset()]
+	switch token.(type) {
+	case xml.StartElement:
+		if bytes.IndexByte(raw[:len(raw)-1], '>') >= 0 {
+			return nil, fmt.Errorf("a tag holds a > in an attribute")
+		}
+		switch string(raw[1 : 1+bytes.IndexAny(raw[1:], " \t\r\n/>")]) { // with its prefix
+		case "plist", "dict", "array", "key", "string", "data", "date", "integer", "real", "true", "false":
+		default:
+			return nil, fmt.Errorf("an unknown element")
+		}
+	case xml.CharData, xml.Directive:
+		if !textAllowed && len(bytes.Trim(raw, " \t\r\n")) != 0 {
+			return nil, fmt.Errorf("text or a declaration between elements")
+		}
 	}
 	return token, err
 }
@@ -611,7 +626,7 @@ func launchAgentText(plist []byte, decoder *xml.Decoder, start xml.StartElement)
 	container := isContainer(start) // whether the innermost open element is one
 	for depth := 1; ; {
 		from := decoder.InputOffset()
-		token, err := launchAgentToken(plist, decoder)
+		token, err := launchAgentToken(plist, decoder, !container)
 		if err != nil {
 			return "", err
 		}
@@ -650,7 +665,7 @@ func launchAgentText(plist []byte, decoder *xml.Decoder, start xml.StartElement)
 
 func launchAgentFirstProgramArgument(plist []byte, decoder *xml.Decoder) (string, error) {
 	for {
-		token, err := launchAgentToken(plist, decoder)
+		token, err := launchAgentToken(plist, decoder, false)
 		if err != nil {
 			return "", fmt.Errorf("parse launchd ProgramArguments: %w", err)
 		}
@@ -665,7 +680,7 @@ func launchAgentFirstProgramArgument(plist []byte, decoder *xml.Decoder) (string
 			return "", fmt.Errorf("launchd ProgramArguments is not an array")
 		}
 		for executable := ""; ; {
-			token, err := launchAgentToken(plist, decoder)
+			token, err := launchAgentToken(plist, decoder, false)
 			if err != nil {
 				return "", fmt.Errorf("parse launchd ProgramArguments array: %w", err)
 			}
