@@ -444,7 +444,8 @@ and `termp --verbose start` the actions of `autostart` (#1131). Do not use it, a
 redefine it: completions of other programs call it. `__termp_seen` asks `commandline -x`, as
 fish 4's helper does, and falls back to `-o` in fish 3, which has no `-x`. The Linux `Test` job
 runs the `fish` subtest a second time in a Debian 13 container, because the runner's fish does
-not have the bug; the step fails if that image's fish is no longer 4.0.0 to 4.0.2. The offers
+not have the bug, and a third time in a Debian 12 container, whose fish 3 needs the fallback;
+the step fails if an image's fish is no longer 4.0.0 to 4.0.2, or 3. The offers
 were also compared once with those of the old script, line by line, on fish 3.6.0, 3.7.0, 4.0.6,
 4.2.0 and 4.2.1: none differ. fish 4.0.0 and 4.0.1 were not run. `termp update` does not write
 completion files, so a `termp.fish` from before the fix keeps the bug until `termp setup` or
