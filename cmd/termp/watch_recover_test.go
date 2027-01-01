@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -98,12 +99,25 @@ func (w *liveWatch) wait(t *testing.T, when, tool string, banner bool) {
 	t.Fatalf("%s: the card shows %q (banner %t), want %q (banner %t)", when, name, bannerShown, tool, banner)
 }
 
-// retryingConfigWatch reads the profile, which groups equal stacks: on Windows other tests leave
-// thousands of goroutines, too many for a runtime.Stack buffer.
-func retryingConfigWatch() bool {
+// goroutinesIn counts the goroutines with function in their stack. It reads the profile, which
+// groups equal stacks: thousands of goroutines are too many for a runtime.Stack buffer.
+func goroutinesIn(function string) int {
 	var stacks strings.Builder
 	_ = pprof.Lookup("goroutine").WriteTo(&stacks, 1)
-	return strings.Contains(stacks.String(), "termp.retryConfigWatch+")
+	_, groups, _ := strings.Cut(stacks.String(), "\n") // the line with the total
+	total := 0
+	for _, group := range strings.Split(groups, "\n\n") {
+		if strings.Contains(group, function) {
+			var count int
+			_, _ = fmt.Sscan(group, &count)
+			total += count
+		}
+	}
+	return total
+}
+
+func retryingConfigWatch() bool {
+	return goroutinesIn("termp.retryConfigWatch+") > 0
 }
 
 func writeWatchConfig(t *testing.T, path, text string) {

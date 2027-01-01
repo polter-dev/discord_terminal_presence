@@ -57,4 +57,13 @@ func TestWindowsControlServerStopReturns(t *testing.T) {
 			t.Fatalf("stop %d did not return", i)
 		}
 	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		left := goroutinesIn("termp.startControlServer")
+		if left == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutines of startControlServer are left after the last stop", left)
+		}
+	}
 }
