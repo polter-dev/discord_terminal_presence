@@ -55,8 +55,9 @@ on and the link stays, but the links in other, writable folders are already gone
 --all` had stopped the daemon by then. In a folder that is itself a LINK systemd does not remove the link,
 exits 0 and stops the daemon, whether the folder is writable or not. So for termp's own unit such a folder
 is not asked about, and the uninstall succeeds and leaves the dangling link, as before; for any other unit
-termp removes that link itself, so it is. `Disable`, which acts on termp's own unit only (any other is
-refused before), asks the same just before its `systemctl` call (#1120): "autostart was not turned off;
+termp removes that link itself, so it is. `Disable`, which acts only on termp's own unit (any other is
+refused before) and on a running service whose unit path is blocked (#1118; there `stopOrphan` asks this
+before any change), asks the same just before its `systemctl` call (#1120): "autostart was not turned off;
 termp cannot remove the link ...", and nothing has changed. Before, systemd removed the links in the
 writable folders and then failed. These refusals have run only against a scripted `systemctl`, never
 against a real systemd. Setup ending off calls `Uninstall`, not `Disable`.

@@ -22,8 +22,9 @@ var removingCommands = []string{
 }
 
 // enabledIn is build with the unit linked in each of these folders beside it. In `disable`, systemd
-// removes the links as measured on 249, 255 and 259 (#1094): it refuses at a folder it cannot write
-// to, before it stops the daemon, and does not look into a folder that is itself a link.
+// removes the links as measured on 249, 255 and 259 (#1094): with a folder it cannot write to it still
+// removes the links in the others, then fails before it stops the daemon. It does not look into a
+// folder that is itself a link.
 func enabledIn(build func(*testing.T, *matrixEnv), folders ...string) func(*testing.T, *matrixEnv) {
 	return func(t *testing.T, env *matrixEnv) {
 		build(t, env)
@@ -41,13 +42,15 @@ func enabledIn(build func(*testing.T, *matrixEnv), folders ...string) func(*test
 				return "inactive\n", matrixExit(3)
 			}
 			if strings.Contains(call, " disable ") {
+				denied := false
 				for _, link := range unitLinks(t, env) {
 					if info, err := os.Lstat(filepath.Dir(link)); err != nil || !info.IsDir() {
 						continue
 					}
-					if err := os.Remove(link); errors.Is(err, os.ErrPermission) {
-						return "Failed to disable unit: Access denied\n", matrixExit(1)
-					}
+					denied = errors.Is(os.Remove(link), os.ErrPermission) || denied
+				}
+				if denied {
+					return "Failed to disable unit: Access denied\n", matrixExit(1)
 				}
 			}
 			return answer(call)
@@ -263,6 +266,17 @@ func TestDisableRefusesWhileEnablementLinkCannotBeRemoved(t *testing.T) {
 				t.Errorf("after following the advice: %s; links: %q; definition: %q; daemon stops: %d", text, left, env.definition(), stops)
 			}
 		})
+	}
+}
+
+// #1120: another installation's unit is refused as foreign first, whatever folder its link is in.
+func TestDisableRefusesForeignUnitBeforeItsClosedWantsFolder(t *testing.T) {
+	env := newMatrixEnv(t, "linux", matrixState{build: enabledIn(matrixLinux(matrixUnit(matrixOtherUnixExe, ""), "", true), "default.target.wants")})
+	closeFolder(t, wantsFolder("default.target.wants"))
+	want := `error: systemd unit HOME/.config/systemd/user/termp.service belongs to a different installation: targets "/opt/other/bin/termp", ` +
+		`running executable is "/bin/sh"; re-run autostart install or uninstall with --force to take it over`
+	if text := runCell(t, env, "autostart disable"); text != want {
+		t.Errorf("\n got: %s\nwant: %s", text, want)
 	}
 }
 
