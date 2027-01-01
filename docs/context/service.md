@@ -122,9 +122,34 @@ between still blocks the manager, and termp cannot close that gap. Another progr
 `systemctl --user is-enabled`, `enable` or `disable` for the unit blocks it too; a login was not
 measured. Once the manager is blocked, removing the pipe does not free it (measured): only a writer
 that opens the pipe, or a new user manager, does. So `uninstall --force` cannot help a manager that
-something else blocked before: it removes the pipe, gets no answer and exits 1. And a pipe INSIDE
-`termp.service.d` (`x.conf`) is not covered: there `status`, `install --force` and `uninstall --force`
-still block the manager (measured on 259), because the check looks only at the unit path.
+something else blocked before: it removes the pipe, gets no answer and exits 1.
+
+A PIPE AMONG THE DROP-INS (#1081) blocks the manager the same way, because systemd opens each drop-in
+when it loads the unit. termp never removes a drop-in, so here no command, forced or not, makes a
+`systemctl` call or changes anything (`stop` still stops the daemon): `definition()` asks
+`dropInsNotFiles` before it looks at the unit, and reports `Unreadable`, as for a folder it may not
+look into (#923), with "systemd drop-in <path> is a pipe, not a file, so systemd was not asked about
+termp.service; remove it", every such file named. Once they are removed the same command works. It
+holds without a unit too, and comes before the removal of a pipe at the unit path. Checked are the
+entries `systemdDropIns` lists (`.conf`, not hidden, no folder, dangling link or link to the null
+device) in `termp.service.d` and in `service.d` beside it, which applies to every service, with
+`notAFile` (a `stat`): a pipe, a socket, a device, and a link to one. The cost is one listing of each
+folder and three `stat` calls per `.conf` entry each time; `StatusContext` does it twice. It is
+linear: 100,000 entries took 4.0 s on a Mac, 2.3 s before.
+Measured on systemd 259 (run 53070189372), with a unit that exists:
+- `termp.service.d/x.conf` as a pipe, a link to one, or a pipe in a folder that `termp.service.d`
+  links to: `is-enabled` blocks the manager; for a service that is off `is-active` does already.
+- `service.d/x.conf`: `is-enabled` answers, `daemon-reload` blocks.
+- A link to `/dev/zero`: `is-enabled` answers, `daemon-reload` never returns. A socket: every call
+  answers, some with "No such device or address"; it is refused by the rule of #1031.
+- Not opened: `x.txt`, `.x.conf`, `x.conf~`, `x.conf.bak`, and a pipe in the folder's own place. A
+  link to the null device and a link loop do no harm; a folder `x.conf` gives "Is a directory".
+- Without a unit file no call opens `termp.service.d`, but `daemon-reload` still opens `service.d`.
+- systemd opens the drop-ins of both folder names in its other unit folders too, and a pipe in
+  `~/.local/share/systemd/user/termp.service.d` or `$XDG_RUNTIME_DIR/systemd/user/termp.service.d`
+  blocks it. termp does NOT check those, nor `user.control`, `transient`, `/etc/systemd/user` and the
+  rest of systemd's `UnitPath`: as for ownership (below), it reads only the folder it writes to.
+
 macOS has no such state: termp gives `launchctl` the label or a temporary plist, never such a path.
 
 Before #939, a forced install failed, wrote into the
@@ -301,7 +326,10 @@ link to one. (5) With the
 unit file deleted by hand, `autostart uninstall`, `autostart disable`, `stop` and `uninstall --all
 --yes` each end the daemon for good, although systemd does restart a killed one. (6) With a pipe, or
 a link to one, at the unit path and the service running or off, the user manager still answers after
-every command, setup included, and the forced removals turn the service off (#1031). The job runs on `ubuntu-latest` only (systemd 259 in
+every command, setup included, and the forced removals turn the service off (#1031). (7) The same
+with a pipe or a link to one in `termp.service.d`, and a pipe in `service.d`: every command leaves
+the files and the daemon as they were (`stop` ends the daemon), names the file, and works once it is
+removed (#1081). The job runs on `ubuntu-latest` only (systemd 259 in
 December 2026); what this page says of 249 and 255 comes from throwaway runs. It cannot show a real
 login, logout or reboot, a Discord client, or a distribution other than Ubuntu.
 Windows snapshot queries are best effort so an export or verbose-state query failure does
@@ -729,9 +757,9 @@ systemd v255 source): a hidden name (`conf_files_list_strv` lists through `FOREA
 which skips `hidden_or_backup_file`), a folder and a dangling link (`unit_load_dropin` ignores
 the failed `config_parse`, which returns 0 for `ENOENT`), and a link to `/dev/null`, the
 documented way to mask a drop-in (`systemd.unit(5)`). `systemdDropIns` leaves those out. A
-drop-in that changes the command or sets another `Exec*=`, and one that is unreadable or
-another kind of non-regular file (links are followed), makes ownership unknown; termp may be
-unable to read what the user's systemd can. The
+drop-in that changes the command or sets another `Exec*=`, and one that is unreadable, makes
+ownership unknown; termp may be unable to read what the user's systemd can. One that is a pipe, a
+socket or a device (links are followed) is refused earlier, also with `--force` (#1081, above). The
 refusal names each such file and says to remove it or run `termp autostart uninstall --force`,
 because `install --force` leaves drop-ins in place (`linuxRefusal`). Every other Linux refusal
 has the wording macOS uses (`unixRefusal`), which is Windows' wording only for a definition that

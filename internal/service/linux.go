@@ -31,7 +31,7 @@ func (s linuxService) install(exe string, launch, force bool) (State, error) {
 		return State{Supported: true}, err
 	}
 	status := s.Status()
-	if status.ForeignTask && (!force || definitionAdvice(status.Path) != "") {
+	if status.ForeignTask && (!force || status.Unreadable || definitionAdvice(status.Path) != "") {
 		return status, linuxRefusal(status)
 	}
 	if status.ForeignTask {
@@ -330,7 +330,10 @@ func (s linuxService) definition() State {
 		return State{Supported: true, Loaded: "unknown", Enabled: "unknown"}
 	}
 	state := State{Supported: true, Path: path, Loaded: "unknown", Enabled: "unknown"}
-	if _, err := os.Stat(path); err == nil {
+	if inTheWay := dropInsNotFiles(path); inTheWay != "" {
+		state.ForeignTask, state.Unchecked, state.Unreadable = true, true, true
+		state.Message = inTheWay
+	} else if _, err := os.Stat(path); err == nil {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
@@ -348,7 +351,7 @@ func (s linuxService) status(ctx context.Context, live bool) State {
 	case state.Path == "":
 	case state.ForeignTask && !live:
 		state.Loaded, state.Enabled = "false", "false"
-	case notAFile(state.Path) != "":
+	case notAFile(state.Path) != "", dropInsNotFiles(state.Path) != "":
 	default:
 		state.Enabled, state.Loaded = s.activationState(ctx)
 	}
@@ -374,6 +377,30 @@ func notAFile(path string) string {
 		return "a device"
 	}
 	return ""
+}
+
+// dropInsNotFiles names the drop-ins that make systemd wait as a pipe at the unit path does (#1081),
+// "" for none. systemd opens the .conf files in termp.service.d, and those in service.d, which apply to
+// every service. termp removes no drop-in, so the message says what helps, for a forced command too.
+// shortcut: as systemdDropIns, it looks only in the unit's own folder, not in systemd's other ones
+func dropInsNotFiles(unitPath string) string {
+	var found []string
+	for _, name := range []string{unitPath, filepath.Join(filepath.Dir(unitPath), "service")} {
+		dropIns, _ := systemdDropIns(name) // systemd cannot list it then either
+		for _, path := range dropIns {
+			if kind := notAFile(path); kind != "" {
+				found = append(found, fmt.Sprintf("systemd drop-in %s is %s, not a file", path, kind))
+			}
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	them := "it"
+	if len(found) > 1 {
+		them = "them"
+	}
+	return fmt.Sprintf("%s, so systemd was not asked about %s; remove %s", strings.Join(found, ", and "), ServiceName, them)
 }
 
 // unverified says why the unit at path is not provably termp's own, or "" when it is.
