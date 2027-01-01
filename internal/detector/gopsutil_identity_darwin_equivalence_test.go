@@ -35,10 +35,9 @@ func TestDarwinUIDPrefilterDoesNotDropOwnedProcesses(t *testing.T) {
 
 	resolver := newSystemOwnerResolver()
 	euid := uint32(os.Geteuid())
-	dropped := func(kproc *unix.KinfoProc) bool { return kproc.Eproc.Ucred.Uid != euid }
 	for i := range kprocs {
 		kproc := &kprocs[i]
-		if !dropped(kproc) {
+		if !darwinUIDPrefilterDrops(kproc, euid) {
 			continue
 		}
 		millis := kproc.Proc.P_starttime.Sec*1000 + int64(kproc.Proc.P_starttime.Usec)/1000
@@ -48,11 +47,40 @@ func TestDarwinUIDPrefilterDoesNotDropOwnedProcesses(t *testing.T) {
 		}
 		if owned {
 			fresh, err := unix.SysctlKinfoProc("kern.proc.pid", int(kproc.Proc.P_pid))
-			if err != nil || fresh.Proc.P_starttime != kproc.Proc.P_starttime || !dropped(fresh) {
+			if err != nil || fresh.Proc.P_starttime != kproc.Proc.P_starttime || !darwinUIDPrefilterDrops(fresh, euid) {
 				continue
 			}
 			t.Fatalf("prefilter dropped pid %d with uid %d, but unixOwnerResolver.Owned reported it owned", kproc.Proc.P_pid, kproc.Eproc.Ucred.Uid)
 		}
+	}
+}
+
+// TestDarwinUIDPrefilterComparesEffectiveUID uses a made-up record, because no
+// live process is sure to have three different uids (#1086).
+func TestDarwinUIDPrefilterComparesEffectiveUID(t *testing.T) {
+	var kproc unix.KinfoProc
+	kproc.Eproc.Ucred.Uid = 501
+	kproc.Eproc.Pcred.P_ruid = 502
+	kproc.Eproc.Pcred.P_svuid = 503
+	for euid, want := range map[uint32]bool{501: false, 502: true, 503: true} {
+		if got := darwinUIDPrefilterDrops(&kproc, euid); got != want {
+			t.Errorf("effective 501, real 502, saved 503: dropped for user %d = %v, want %v", euid, got, want)
+		}
+	}
+}
+
+// TestDarwinListingDropsForeignProcess proves the scan itself applies the
+// prefilter: launchd (pid 1) always runs as root.
+func TestDarwinListingDropsForeignProcess(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("pid 1 is not foreign to root")
+	}
+	processes, err := listDarwinIdentities()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, listed := identitiesByPID(processes)[1]; listed {
+		t.Error("listDarwinIdentities returned pid 1, which belongs to root")
 	}
 }
 

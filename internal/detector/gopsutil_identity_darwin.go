@@ -30,10 +30,7 @@ func listDarwinIdentities() ([]Process, error) {
 	out := make([]Process, 0, len(kprocs))
 	for i := range kprocs {
 		kproc := &kprocs[i]
-		// This is only an early application of the ownership boundary. The
-		// authoritative resolver still checks every matched process later and
-		// fails closed if ownership cannot be proven.
-		if kproc.Eproc.Ucred.Uid != euid {
+		if darwinUIDPrefilterDrops(kproc, euid) {
 			continue
 		}
 
@@ -46,6 +43,13 @@ func listDarwinIdentities() ([]Process, error) {
 	// gopsutil's Pids path sorts ascending before constructing processes.
 	sort.Slice(out, func(i, j int) bool { return out[i].Pid < out[j].Pid })
 	return out, nil
+}
+
+// darwinUIDPrefilterDrops is only an early application of the ownership
+// boundary. The authoritative resolver still checks every matched process later
+// and fails closed if ownership cannot be proven.
+func darwinUIDPrefilterDrops(kproc *unix.KinfoProc, euid uint32) bool {
+	return kproc.Eproc.Ucred.Uid != euid
 }
 
 func darwinProcessIdentity(kproc *unix.KinfoProc) Process {
