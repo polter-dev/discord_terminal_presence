@@ -58,7 +58,10 @@ while IFS= read -r keys; do
   zpty -r tab out "*@$((N++))@" || exit 1
   zpty -w -n tab "$keys"
 done < ~/keys
-zpty -r tab out "*@$N@"
+zpty -r tab out "*@$N@" || exit 1
+# Ctrl-D ends the shell. Wait for it: it writes ~/.bash_history as it ends (#1092).
+zpty -w -n tab $'\x04'
+while zpty -r tab out; do :; done
 `
 )
 

@@ -78,6 +78,18 @@ jobs:
             sh /tmp/summary.sh /tmp/$shell.log
           done
 
+      - name: Natural, fish watched after the cleanup
+        if: always()
+        env:
+          TERMP_DIAG1092: linger
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do
+            go test ./cmd/termp -run "^TestCompletionOffersOnlyWordsTheCommandAccepts\$/^fish_live\$" -v -count=50 -timeout 30m > /tmp/linger$i.log 2>&1 &
+          done
+          wait
+          cat /tmp/linger?.log > /tmp/linger.log
+          sh /tmp/summary.sh /tmp/linger.log
+
       - name: Settled, every live shell
         if: always()
         env:
