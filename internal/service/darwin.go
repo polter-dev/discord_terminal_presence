@@ -484,13 +484,13 @@ func containsAnyFold(text string, needles ...string) bool {
 // are skipped, because an environment variable may also be called Program. White space
 // in keys and values stays, as in Apple's parser: it is part of the name (#1044). Like that
 // parser it reads one plist, or one bare dict. That parser ignores what follows; here anything but
-// white space and comments is an error, because launchd refuses such a file (#1053). So is text before
-// the plist: Apple's parser takes such a file as an old-style plist, or rejects it (#1079).
+// white space and comments is an error, because launchd refuses such a file (#1053). So is
+// what mayPrecedePlist refuses before the plist.
 func launchAgentExecutable(plist []byte) (string, error) {
 	plist = bytes.TrimPrefix(plist, []byte("\ufeff"))
 	decoder := xml.NewDecoder(bytes.NewReader(plist))
 	var root, key, program, argument string
-	textBefore, inJob, afterJob, ended, valueDue := false, false, false, false, false
+	otherBefore, inJob, afterJob, ended, valueDue := false, false, false, false, false
 	for {
 		from := decoder.InputOffset()
 		token, err := decoder.Token()
@@ -500,10 +500,10 @@ func launchAgentExecutable(plist []byte) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("parse launchd plist: %w", err)
 		}
-		text, isText := token.(xml.CharData)
-		if root == "" && isText && len(bytes.Trim(plist[from:decoder.InputOffset()], " \t\r\n")) != 0 {
-			textBefore = true
+		if root == "" && !mayPrecedePlist(token, plist[from:decoder.InputOffset()]) {
+			otherBefore = true
 		}
+		text, _ := token.(xml.CharData)
 		if ended {
 			if _, isComment := token.(xml.Comment); !isComment && (text == nil || len(bytes.Trim(text, " \t\r\n")) != 0) {
 				return "", fmt.Errorf("launchd plist is followed by something else")
@@ -526,8 +526,8 @@ func launchAgentExecutable(plist []byte) (string, error) {
 		}
 		name := start.Name.Local
 		switch {
-		case textBefore:
-			return "", fmt.Errorf("launchd plist has other text before it")
+		case otherBefore:
+			return "", fmt.Errorf("launchd plist is preceded by something else")
 		case root == "" && (name == "plist" || name == "dict"):
 			root, inJob = name, name == "dict"
 		case name == "dict" && !inJob:
@@ -564,6 +564,26 @@ func launchAgentExecutable(plist []byte) (string, error) {
 		return "", fmt.Errorf("launchd plist has no Program or ProgramArguments executable")
 	}
 	return argument, nil
+}
+
+// mayPrecedePlist reports whether token, written as raw in the file, may stand before the plist.
+// Apple's parser takes a file with other text there as an old-style plist, or rejects it (#1079). It ends
+// an empty comment at the next "-->" and a DOCTYPE at the first ">", rejects a DOCTYPE with a "[", and
+// decodes the file as the first encoding="..." says, also where Go's decoder ignores it (#1090).
+func mayPrecedePlist(token xml.Token, raw []byte) bool {
+	switch token := token.(type) {
+	case xml.CharData:
+		return len(bytes.Trim(raw, " \t\r\n")) == 0
+	case xml.Comment:
+		return len(token) != 0
+	case xml.Directive:
+		return bytes.HasPrefix(raw, []byte("<!DOCTYPE")) && !bytes.ContainsAny(raw[1:len(raw)-1], "<>[")
+	case xml.ProcInst:
+		_, encoding, found := bytes.Cut(raw, []byte("encoding="))
+		encoding = bytes.ToLower(encoding)
+		return !found || bytes.HasPrefix(encoding, []byte(`"utf-8"`)) || bytes.HasPrefix(encoding, []byte(`'utf-8'`))
+	}
+	return true
 }
 
 // launchAgentText reads the element that start opened to its end and returns its own text. As in
