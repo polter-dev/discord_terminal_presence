@@ -167,6 +167,9 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
+	if err := removalRefusal(status, path); err != nil {
+		return status, err
+	}
 	kind := notAFile(path)
 	outcome := fmt.Sprintf("service definition kept at %s so uninstall can be retried", path)
 	if kind != "" {
@@ -196,7 +199,7 @@ func (s linuxService) Uninstall(force bool) (State, error) {
 		}
 		return state, nil
 	} else if err != nil && !os.IsNotExist(err) {
-		return State{Supported: true, Path: path}, err
+		return State{Supported: true, Path: path}, removedTooLate(err)
 	}
 	if out, err := s.runner.Run("systemctl", "--user", "daemon-reload"); err != nil {
 		return State{Supported: true, Path: path}, fmt.Errorf("systemctl daemon-reload failed after removing %s; retry `systemctl --user daemon-reload`: %w: %s", path, err, strings.TrimSpace(string(out)))
@@ -331,7 +334,7 @@ func (s linuxService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
-		state.Unremovable = state.ForeignTask && cannotRemove(path) != ""
+		state.Unremovable = cannotRemove(path) != ""
 	} else if errors.Is(err, os.ErrPermission) {
 		return unreadableDefinition(state, "systemd unit", err)
 	}

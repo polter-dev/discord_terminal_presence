@@ -91,16 +91,41 @@ func definitionAdvice(path string) string {
 	return "run `termp autostart uninstall --force` to remove it"
 }
 
-// cannotRemove says why a forced uninstall would fail to remove the definition at path, and what
-// to change first. It is "" when termp cannot tell.
+// cannotRemove says why an uninstall would fail to remove the definition at path, and what
+// to change first. It is "" when termp cannot tell, and for a folder, which may be left in place.
 func cannotRemove(path string) string {
+	if isFolder(path) {
+		return ""
+	}
 	if info, err := os.Lstat(path); err == nil && isLocked(info) {
 		return fmt.Sprintf("termp cannot change or remove it: it is locked; unlock %s first", path)
 	}
 	if folder := filepath.Dir(path); isUnwritable(folder) {
+		if info, err := os.Stat(folder); err == nil && isLocked(info) {
+			return fmt.Sprintf("termp cannot change or remove it: it is in a locked folder (%s); unlock that folder first", folder)
+		}
 		return fmt.Sprintf("termp cannot change or remove it: it is in a folder you cannot write to (%s); make that folder writable first", folder)
 	}
 	return ""
+}
+
+// removalRefusal refuses an uninstall that could not remove the definition at path, before it
+// turns anything off (#1056).
+func removalRefusal(status State, path string) error {
+	reason := cannotRemove(path)
+	if reason == "" {
+		return nil
+	}
+	what := status.Message
+	if !status.ForeignTask {
+		what = fmt.Sprintf("autostart definition %s was not removed", path)
+	}
+	return errors.New(what + "; " + reason)
+}
+
+// removedTooLate explains a removal that failed for a reason removalRefusal cannot see.
+func removedTooLate(err error) error {
+	return fmt.Errorf("the service was turned off, but its definition is still in place: %w; once it can be removed, run this command again", err)
 }
 
 // opens reports whether path is, or links to, a regular file that can be opened with flag.

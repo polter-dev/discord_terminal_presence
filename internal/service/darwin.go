@@ -173,6 +173,9 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
 	}
+	if err := removalRefusal(status, path); err != nil {
+		return status, err
+	}
 	unload := s.unload
 	if !opens(path, os.O_RDONLY) {
 		unload = s.unloadUnreadable
@@ -183,7 +186,7 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 	if err := os.Remove(path); err != nil && isFolder(path) {
 		return folderLeftBehind(path, err), nil
 	} else if err != nil && !os.IsNotExist(err) {
-		return State{Supported: true, Path: path}, err
+		return State{Supported: true, Path: path}, removedTooLate(err)
 	}
 	return s.Status(), nil
 }
@@ -251,7 +254,7 @@ func (s darwinService) definition() State {
 		state.Message = s.unverified(path)
 		state.ForeignTask = state.Message != ""
 		state.Installed = !state.ForeignTask
-		state.Unremovable = state.ForeignTask && cannotRemove(path) != ""
+		state.Unremovable = cannotRemove(path) != ""
 	} else if errors.Is(err, os.ErrPermission) {
 		return unreadableDefinition(state, "launchd plist", err)
 	}

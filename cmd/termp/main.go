@@ -1947,7 +1947,7 @@ func printStopSuccess(pid int, state service.State) {
 		// No command that removes it is offered: it may fail too while the service manager gives no answer (#830),
 		// and does while the definition's folder cannot be read (#923).
 		fmt.Println("Autostart could not be checked, so the daemon may start again if autostart is on; run \"termp autostart status\" to see why.")
-	case state.Unremovable:
+	case state.ForeignTask && state.Unremovable:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why.")
 	case state.ForeignTask:
 		fmt.Println("Autostart is set up in a way termp cannot verify, so the daemon may start again; run \"termp autostart status\" to see why, or \"termp autostart uninstall --force\" to remove it.")

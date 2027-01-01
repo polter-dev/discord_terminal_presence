@@ -2878,6 +2878,23 @@ func TestWindowsUninstallDoesNotDeleteAfterEndFailure(t *testing.T) {
 	}
 }
 
+// #1056: schtasks cannot say in advance whether a task can be deleted, so the error says what was done.
+func TestWindowsUninstallSaysTheTaskWasEndedWhenDeleteFails(t *testing.T) {
+	deleteCall := "schtasks /Delete /TN " + TaskName + " /F"
+	runner := &recordingRunner{
+		fail: map[string]error{deleteCall: errors.New("exit status 1")},
+		out: map[string]string{
+			"schtasks /Query /TN " + TaskName + " /XML": windowsEnabledTaskXML,
+			deleteCall: "ERROR: Access is denied.\n",
+		},
+	}
+	_, err := (Manager{GOOS: "windows", Runner: runner, Executable: `C:\termp.exe`}).Uninstall(true)
+	const want = "schtasks delete failed: exit status 1: ERROR: Access is denied.; the running task was already ended, but the task is still set up"
+	if err == nil || err.Error() != want || !hasCall(runner.calls, "schtasks /End /TN "+TaskName) {
+		t.Errorf("Uninstall(force) error = %v, want %s; calls = %q", err, want, runner.calls)
+	}
+}
+
 func TestWindowsUninstallTreatsMissingTaskAsSuccess(t *testing.T) {
 	deleteCall := "schtasks /Delete /TN " + TaskName + " /F"
 	runner := &recordingRunner{
