@@ -385,7 +385,10 @@ same positions, and on a word without a match after every command, with `set -e`
 stay silent and the result be the same as without them. When the shell does close, the
 subtest names the line and ends after two minutes. Every live bash run also fails if a TAB
 changes a shell option, a trap or `IFS`. All use zsh's `zpty` as the
-terminal. `TestCompletionTableMatchesTheParser` runs every expected word through the
+terminal. The driver (`driveTerminal`) hangs up at the end and waits until the shell, whose
+process id is in `~/pid`, is gone: bash writes `~/.bash_history` as it ends, and did so while
+`t.TempDir` was removing its HOME (#1092). Ctrl-D instead of the hang-up made a CI loop stall.
+`TestCompletionTableMatchesTheParser` runs every expected word through the
 command's own parser.
 Its `fish` subtest builds termp, runs `termp completion fish | source` in a real fish
 and asks `complete -C '<line>'` (#803); `fish_conditions` evaluates the same script in
