@@ -956,7 +956,8 @@ A config folder that termp may not read (mode 000, or 0311, which allows opening
 listing) is still an error on purpose, because there the library cannot open the folder and
 watches nothing. Watch returns "permission denied", the daemon logs it once and its 30 s retry picks
 up the repaired folder. With mode 000 the config cannot be read either, so presence is off. Do not ignore
-permission errors in `addDir`. `termp watch` does not try again.
+permission errors in `addDir`. `termp watch` retries in the same way since #1066 (`cli.md`); before, it
+tried once and kept its old view until it was started again.
 
 Linux and Windows never open the entries. `TestWatchStartsBesideBadLink` (all OSes) fails without this
 on macOS only (a config linked through a file is not run on Windows, which takes it for a missing one); `TestAddDirWhileFilesVanish` and `TestWatchFailsWhenFolderIsUnreadable` run on macOS only;

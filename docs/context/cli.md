@@ -1535,6 +1535,18 @@ and permanent: the startup message promises presence recovers once the config is
 but with no watcher ever established, a user who fixed the problem stayed stuck at 0
 reloads until they restarted the daemon (issue #416).
 
+Since #1066 the live `termp watch` uses the same first attempt and the same retry
+(`tryStartConfigWatch`, `retryConfigWatch`), so an open preview follows a repaired folder
+within the same 30 s. Before, it tried once: the "until the config is valid" banner stayed,
+or, with no banner, a tool that the config hides. The first failure is logged before the
+full-screen view opens. The recovery is not logged there, because the line would be written
+over the view: the banner goes away and the card changes instead. Remaining limit: while the
+watch cannot start, the view says so only when the config could not be loaded either; with a
+readable config or defaults (folder mode 0300, no folder and a parent that is not writable)
+it shows no warning. `watchLive` is `watch` after the terminal check, so that
+`watch_recover_test.go` runs the real preview. The shapes that need folder modes do not run on
+Windows; a file in place of the folder, the exit and the usable folder run on all OSes.
+
 Detached daemons and the macOS launchd foreground daemon own their log file through the
 same dependency-free rotating writer with a 1 MiB threshold and three retained
 generations. The launch agent sends its inherited stdout/stderr to `/dev/null` and passes

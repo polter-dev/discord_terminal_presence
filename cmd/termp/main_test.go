@@ -3363,7 +3363,7 @@ func TestConfigWatchSelfHealsOnceDirectoryBecomesAvailable(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		retryConfigWatch(ctx, manager, configPath, 5*time.Millisecond)
+		retryConfigWatch(ctx, manager, configPath, 5*time.Millisecond, log.Printf)
 	}()
 
 	select {

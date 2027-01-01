@@ -1225,7 +1225,7 @@ func startConfigWatchWithRetry(ctx context.Context, manager *config.Manager, pat
 	if tryStartConfigWatch(ctx, manager, path, log.Printf) {
 		return
 	}
-	go retryConfigWatch(ctx, manager, path, configWatchRetryInterval)
+	go retryConfigWatch(ctx, manager, path, configWatchRetryInterval, log.Printf)
 }
 
 // tryStartConfigWatch attempts to start the watcher once, logging any
@@ -1251,8 +1251,9 @@ func tryStartConfigWatch(ctx context.Context, manager *config.Manager, path stri
 // retryConfigWatch periodically retries starting the watch until it
 // succeeds or ctx is cancelled. interval is a parameter (rather than always
 // reading the configWatchRetryInterval constant) so tests can exercise
-// self-healing without a 30-second wait.
-func retryConfigWatch(ctx context.Context, manager *config.Manager, path string, interval time.Duration) {
+// self-healing without a 30-second wait. logf reports the recovery; nil keeps
+// it quiet.
+func retryConfigWatch(ctx context.Context, manager *config.Manager, path string, interval time.Duration, logf func(string, ...any)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -1264,7 +1265,9 @@ func retryConfigWatch(ctx context.Context, manager *config.Manager, path string,
 			// directory does not spam the log every interval; the first
 			// failure was already logged by startConfigWatchWithRetry.
 			if tryStartConfigWatch(ctx, manager, path, nil) {
-				log.Print("config watch recovered")
+				if logf != nil {
+					logf("config watch recovered")
+				}
 				// manager.Watch only reacts to changes from here
 				// on; it never loads the file that is already sitting on
 				// disk. In the #416 repro the user fixes the directory and
@@ -2933,13 +2936,18 @@ func watch(args []string) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
+	return watchLive(ctx, config.DefaultPath(), detector.NewGopsutilLister(), configWatchRetryInterval)
+}
 
-	configPath := config.DefaultPath()
+// watchLive is the part of watch that tests can run, because it does not need a terminal.
+func watchLive(ctx context.Context, configPath string, lister detector.ProcessLister, retryInterval time.Duration, options ...tea.ProgramOption) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	manager, cfg, loadErr := newWatchedConfigManager(configPath, func(manager *config.Manager) {
-		if err := config.EnsureConfigDir(configPath); err != nil {
-			log.Printf("config watch disabled: %v", err)
-		} else if err := manager.Watch(ctx); err != nil {
-			log.Printf("config watch disabled: %v", err)
+		if !tryStartConfigWatch(ctx, manager, configPath, log.Printf) {
+			// No logger: the line would be written over the full-screen view.
+			go retryConfigWatch(ctx, manager, configPath, retryInterval, nil)
 		}
 	})
 	// A load error still yields a usable fail-closed manager. The warning is
@@ -2957,7 +2965,7 @@ func watch(args []string) error {
 	if err != nil {
 		return err
 	}
-	det, err := detector.New(applied.registry, detector.NewGopsutilLister(), applied.detectorConfig)
+	det, err := detector.New(applied.registry, lister, applied.detectorConfig)
 	if err != nil {
 		return err
 	}
@@ -2966,7 +2974,7 @@ func watch(args []string) error {
 	if loadWarning != "" {
 		model.SetWarning(loadWarning)
 	}
-	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx))
+	program := tea.NewProgram(model, append(options, tea.WithAltScreen(), tea.WithContext(ctx))...)
 	detections := det.RunReadOnly(ctx)
 
 	go bridgeWatchActivities(ctx, manager, det, applied, detections, program, selectFallbackMessage(cfg.FallbackMessages))
