@@ -154,14 +154,25 @@ func folderLeftBehind(path string, err error) State {
 		Message: fmt.Sprintf("%v, so the folder was left in place; move or remove it yourself", err)}
 }
 
+// noDefinition reports whether err, from os.Stat of the definition's path, means that there is none:
+// nothing is there, or the path is blocked (#886) or runs through a link loop (#1084).
+func noDefinition(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+}
+
 // blockedBy names what is in the place of a folder above path, or the link in path that leads
-// nowhere (#1061), or returns "" when nothing is in the way. An install fails until it is gone, so
-// enable and disable say this instead of advising one (#913).
+// nowhere (#1061) or in a circle (#1084), or returns "" when nothing is in the way. An install fails
+// until it is gone, so enable and disable say this instead of advising one (#913).
 func blockedBy(path string) string {
-	const brokenLink = " is a link that leads nowhere; remove it, or restore what it points to, to set autostart up"
+	brokenLink := func(link string, err error) string {
+		if errors.Is(err, syscall.ELOOP) { // the system's answer to a long chain of links as well
+			return link + " is a link that leads in a circle, or through too many links; remove it to set autostart up"
+		}
+		return link + " is a link that leads nowhere; remove it, or restore what it points to, to set autostart up"
+	}
 	// Not for a target that is only missing: an install replaces a dangling link at path itself.
-	if _, err := os.Stat(path); errors.Is(err, syscall.ENOTDIR) && exists(path) {
-		return path + brokenLink
+	if _, err := os.Stat(path); (errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)) && exists(path) {
+		return brokenLink(path, err)
 	}
 	for folder := filepath.Dir(path); folder != path; path, folder = folder, filepath.Dir(folder) {
 		if info, err := os.Stat(folder); err == nil && !info.IsDir() {
@@ -169,7 +180,7 @@ func blockedBy(path string) string {
 		} else if err == nil {
 			break
 		} else if exists(folder) {
-			return folder + brokenLink
+			return brokenLink(folder, err)
 		}
 	}
 	return ""
@@ -185,10 +196,9 @@ type blockedError struct {
 func (e blockedError) Error() string { return e.blocked }
 func (e blockedError) Unwrap() error { return e.cause }
 
-// nameBlocker is err, from an install at path, or what blocks path when that is known (#1089). Like
-// enable and disable it asks blockedBy only for a missing definition: a link loop is no broken link.
+// nameBlocker is err, from an action at path, or what blocks path when that is known (#1089).
 func nameBlocker(path string, err error) error {
-	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, syscall.ENOTDIR) {
+	if _, statErr := os.Stat(path); noDefinition(statErr) {
 		if blocked := blockedBy(path); blocked != "" {
 			return blockedError{blocked, err}
 		}

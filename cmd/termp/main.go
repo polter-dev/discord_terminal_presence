@@ -617,8 +617,12 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 	installAutostart := func(path string) error {
 		return installSetupAutostart(manager, path, currentDaemonPID() > 0)
 	}
+	jobUnknown := false // launchd did not say whether it has a job without a plist
 	uninstallAutostart := func() error {
 		state, err := manager.Uninstall(false)
+		if err == nil && jobUnknown && !state.Orphaned { // nothing was removed (#1084)
+			return tui.SetupSkipAutostartError{Err: errors.New("autostart could not be checked, so it was left as it is: launchd did not say whether its job is loaded")}
+		}
 		return setupLeavesAutostart(manager, state, err, true)
 	}
 	autostartInstalled := func() (bool, error) {
@@ -629,7 +633,8 @@ func newSetupModel(cfg config.Config, save tui.SetupSaveFunc, manager setupServi
 			ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 			defer cancel()
 			live := m.StatusContext(ctx)
-			return live.Orphaned || serviceStateUnknown(live), nil
+			jobUnknown = serviceStateUnknown(live)
+			return live.Orphaned || jobUnknown, nil
 		}
 		return state.Installed || state.ForeignTask, nil
 	}
