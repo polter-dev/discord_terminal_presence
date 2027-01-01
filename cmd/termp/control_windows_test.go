@@ -39,7 +39,8 @@ func TestWindowsControlPipeRoundTripValidatesServerProcess(t *testing.T) {
 // pipe names that no process has.
 func TestWindowsControlServerStopReturns(t *testing.T) {
 	for i := range 5000 {
-		stop, err := startControlServer(context.Background(), -1-i, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		stop, err := startControlServer(ctx, -1-i, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -56,6 +57,7 @@ func TestWindowsControlServerStopReturns(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatalf("stop %d did not return", i)
 		}
+		cancel() // only now: stop must return without it
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		left := goroutinesIn("termp.startControlServer")

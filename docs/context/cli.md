@@ -179,6 +179,7 @@ closes and the pipe handle are left to process exit, which frees them. Requests 
 the stop still have their own limit (`controlRequestTimeout`). The upstream fix needs Go 1.26;
 the helper can go when the dependency is upgraded. `TestWindowsControlServerStopReturns` stops
 5,000 servers at varied moments; with the single `Close` it failed in every run on `windows-latest`.
+It cancels each server's context after `stop()` returned and fails if a goroutine of `startControlServer` is left (#1091).
 
 Status trusts a fresh connected publisher instead of probing Discord and exposes
 concurrent PID/publisher faults. Internal command errors are phrased to compose after the
