@@ -100,6 +100,22 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 		{"darwin comment line before the plist", "darwin", "// termp\n" + plistWith(ownArguments), ""},
 		{"darwin text between the XML declaration and the plist", "darwin", strings.Replace(plistWith(ownArguments), "?>", "?>x", 1), ""},
 		{"darwin white space as CDATA before the plist", "darwin", "<![CDATA[ ]]>" + plistWith(ownArguments), ""},
+		// Apple's parser sees the other program in these: it ends a DOCTYPE at the first ">" and an empty
+		// comment at the next "-->", and decodes the file as the first bytes say (#1090).
+		{"darwin DOCTYPE with a quoted plist inside", "darwin", `<!DOCTYPE plist "><plist><dict><key>Program</key><string>/opt/other/tool</string></dict></plist>"><plist><dict>` + ownArguments + `</dict></plist>`, ""},
+		{"darwin DOCTYPE with an unquoted plist inside", "darwin", `<!DOCTYPE plist <x><plist><dict><key>Program</key><string>/opt/other/tool</string></dict></plist>><plist><dict>` + ownArguments + `</dict></plist>`, ""},
+		{"darwin empty comment before the plist", "darwin", `<!----><plist><dict>` + ownArguments + `<key>x</key><!-- x --><dict><key>Program</key><string>/opt/other/tool</string></dict></dict></plist>`, ""},
+		{"darwin UTF-7 file", "darwin", `<?xml-x encoding="UTF-7"?><!-- +AC0ALQA+- <plist><dict><key>Program</key><string>/opt/other/tool</string></dict></plist> --><plist><dict>` + ownArguments + `</dict></plist>`, ""},
+		{"darwin UTF-7 file, encoding without an end quote", "darwin", `<?xml version="1.0" encoding="UTF-7?><!-- " +AC0ALQA+- <plist><dict><key>Program</key><string>/opt/other/tool</string></dict></plist> --><plist><dict>` + ownArguments + `</dict></plist>`, ""},
+		// It rejects these files (#1090).
+		{"darwin DOCTYPE with only a quoted >", "darwin", `<!DOCTYPE plist ">">` + plistWith(ownArguments), ""},
+		{"darwin DOCTYPE with an internal subset", "darwin", `<!DOCTYPE plist []>` + plistWith(ownArguments), ""},
+		{"darwin lower-case doctype", "darwin", `<!doctype plist>` + plistWith(ownArguments), ""},
+		{"darwin misspelled DOCTYPE", "darwin", `<!DOCTYP plist>` + plistWith(ownArguments), ""},
+		{"darwin ENTITY before the plist", "darwin", `<!ENTITY a "b">` + plistWith(ownArguments), ""},
+		{"darwin empty encoding", "darwin", strings.Replace(plistWith(ownArguments), "UTF-8", "", 1), ""},
+		{"darwin two byte order marks", "darwin", "\ufeff\ufeff" + plistWith(ownArguments), ""},
+		{"darwin byte order mark after the XML declaration", "darwin", strings.Replace(plistWith(ownArguments), "?>", "?>\ufeff", 1), ""},
 		// Apple's parser takes a key in an array as a string, so the first entry is what runs.
 		{"darwin key in ProgramArguments", "darwin", plistWith(`<key>ProgramArguments</key><array><string>/opt/other/tool</string><key>Program</key><string>` + current + `</string></array>`), ""},
 		{"darwin key in ProgramArguments, unknown element after it", "darwin", plistWith(strings.Replace(ownArguments, "</array>", "<key>Program</key><string>/opt/other/tool</string><foo/></array>", 1)), ""},
@@ -246,6 +262,7 @@ WantedBy=default.target
 		// Apple's parser takes these before the plist (#1079).
 		{"darwin white space and a comment before the plist", "darwin", current, "\r\n\t <!-- a -->" + plistWith(`<key>Program</key><string>`+current+`</string>`), ""},
 		{"darwin byte order mark", "darwin", current, "\ufeff" + plistWith(`<key>Program</key><string>`+current+`</string>`), ""},
+		{"darwin declaration in single quotes, processing instruction and short DOCTYPE", "darwin", current, `<?xml version='1.0' encoding='utf-8'?><?x y?><!DOCTYPE plist><plist><dict><key>Program</key><string>` + current + `</string></dict></plist>`, ""},
 		{"darwin CRLF line ends", "darwin", current, strings.ReplaceAll(plistWith(`<key>Program</key>`+"\n"+`<string>`+current+`</string>`), "\n", "\r\n"), ""},
 		// systemd keeps the white space too, also when it applies a drop-in (#1040).
 		{"linux file name ending in white space", "linux", current + " ", "[Service]\nExecStart=" + systemdEscapeExecArg(current+" ") + " start\n", "[Service]\nRestart=always\n"},

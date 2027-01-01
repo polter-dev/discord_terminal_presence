@@ -568,10 +568,21 @@ cannot be verified and `--force` is needed. A comment between elements is fine.
 Before the plist only one byte order mark at the very start, white space, comments, an XML declaration or
 other processing instruction, and a DOCTYPE may stand (#1079); every release writes a declaration and a
 DOCTYPE. Any other text is an error, also white space written as CDATA or as `&#32;`, which Apple's parser
-rejects. Such a file is either rejected by that parser or an old-style (NeXT) plist, whose last line can be
-a comment that holds termp's XML while it runs another program; until #1079 that read as termp's own. The
-price is that an old-style plist that runs termp and has termp's XML in a comment needs `--force`, as one
-without the comment always did. Whether launchd loads an old-style plist at all was not tried.
+rejects. That parser rejects most such files. It reads some as an old-style (NeXT) plist, whose last line can
+be a comment that holds termp's XML while it runs another program; until #1079 that read as termp's own. A
+few it reads as XML all the same, such as text between `<!---->` and the next `-->`. The price is that an
+old-style plist that runs termp and has termp's XML in a comment needs `--force`, as one without the comment
+always did. Whether launchd loads an old-style plist at all was not tried.
+`mayPrecedePlist` also refuses what the two parsers read differently there (#1090). Apple's parser ends an
+empty comment (`<!---->`) only at the next `-->`, and a DOCTYPE at the first `>`, in quotes or not; both
+could hide termp's plist and show another program. It also decodes the whole file as the first quoted
+`encoding=` in a file that starts with `<?xml`, also in `<?xml-x encoding="UTF-7"?>` and up to an end
+quote after the `?>`, where Go's decoder looks at neither; as UTF-7 a comment can end early and show another
+plist. So a processing instruction that says `encoding=` must go on with `"UTF-8"` or `'UTF-8'`, in any case.
+A DOCTYPE with a `[`, and a declaration that does not start with exactly `<!DOCTYPE`, are refused because that
+parser rejects the file. The price is that some hand-written plists that run termp need `--force`: a DOCTYPE
+with a quoted `<`, an empty comment that a later one ends, `encoding= "UTF-8"` or `encoding=UTF-8`, and an
+encoding other than UTF-8 in such an instruction.
 Apple's parser keeps a raw carriage return in a value; Go's decoder turns it into a line feed.
 `launchAgentText` puts it back and marks such a value with a NUL, which no path holds, so it never proves
 ownership, also not for a termp whose name really has a carriage return (foreign before #1053 too). The
@@ -584,10 +595,7 @@ run there: a bare `dict`, a comment after `</plist>`, a key without a value, a n
 array, a processing instruction, a carriage return.
 Remaining gaps, the same before #1053: the reader does not validate the file, so a plist that names termp
 as its program reads as own although Apple's parser rejects it or sees something else, when it has:
-an empty comment (`<!---->`) before the plist, which that parser ends only at the next `-->`, or a DOCTYPE
-with a `>` before its end (in quotes or in a nested declaration), where that parser ends it (after either
-one it can see another program); a DOCTYPE with an internal subset, or one between elements; stray text
-between elements; CDATA between elements;
+a DOCTYPE or another declaration between elements; stray text between elements; CDATA between elements;
 a second value for a key, or a value without a key; an unknown or prefixed element; an integer, date or
 other scalar with a wrong value; a nested key without a value; or a `Program` of type `data`. No termp
 version writes any of these. To reach one, a user must edit by hand a plist that names termp as the
