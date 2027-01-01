@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -92,6 +93,13 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 		{"darwin processing instruction after the plist", "darwin", plistWith(ownArguments) + "<?x y?>", ""},
 		{"darwin text in the dict and keys after the plist", "darwin", plistWith("x"+ownArguments) + `<key>Program</key><string>/opt/other/tool</string>`, ""},
 		{"darwin old-style plist after a commented-out one", "darwin", "/* " + plistWith(ownArguments) + ` */ { Program = "/opt/other/tool"; ProgramArguments = ("/opt/other/tool", "a & b"); }`, ""},
+		// Apple's parser reads the first three as old-style plists that name the other program, and rejects the rest (#1079).
+		{"darwin old-style plist, then termp's in a comment line", "darwin", `{ Label = "` + Label + `"; ProgramArguments = ("/opt/other/tool"); }` + "\n// <plist><dict>" + ownArguments + "</dict></plist>\n", ""},
+		{"darwin old-style plist after a byte order mark, then termp's in a comment line", "darwin", "\ufeff" + `{ Program = "/opt/other/tool"; }` + "\n// <plist><dict>" + ownArguments + "</dict></plist>", ""},
+		{"darwin termp's plist in a comment line, then an old-style plist", "darwin", "// <plist><dict>" + ownArguments + "</dict></plist><!--\n" + `{ Program = "/opt/other/tool"; } // -->`, ""},
+		{"darwin comment line before the plist", "darwin", "// termp\n" + plistWith(ownArguments), ""},
+		{"darwin text between the XML declaration and the plist", "darwin", strings.Replace(plistWith(ownArguments), "?>", "?>x", 1), ""},
+		{"darwin white space as CDATA before the plist", "darwin", "<![CDATA[ ]]>" + plistWith(ownArguments), ""},
 		// Apple's parser takes a key in an array as a string, so the first entry is what runs.
 		{"darwin key in ProgramArguments", "darwin", plistWith(`<key>ProgramArguments</key><array><string>/opt/other/tool</string><key>Program</key><string>` + current + `</string></array>`), ""},
 		{"darwin key in ProgramArguments, unknown element after it", "darwin", plistWith(strings.Replace(ownArguments, "</array>", "<key>Program</key><string>/opt/other/tool</string><foo/></array>", 1)), ""},
@@ -235,6 +243,9 @@ WantedBy=default.target
 		{"darwin comments between elements", "darwin", current, strings.ReplaceAll(plistWith(`<key>ProgramArguments</key><array><!-- a --><string>`+current+`</string><!-- b --></array><!-- c -->`), "</dict>", "</dict><!-- d -->") + "<!-- e -->\n", ""},
 		{"darwin dict without a plist element", "darwin", current, `<dict><key>Program</key><string>` + current + `</string></dict>` + "\r\n\t ", ""},
 		{"darwin lower-case keys of another tool", "darwin", current, plistWith(`<key>programarguments</key><array><string>/opt/other/tool</string></array><key>program</key><string>/opt/other/tool</string><key>Program</key><string>` + current + `</string>`), ""},
+		// Apple's parser takes these before the plist (#1079).
+		{"darwin white space and a comment before the plist", "darwin", current, "\r\n\t <!-- a -->" + plistWith(`<key>Program</key><string>`+current+`</string>`), ""},
+		{"darwin byte order mark", "darwin", current, "\ufeff" + plistWith(`<key>Program</key><string>`+current+`</string>`), ""},
 		{"darwin CRLF line ends", "darwin", current, strings.ReplaceAll(plistWith(`<key>Program</key>`+"\n"+`<string>`+current+`</string>`), "\n", "\r\n"), ""},
 		// systemd keeps the white space too, also when it applies a drop-in (#1040).
 		{"linux file name ending in white space", "linux", current + " ", "[Service]\nExecStart=" + systemdEscapeExecArg(current+" ") + " start\n", "[Service]\nRestart=always\n"},
@@ -268,8 +279,13 @@ func TestDarwinRawCarriageReturnDoesNotProveOwnership(t *testing.T) {
 		"/opt/a\rb":                  {"/opt/a\nb", "/opt/a\rb"},
 		"/opt/a\r\nb":                {"/opt/a\nb", "/opt/a\r\nb"},
 		"/opt/<![CDATA[a\r&amp;]]>b": {"/opt/a\n&amp;b", "/opt/a\r&amp;b"},
+		"/opt/a\r&amp;&#10;<![CDATA[b\r]]>\u202e\x7f": {"/opt/a\n&\nb\n\u202e\x7f", "/opt/a\r&\nb\r\u202e\x7f"},
 	} {
 		for _, keys := range []string{"<key>Program</key><string>" + value + "</string>", "<key>ProgramArguments</key><array><string>" + value + "</string></array>"} {
+			// The mark on such a value has to be a character that no file name can hold (#1079).
+			if target, err := launchAgentExecutable([]byte(plistWith(keys))); err != nil || !strings.Contains(target, "\x00") {
+				t.Errorf("%q: launchAgentExecutable() = %q, %v, want a target with a NUL", value, target, err)
+			}
 			for _, executable := range executables {
 				path := writeDefinition(t, "darwin", plistWith(keys))
 				manager := Manager{GOOS: "darwin", Runner: &recordingRunner{}, Executable: executable}
@@ -278,6 +294,8 @@ func TestDarwinRawCarriageReturnDoesNotProveOwnership(t *testing.T) {
 				}
 				if _, err := manager.Uninstall(false); err == nil || !strings.Contains(err.Error(), "--force") || strings.ContainsAny(err.Error(), "\r\n\x00") {
 					t.Errorf("%q: Uninstall() error = %q, want a printable refusal naming --force", value, err)
+				} else if want := fmt.Sprintf("targets %q,", executables[1]); !strings.Contains(err.Error(), want) {
+					t.Errorf("%q: Uninstall() error = %q, want the value in the file: %s", value, err, want) // #1079
 				}
 				if _, err := os.Stat(path); err != nil {
 					t.Errorf("%q: %v, want the definition kept", value, err)

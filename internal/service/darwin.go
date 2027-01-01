@@ -297,7 +297,7 @@ func (s darwinService) unverified(path string) string {
 	case s.executable == "":
 		return fmt.Sprintf("launchd plist %s ownership could not be verified because the running termp executable could not be resolved", path)
 	case isForeignUnixExecutable(target, s.executable):
-		return fmt.Sprintf("launchd plist %s belongs to a different installation: targets %q, running executable is %q", path, target, s.executable)
+		return fmt.Sprintf("launchd plist %s belongs to a different installation: targets %q, running executable is %q", path, strings.ReplaceAll(target, "\x00", ""), s.executable) // without the mark of launchAgentText
 	}
 	return ""
 }
@@ -481,12 +481,15 @@ func containsAnyFold(text string, needles ...string) bool {
 // are skipped, because an environment variable may also be called Program. White space
 // in keys and values stays, as in Apple's parser: it is part of the name (#1044). Like that
 // parser it reads one plist, or one bare dict. That parser ignores what follows; here anything but
-// white space and comments is an error, because launchd refuses such a file (#1053).
+// white space and comments is an error, because launchd refuses such a file (#1053). So is text before
+// the plist: Apple's parser takes such a file as an old-style plist, or rejects it (#1079).
 func launchAgentExecutable(plist []byte) (string, error) {
+	plist = bytes.TrimPrefix(plist, []byte("\ufeff"))
 	decoder := xml.NewDecoder(bytes.NewReader(plist))
 	var root, key, program, argument string
-	inJob, afterJob, ended, valueDue := false, false, false, false
+	textBefore, inJob, afterJob, ended, valueDue := false, false, false, false, false
 	for {
+		from := decoder.InputOffset()
 		token, err := decoder.Token()
 		if err == io.EOF {
 			break
@@ -494,8 +497,11 @@ func launchAgentExecutable(plist []byte) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("parse launchd plist: %w", err)
 		}
+		text, isText := token.(xml.CharData)
+		if root == "" && isText && len(bytes.Trim(plist[from:decoder.InputOffset()], " \t\r\n")) != 0 {
+			textBefore = true
+		}
 		if ended {
-			text, _ := token.(xml.CharData)
 			if _, isComment := token.(xml.Comment); !isComment && (text == nil || len(bytes.Trim(text, " \t\r\n")) != 0) {
 				return "", fmt.Errorf("launchd plist is followed by something else")
 			}
@@ -517,6 +523,8 @@ func launchAgentExecutable(plist []byte) (string, error) {
 		}
 		name := start.Name.Local
 		switch {
+		case textBefore:
+			return "", fmt.Errorf("launchd plist has other text before it")
 		case root == "" && (name == "plist" || name == "dict"):
 			root, inJob = name, name == "dict"
 		case name == "dict" && !inJob:
@@ -570,12 +578,18 @@ func launchAgentText(plist []byte, decoder *xml.Decoder, start xml.StartElement)
 		switch element := token.(type) {
 		case xml.CharData:
 			if depth == 1 {
-				text = append(text, element...)
-				// The decoder turns a raw carriage return into a line feed; Apple's parser keeps it.
-				// A NUL is in no path, so such a value is never taken for termp's own.
-				if bytes.ContainsRune(plist[from:decoder.InputOffset()], '\r') {
+				raw := plist[from:decoder.InputOffset()]
+				if bytes.ContainsRune(raw, '\r') {
+					// The decoder turns a raw carriage return into a line feed; Apple's parser keeps it.
+					// A NUL is in no path, so such a value is never taken for termp's own.
 					text = append(text, 0)
+					if cdata, ok := bytes.CutPrefix(raw, []byte("<![CDATA[")); ok {
+						element = bytes.TrimSuffix(cdata, []byte("]]>"))
+					} else if token, err := xml.NewDecoder(bytes.NewReader(bytes.ReplaceAll(raw, []byte("\r"), []byte("&#13;")))).Token(); err == nil {
+						element = token.(xml.CharData)
+					}
 				}
+				text = append(text, element...)
 			}
 		case xml.EndElement:
 			if depth--; depth == 0 {
