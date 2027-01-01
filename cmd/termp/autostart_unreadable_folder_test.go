@@ -204,7 +204,8 @@ func TestUnreadableDefinitionAdviceWorksThroughLinks(t *testing.T) {
 }
 
 // #923: `termp stop` must accept that the service manager relaunches the daemon although the
-// definition cannot be read, instead of the changed-ownership error (#736). No process is
+// definition cannot be read, or its path is blocked with the job loaded (#1055), instead of the
+// changed-ownership error (#736). No process is
 // signalled: this test's parent stands in for the daemon and this process for the relaunched one.
 func TestStopAcceptsRelaunchWithUnreadableDefinitionFolder(t *testing.T) {
 	first, relaunched := os.Getppid(), os.Getpid()
@@ -220,12 +221,27 @@ func TestStopAcceptsRelaunchWithUnreadableDefinitionFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for goos, build := range map[string]func(*testing.T, *matrixEnv){
-		"linux":  matrixLinux(matrixUnit("", ""), "", true),
-		"darwin": matrixDarwin(matrixPlist(""), true, ""),
+	const unchecked = "Autostart could not be checked, so the daemon may start again"
+	blocked := func(kind string) func(*testing.T, *matrixEnv) {
+		return func(t *testing.T, env *matrixEnv) {
+			if runtime.GOOS == "windows" {
+				t.Skip("launchd definitions name Unix paths")
+			}
+			matrixDarwin(nil, true, "")(t, env)
+			blockedShape{kind: kind, at: "Library/LaunchAgents"}.build(t, env.home)
+		}
+	}
+	for name, test := range map[string]struct {
+		goos, hint string
+		build      func(*testing.T, *matrixEnv)
+	}{
+		"linux":                     {"linux", unchecked, unreadableFolder("linux", matrixLinux(matrixUnit("", ""), "", true))},
+		"darwin":                    {"darwin", unchecked, unreadableFolder("darwin", matrixDarwin(matrixPlist(""), true, ""))},
+		"darwin, a file in the way": {"darwin", "The daemon will start again", blocked("file")}, // #1055
+		"darwin, a dangling link":   {"darwin", "The daemon will start again", blocked("dangling link")},
 	} {
-		t.Run(goos, func(t *testing.T) {
-			newMatrixEnv(t, goos, matrixState{build: unreadableFolder(goos, build)})
+		t.Run(name, func(t *testing.T) {
+			newMatrixEnv(t, test.goos, matrixState{build: test.build})
 			t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
 			writeRecord := func(pid int, path string) {
@@ -259,7 +275,7 @@ func TestStopAcceptsRelaunchWithUnreadableDefinitionFolder(t *testing.T) {
 			}
 
 			out, err := captureStdout(t, func() error { return stop(nil) })
-			if err != nil || !stopped || !strings.Contains(out, "Autostart could not be checked, so the daemon may start again") {
+			if err != nil || !stopped || !strings.Contains(out, test.hint) {
 				t.Errorf("stop = %v, signalled = %t, output:\n%s\nwant success and a relaunch hint", err, stopped, out)
 			}
 		})

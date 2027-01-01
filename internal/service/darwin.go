@@ -222,11 +222,8 @@ func (s darwinService) Enable() (State, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			status = s.status(context.Background(), true) // Status has asked launchd only for ENOTDIR
 		}
-		if blocked := blockedBy(path); blocked != "" {
-			status.Message = blocked
-			if status.Loaded == "true" { // status marks an orphan only for a plist that is missing
-				status.Orphaned, status.Message = true, orphanMessage+"; "+blocked
-			}
+		if !status.Orphaned {
+			status.Message = blockedBy(path)
 		}
 		return status, nil
 	} else if err != nil {
@@ -277,9 +274,12 @@ func (s darwinService) status(ctx context.Context, live bool) State {
 	default:
 		state.Loaded = s.loadedState(ctx)
 	}
-	if missing && state.Loaded == "true" {
+	if (missing || errors.Is(err, syscall.ENOTDIR)) && state.Loaded == "true" {
 		state.Orphaned = true
 		state.Message = orphanMessage + ", or `termp autostart install` to set autostart up again"
+		if blocked := blockedBy(state.Path); blocked != "" { // an install cannot work there (#1055)
+			state.Message = orphanMessage + "; " + blocked
+		}
 	}
 	return state
 }
