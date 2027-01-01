@@ -120,6 +120,8 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 		// It ends a tag at the first ">", so it sees another program, or no program, in these (#1102).
 		{"darwin > in an attribute of the Program key", "darwin", plistWith(`<key>Program</key><string>/opt/other/tool</string><key a=">">Program</key><string>` + current + `</string>`), ""},
 		{"darwin > in a single-quoted attribute of the Program key", "darwin", plistWith(`<key>Program</key><string>/opt/other/tool</string><key a='>'>Program</key><string>` + current + `</string>`), ""},
+		{"darwin > in the second attribute of the Program key", "darwin", plistWith(`<key>Program</key><string>/opt/other/tool</string><key b="x" a=">">Program</key><string>` + current + `</string>`), ""},
+		{"darwin > in the single-quoted third attribute of the Program key", "darwin", plistWith(`<key>Program</key><string>/opt/other/tool</string><key b="x" c="y" a='>'>Program</key><string>` + current + `</string>`), ""},
 		{"darwin > in an attribute of the ProgramArguments key", "darwin", plistWith(strings.Replace(ownArguments, "<key>", `<key a=">">`, 1)), ""},
 		{"darwin > in an attribute of Program", "darwin", plistWith(`<key>Program</key><string a=">">` + current + `</string>`), ""},
 		{"darwin > in an attribute of the first ProgramArguments entry", "darwin", plistWith(strings.Replace(ownArguments, "<string>", `<string a=">">`, 1)), ""},
@@ -127,6 +129,19 @@ func TestUnixUnprovenTargetsRequireForce(t *testing.T) {
 		{"darwin > in an attribute of the ProgramArguments array", "darwin", plistWith(strings.Replace(ownArguments, "<array>", `<array a=">">`, 1)), ""},
 		{"darwin > in an attribute of a nested key", "darwin", plistWith(ownArguments + `<key>EnvironmentVariables</key><dict><key a="/>">A</key><string>b</string></dict>`), ""},
 		{"darwin > in the version of the plist", "darwin", strings.Replace(plistWith(ownArguments), `"1.0">`, `">">`, 1), ""},
+		// It rejects text, CDATA and a declaration between elements, and an element that no plist has (#1115).
+		{"darwin text in the dict", "darwin", plistWith("x" + ownArguments), ""},
+		{"darwin text between the dict and the end of the plist", "darwin", strings.Replace(plistWith(ownArguments), "</dict>", "</dict>x", 1), ""},
+		{"darwin text before the ProgramArguments array", "darwin", plistWith(strings.Replace(ownArguments, "<array>", "x<array>", 1)), ""},
+		{"darwin text in the ProgramArguments array", "darwin", plistWith(strings.Replace(ownArguments, "</array>", "x</array>", 1)), ""},
+		{"darwin text in a nested dict", "darwin", plistWith(ownArguments + `<key>EnvironmentVariables</key><dict>x<key>A</key><string>b</string></dict>`), ""},
+		{"darwin white space as CDATA in the dict", "darwin", plistWith("<![CDATA[ ]]>" + ownArguments), ""},
+		{"darwin white space as a character reference in the dict", "darwin", plistWith("&#32;" + ownArguments), ""},
+		{"darwin no-break space in the dict", "darwin", plistWith("\u00a0" + ownArguments), ""},
+		{"darwin DOCTYPE in the dict", "darwin", plistWith("<!DOCTYPE plist>" + ownArguments), ""},
+		{"darwin unknown element", "darwin", plistWith(ownArguments + `<key>A</key><foo>b</foo>`), ""},
+		{"darwin unknown element in a nested array", "darwin", plistWith(ownArguments + `<key>A</key><array><foo/></array>`), ""},
+		{"darwin prefixed element", "darwin", plistWith(ownArguments + `<key>A</key><x:string xmlns:x="u">b</x:string>`), ""},
 		// It keeps the type of a value, and launchd.plist(5) asks for strings here (#1102).
 		{"darwin data as Program", "darwin", plistWith(`<key>Program</key><data>` + current + `</data><key>ProgramArguments</key><array><string>/opt/other/tool</string></array>`), ""},
 		{"darwin data as the first ProgramArguments entry", "darwin", plistWith(`<key>ProgramArguments</key><array><data>` + current + `</data><string>start</string></array>`), ""},
@@ -281,6 +296,8 @@ WantedBy=default.target
 		{"darwin CRLF line ends", "darwin", current, strings.ReplaceAll(plistWith(`<key>Program</key>`+"\n"+`<string>`+current+`</string>`), "\n", "\r\n"), ""},
 		// It reads past an attribute without a raw ">", and white space in a tag (#1102).
 		{"darwin attributes", "darwin", current, strings.Replace(plistWith("<key a='/\"\n'>Program</key ><string a=\"&gt;\">"+current+"</string>"), "<true/>", `<true a="b" />`, 1), ""},
+		// It takes these between elements, and a namespace without a prefix (#1115).
+		{"darwin processing instructions between elements, default namespace", "darwin", current, strings.Replace(plistWith("<?x y?><key>ProgramArguments</key><?x y?><array><?x y?><string>"+current+"</string></array><key>A</key><dict>\r\n\t <?x y?></dict>"), "<plist ", `<plist xmlns="u" `, 1), ""},
 		// systemd keeps the white space too, also when it applies a drop-in (#1040).
 		{"linux file name ending in white space", "linux", current + " ", "[Service]\nExecStart=" + systemdEscapeExecArg(current+" ") + " start\n", "[Service]\nRestart=always\n"},
 		// Hand-written (#1040). macOS runs nothing from the first; systemd ignores this white space.

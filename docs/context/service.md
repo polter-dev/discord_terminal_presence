@@ -638,7 +638,8 @@ run there: a bare `dict`, a comment after `</plist>`, a key without a value, a n
 array, a processing instruction, a carriage return.
 Apple's parser also ends every tag at the first `>`, in an attribute's quotes or not, so
 `<key a=">">Program</key>` is another key for it, and a plist that runs another program read as termp's own.
-`launchAgentToken` refuses a start tag with such a `>` anywhere in the file (#1102); Go's decoder refuses
+`launchAgentToken` refuses a start tag with such a `>` in any of its attributes (rows for the first, second
+and third, #1115), anywhere in the file (#1102); Go's decoder refuses
 attributes in an end tag itself. Other attributes are read past, as Apple's parser does, and `&gt;` in one
 is fine. No termp version, `plutil` or Python's `plistlib` writes an attribute but `version="1.0"`. The
 price is that a hand-written plist that runs termp and has such a `>` in a place where it does no harm
@@ -647,10 +648,16 @@ needs `--force`.
 launchd.plist(5) says. Before, a `Program` of type `data` with termp's path in it read as own, also beside
 `ProgramArguments` that name another program; whether launchd runs those was not tried. Apple's parser
 accepts other types there, so a hand-written plist that runs termp with an `integer` argument needs `--force`.
+`launchAgentToken` also refuses two things for which Apple's parser rejects the whole file (#1115). Between
+elements only white space, comments and processing instructions may stand, so text, CDATA, a character
+reference (also for white space) and a declaration are errors; its `textAllowed` is true only inside a value
+that is not an array or a dict, and before and after the plist, where the checks above apply. An element must
+have one of the eleven names of a plist, as written in the file with its prefix; `xmlns="u"` is an attribute
+and is read past. In a comparison of 180,000 generated files 29,350 went from own to foreign, `plutil` rejects
+all of them, and none went the other way.
 Remaining gaps, the same before #1053: the reader does not validate the file, so a plist that names termp
-as its program reads as own although Apple's parser rejects it, when it has:
-a DOCTYPE or another declaration between elements; stray text between elements; CDATA between elements or
-in a `data`; a second value for a key, or a value without a key; an unknown or prefixed element; an integer,
+as its program reads as own although Apple's parser rejects it, when it has: CDATA
+in a `data`; a second value for a key, or a value without a key; an integer,
 date, `true` or other scalar with a wrong value or none; a nested key without a value; an empty `plist` deeper
 in the file; or a character reference with many leading zeros (`&#x0000000074;`) or for a surrogate. No termp
 version writes any of these. To reach one, a user must edit by hand a plist that names termp as the
