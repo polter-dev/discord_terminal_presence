@@ -69,7 +69,9 @@ present in both listings, and hold adversarial long, exactly-15-byte, quoted-arg
 Unicode/emoji-named helper processes alive across both snapshots. A process whose
 effective UID changes from foreign to owned during one scan can be dropped one scan
 earlier than under the old per-process reads; this follows the existing fail-closed
-direction and self-heals on the next scan.
+direction and self-heals on the next scan. launchd starts a user's agents this way, so the
+owner re-check reads a process that became owned once more and fails only if the prefilter
+would still drop it (#1077).
 
 Ownership is resolved unconditionally in `enrich` (never skipped, never reordered after
 TTY), but once it is known to be `false` the enricher now returns immediately (#566):
