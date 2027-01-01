@@ -330,9 +330,13 @@ to), it holds that no command is advised; `termp stop` then names only `termp au
 `TestUninstallRefusesBeforeItChangesAnything` runs every removing command there, setup included, holds
 that nothing was changed and no daemon stopped, does what the text says and runs it again (#1056).
 `TestUninstallRefusesWhileEnablementLinkCannotBeRemoved` does the same for a unit linked in a read-only
-`*.wants` or `*.requires` folder (#1094). Setup, with start at login off, fails there and puts the config
-back when systemd answers, and saves the other choices ("could not be checked, so it was left as it is")
-when it does not; both say what to make writable.
+`*.wants` or `*.requires` folder (#1094). Setup, with start at login off, fails there for termp's own unit
+and puts the config back when systemd answers, and saves the other choices ("could not be checked, so it
+was left as it is") when it does not; both say what to make writable. For a unit that is not provably
+termp's own setup saves the choices and warns, as it does without such a folder.
+`TestDisableRefusesWhileEnablementLinkCannotBeRemoved` holds that `autostart disable` of termp's own unit
+refuses there too, before any change, and works once the folder is writable (#1120); another unit is
+refused first, as foreign. All of this ran against a scripted `systemctl`, not a real systemd.
 On Linux a pipe, a socket or a device among the unit's drop-ins, in any of the user's systemd folders
 (#1108), makes every command refuse, forced or not, name the file and say to remove it, because termp
 never removes a drop-in (#1081). `status` shows

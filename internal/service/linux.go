@@ -289,9 +289,9 @@ func enablementLinks(path string) []string {
 	return links
 }
 
-// cannotDisable says why an uninstall would fail to remove an enablement link, and what to change
-// first, "" when termp sees no such link (#1094). For termp's own unit systemd removes them: it fails
-// at a folder it cannot write to, but leaves the links in a folder that is itself a link, and succeeds.
+// cannotDisable says why an uninstall or `disable` would fail to remove an enablement link, and what to
+// change first, "" when termp sees no such link (#1094, #1120). For termp's own unit systemd removes them:
+// it fails at a folder it cannot write to, but leaves the links in a folder that is itself a link, and succeeds.
 func cannotDisable(path string, foreign bool) string {
 	for _, link := range enablementLinks(path) {
 		if folder := filepath.Dir(link); (foreign || isFolder(folder)) && isUnwritable(folder) {
@@ -333,6 +333,9 @@ func (s linuxService) Disable() (State, error) {
 		return status, nil
 	} else if err != nil {
 		return State{Supported: true, Path: path}, nameBlocker(path, err)
+	}
+	if reason := cannotDisable(path, false); reason != "" {
+		return status, errors.New("autostart was not turned off; " + reason)
 	}
 	if out, err := s.runner.Run("systemctl", "--user", "disable", "--now", ServiceName); err != nil {
 		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("systemctl disable failed: %w: %s", err, strings.TrimSpace(string(out)))
