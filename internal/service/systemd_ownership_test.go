@@ -507,7 +507,7 @@ func TestSystemdDropInFolderThatIsNotAFolderHoldsNoDropIns(t *testing.T) {
 // unit must give what it gave before drop-ins were looked at: the check has blamed
 // drop-in files that do not exist for "not a directory" and for "permission denied".
 // Since #923 the latter is a refusal that says what helps, at every level, and since #1089
-// the former names what is in the way.
+// the former names what is in the way, as a link loop does since #1084.
 func TestSystemdInstallBlamesNoDropInsForABrokenFolder(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs Unix permissions and symbolic links")
@@ -515,14 +515,15 @@ func TestSystemdInstallBlamesNoDropInsForABrokenFolder(t *testing.T) {
 	const user = "HOME/.config/systemd/user"
 	const unreadable = "systemd unit could not be checked: stat " + user + "/termp.service: permission denied; give your user access to the folder " + user + " and the folders above it"
 	const notAFolder = " is not a folder; move or remove it to set autostart up"
+	const inCircle = " is a link that leads in a circle, or through too many links; remove it to set autostart up"
 	const limit = "the known limit" // a drop-in folder that exists and cannot be listed may hold drop-ins systemd reads
 	for _, level := range []struct {
 		path                                  string
 		notADirectory, noPermission, linkLoop string
 	}{
-		{".config", "HOME/.config" + notAFolder, unreadable, "mkdir HOME/.config: file exists"},
-		{".config/systemd", "HOME/.config/systemd" + notAFolder, unreadable, "mkdir HOME/.config/systemd: file exists"},
-		{".config/systemd/user", user + notAFolder, unreadable, "mkdir " + user + ": file exists"},
+		{".config", "HOME/.config" + notAFolder, unreadable, "HOME/.config" + inCircle},
+		{".config/systemd", "HOME/.config/systemd" + notAFolder, unreadable, "HOME/.config/systemd" + inCircle},
+		{".config/systemd/user", user + notAFolder, unreadable, user + inCircle},
 		{".config/systemd/user/termp.service.d", "<nil>", limit, limit},
 	} {
 		for name, broken := range map[string]struct {

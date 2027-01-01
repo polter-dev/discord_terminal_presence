@@ -154,7 +154,7 @@ macOS has no such state: termp gives `launchctl` the label or a temporary plist,
 
 Before #939, a forced install failed, wrote into the
 device, or waited on the pipe forever. A dangling link reads as no definition (an install replaces
-it), and a link loop fails with the operating system's error; neither gets this advice. Windows keeps its definition in Task
+it), and a link loop is a blocked path (#1084, below); neither gets this advice. Windows keeps its definition in Task
 Scheduler, so it has no such states: a denied query keeps the `--force` advice.
 
 Install snapshots the prior platform definition and activation state before replacing it.
@@ -196,7 +196,7 @@ closed), the message names a folder that is already open, and repeats: resolving
 a forced one included, then refuses with that message before any service-manager call (`unixRefusal`), because none could change a
 definition there. A folder that is missing or is not a folder is still "not installed", an
 unreadable file in a readable folder is still a definition that is not verified, and a link loop
-is still an ordinary error.
+(`ELOOP`) is never this state.
 `State.Unchecked` also comes with `ForeignTask` when the service manager could not be asked at all
 (the Windows task queries failing or running out of time), so not even the existence of a
 definition is known; there `Loaded` and `Enabled` are "unknown". On macOS and Linux a refused
@@ -252,15 +252,29 @@ folder down, never its target; a link to a real folder is a folder. In the defin
 a link through a regular file is named, because an install replaces a dangling one. For a missing
 definition `Message` holds no such text. `Install`, forced or not, fails with the same sentence where
 it used to print the raw `mkdir` or `snapshot ... definition` error (`nameBlocker`, #1089); the file
-error stays in the chain (`blockedError`), and a link loop still gives the raw error (#1084). Windows
+error stays in the chain (`blockedError`). A link that the system follows until it gives up (`ELOOP`:
+a link to itself, a circle of links, or a chain of more than 32 links on macOS and 40 on Linux, which is
+no circle but gives the same error) gets "<link> is a link that leads in a circle, or through too many
+links; remove it to set autostart up" in `Install`, `Enable` and `Disable`, also in the definition's own
+place (#1084). On macOS it is a blocked path like the others (`noDefinition`), and a successful
+`Uninstall` of a loaded job repeats that sentence, because the link is the user's own and stays. On Linux
+`Enable` and `Disable` still fail there and change nothing, and `Status` and `Uninstall` are as before:
+with the service active nothing but `systemctl` turns it off, and `uninstall` prints the raw error. Windows
 has no such case: its install creates no folder, only a temporary file for the task XML. A permission error is refused
 earlier (#923, above); every
 other `os.Stat` error is still returned. The
 macOS `status()` marks a loaded job below a blocked path as `Orphaned`, like one whose plist is
 missing, so `termp status`, `termp stop` and setup treat both the same (#1055). Its message then names
-what is in the way instead of advising an install. For an `ENOTDIR` path the plain `Status()` still
-asks launchd, so the actions run `launchctl print` once more than for a missing plist, and an answer
-that is neither "loaded" nor "not found" (ssh without a login, `sudo`) reads as "unknown", not as "false".
+what is in the way instead of advising an install. Real launchd was never tried with a blocked path,
+neither the shapes of #1055 nor a link loop: every row runs a scripted `launchctl`. For an `ENOTDIR` or
+`ELOOP` path the plain `Status()` still asks launchd, so each caller of it adds a `launchctl print` to
+those for a missing plist (counted in the calls of the test rows): `disable` makes one more; `uninstall`
+and `uninstall --all` two more, because the command reads `Status()` itself before `Uninstall` does; setup
+that ends with start at login off one more, or two when it goes on to remove the job. `status`, `stop` and
+`enable` make the same one. An answer that is neither "loaded" nor "not found" (ssh without a login,
+`sudo`) reads as "unknown" there, not as "false", while `Uninstall` takes it for "no job"
+(`orphanState`): setup then says that autostart could not be checked and was left as it is, not
+"removed", because nothing was (#1084).
 On macOS launchd keeps running a loaded job whose plist was deleted by hand, and `KeepAlive`
 restarts its daemon, so a missing plist does not mean that autostart is off (#1012). `Uninstall`
 (forced or not) and `Disable` then ask `launchctl print` (`removeOrphan`). A job that is not loaded

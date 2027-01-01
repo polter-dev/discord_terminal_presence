@@ -169,8 +169,8 @@ func TestUnreadableDefinitionAdviceWorksThroughLinks(t *testing.T) {
 					if err := os.Symlink(fixture.name, definition); err != nil {
 						t.Fatal(err)
 					}
-					if text := matrixStatus(t, env); !strings.Contains(text, "Installed no") || strings.Contains(text, "Message") {
-						t.Errorf("status = %s, want a link loop to read as before #923", text)
+					if text := matrixStatus(t, env); !strings.Contains(text, "Installed no") || strings.Contains(text, "could not be checked") {
+						t.Errorf("status = %s, want a link loop not to read as a closed folder", text)
 					}
 					return
 				}
@@ -239,6 +239,7 @@ func TestStopAcceptsRelaunchWithUnreadableDefinitionFolder(t *testing.T) {
 		"darwin":                    {"darwin", unchecked, unreadableFolder("darwin", matrixDarwin(matrixPlist(""), true, ""))},
 		"darwin, a file in the way": {"darwin", "The daemon will start again", blocked("file")}, // #1055
 		"darwin, a dangling link":   {"darwin", "The daemon will start again", blocked("dangling link")},
+		"darwin, a link loop":       {"darwin", "The daemon will start again", blocked("link loop")}, // #1084
 	} {
 		t.Run(name, func(t *testing.T) {
 			newMatrixEnv(t, test.goos, matrixState{build: test.build})

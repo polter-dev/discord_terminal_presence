@@ -168,7 +168,11 @@ func (s darwinService) Uninstall(force bool) (State, error) {
 	if err != nil {
 		return State{Supported: true}, err
 	}
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	if _, err := os.Stat(path); noDefinition(err) {
+		status.Message = ""
+		if errors.Is(err, syscall.ELOOP) {
+			status.Message = blockedBy(path) // the link is the user's own and stays (#1084)
+		}
 		return s.removeOrphan(status)
 	} else if err != nil {
 		return State{Supported: true, Path: path}, err
@@ -200,7 +204,7 @@ func (s darwinService) Disable() (State, error) {
 	if err != nil {
 		return State{Supported: true}, err
 	}
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	if _, err := os.Stat(path); noDefinition(err) {
 		status.Message = blockedBy(path)
 		return s.removeOrphan(status)
 	} else if err != nil {
@@ -221,9 +225,9 @@ func (s darwinService) Enable() (State, error) {
 	if err != nil {
 		return State{Supported: true}, err
 	}
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	if _, err := os.Stat(path); noDefinition(err) {
 		if errors.Is(err, os.ErrNotExist) {
-			status = s.status(context.Background(), true) // Status has asked launchd only for ENOTDIR
+			status = s.status(context.Background(), true) // Status has asked launchd only for a blocked path
 		}
 		if !status.Orphaned {
 			status.Message = blockedBy(path)
@@ -277,7 +281,7 @@ func (s darwinService) status(ctx context.Context, live bool) State {
 	default:
 		state.Loaded = s.loadedState(ctx)
 	}
-	if (missing || errors.Is(err, syscall.ENOTDIR)) && state.Loaded == "true" {
+	if noDefinition(err) && state.Loaded == "true" {
 		state.Orphaned = true
 		state.Message = orphanMessage + ", or `termp autostart install` to set autostart up again"
 		if blocked := blockedBy(state.Path); blocked != "" { // an install cannot work there (#1055)

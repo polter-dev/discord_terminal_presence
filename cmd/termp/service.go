@@ -246,6 +246,9 @@ func uninstallAutostart(force, stopAfter bool) error {
 	}
 	if state.Orphaned {
 		fmt.Println("removed autostart: unloaded the launchd job, whose plist was already gone (binary was not removed)")
+		if state.Message != "" {
+			fmt.Printf("Warning: %s\n", terminaltext.SanitizeSingleLine(state.Message))
+		}
 		return nil
 	}
 	if !wasInstalled {

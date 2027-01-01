@@ -150,11 +150,16 @@ With the launchd plist deleted by hand and its job still loaded (`State.Orphaned
 prints `Installed no`, `Loaded yes` and what to run; `stop` counts it as able to relaunch and its
 hint names the cause and `termp autostart uninstall`; `uninstall` and `disable` say that they
 unloaded the job, or fail while launchd still has it. Without a plist `Loaded` is "unknown" when
-launchd does not answer, never "no". A plist path that is blocked by a file or by a link that leads
-nowhere is the same state while the job is loaded (#1055): `stop` and setup say and do the same, and
-`status` names what is in the way in place of `termp autostart install`, which cannot work there
-(`TestLoadedJobBelowABlockedPathIsAnOrphan`). Setup that ends with
-start at login on saves the choices there and leaves the job as it is (#897).
+launchd does not answer, never "no". A plist path that is blocked by a file, by a link that leads
+nowhere (#1055) or by a link loop (#1084) is the same state while the job is loaded: `stop` and setup say
+and do the same, and `status` names what is in the way in place of `termp autostart install`, which cannot
+work there (`TestLoadedJobBelowABlockedPathIsAnOrphan`). For a loop `uninstall` adds the same sentence as a
+"Warning:", because the link is still there. None of these shapes was tried with a real launchd, only with
+a scripted `launchctl`. Setup that ends with
+start at login on saves the choices there and leaves the job as it is (#897). Setup that ends with it off
+says "left unchanged and may still be on" and that autostart could not be checked where launchd does not
+say whether it has the job (ssh without a login, `sudo`) and nothing was removed (#1084); for a plist that
+is only missing it says "already disabled" in such a session.
 Before #830 a timeout printed `Installed no` for an installed service on every OS.
 
 Connect never starts a daemon. It prefers the validated publisher, then the PID owner.
@@ -478,7 +483,11 @@ and without `--force`, fails with the same sentence alone, and setup quotes it a
 was not set up: " or, with the job loaded, "autostart was left as it is: " (#1089). For a loaded
 launchd job the same sentence replaces the install half of the advice, and `enable` still names
 `termp autostart uninstall`, which works there.
-Permission errors, link loops and every other failure still end in exit 1.
+For a link loop, or a chain of too many links, the sentence is "<link> is a link that leads in a circle,
+or through too many links; remove it to set autostart up" (#1084). On macOS the commands act there as
+above; on Linux `enable` and `disable` fail with it and leave the daemon alone, and `uninstall` and
+`uninstall --all` still fail with the system's error.
+Permission errors and every other failure still end in exit 1.
 
 When something is at a data folder's path but it is not a folder or a link to one (a file, a pipe,
 a socket, a link to a file, a dangling link), `notATermpFolder` makes the plan list it as `Will keep

@@ -290,7 +290,7 @@ func (s linuxService) Disable() (State, error) {
 		status.Message = blockedBy(path)
 		return status, nil
 	} else if err != nil {
-		return State{Supported: true, Path: path}, err
+		return State{Supported: true, Path: path}, nameBlocker(path, err)
 	}
 	if out, err := s.runner.Run("systemctl", "--user", "disable", "--now", ServiceName); err != nil {
 		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("systemctl disable failed: %w: %s", err, strings.TrimSpace(string(out)))
@@ -311,7 +311,7 @@ func (s linuxService) Enable() (State, error) {
 		status.Message = blockedBy(path)
 		return status, nil
 	} else if err != nil {
-		return State{Supported: true, Path: path}, err
+		return State{Supported: true, Path: path}, nameBlocker(path, err)
 	}
 	if out, err := s.runner.Run("systemctl", "--user", "enable", "--now", ServiceName); err != nil {
 		return State{Supported: true, Installed: true, Path: path}, fmt.Errorf("systemctl enable failed: %w: %s", err, strings.TrimSpace(string(out)))

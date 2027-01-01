@@ -46,6 +46,9 @@ func adviceIn(text string) (found []advice) {
 // says is what an answer says about it, "" where an install works.
 type blockedShape struct{ kind, at, says string }
 
+// inCircle is what is said about every link that the system follows until it gives up (#1084).
+const inCircle = " is a link that leads in a circle, or through too many links; remove it to set autostart up"
+
 // blockedShapes lists every kind at every place it is tested at. A link to a folder is a folder,
 // and an install replaces a dangling link in the definition's own place.
 func blockedShapes(goos string) []blockedShape {
@@ -64,6 +67,10 @@ func blockedShapes(goos string) []blockedShape {
 			blockedShape{"dangling link", folder, leadsNowhere}, blockedShape{"link through a file", folder, leadsNowhere},
 			blockedShape{"link to a file", folder, notAFolder},
 			blockedShape{"relative link to a folder", folder, ""}, blockedShape{"relative dangling link", folder, leadsNowhere})
+	}
+	for _, at := range append(folders, definition) {
+		shapes = append(shapes, blockedShape{"link loop", at, inCircle}, blockedShape{"loop of two links", at, inCircle},
+			blockedShape{"link into a loop", at, inCircle}, blockedShape{"chain of 60 links", at, inCircle})
 	}
 	return shapes
 }
@@ -114,6 +121,22 @@ func (s blockedShape) build(t *testing.T, home string) string {
 		link(filepath.Join(home, "target/sub"), path)
 	case "link loop":
 		link(path, path)
+	case "loop of two links":
+		link(filepath.Join(home, "other"), path)
+		link(path, filepath.Join(home, "other"))
+	case "link into a loop":
+		link(filepath.Join(home, "other"), path)
+		link("other", filepath.Join(home, "other"))
+	case "chain of 60 links": // no circle, but macOS follows 32 links and Linux 40
+		from := path
+		for i := range 60 {
+			next := filepath.Join(home, fmt.Sprintf("link%d", i))
+			link(next, from)
+			from = next
+		}
+		if err := os.Mkdir(from, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	case "dangling link":
 		link(filepath.Join(home, "target/sub"), path)
 	}
@@ -122,7 +145,8 @@ func (s blockedShape) build(t *testing.T, home string) string {
 
 // Something else in the place of the definition's folder, or of one above it, leaves no
 // definition, so enable and disable act as for a missing one. An install cannot work there, so
-// the text names the file (#913) or the link (#1061) instead of advising one.
+// the text names the file (#913) or the link (#1061, #1084) instead of advising one. On Linux a link
+// loop is an error, as for uninstall, and disable leaves the daemon alone.
 func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("launchd and systemd definitions name Unix paths")
@@ -173,15 +197,24 @@ func TestEnableAndDisableBelowABlockedPathActAsForAMissingDefinition(t *testing.
 		{"darwin", "launchctl print fails", matrixDarwin(nil, true, "Operation not permitted\n"),
 			want{silent, silent, "bootout", 0}, notInstalled},
 	} {
-		for command, want := range map[string]want{"disable": test.disable, "enable": test.enable} {
+		for command, wanted := range map[string]want{"disable": test.disable, "enable": test.enable} {
 			for _, shape := range blockedShapes(test.goos) {
+				want := wanted
+				if test.goos == "linux" && shape.says == inCircle {
+					want.blocked, want.stops = blocked, 0
+				}
 				t.Run(test.goos+"/"+test.state+"/"+command+"/"+shape.kind+" at "+shape.at, func(t *testing.T) {
 					env := newMatrixEnv(t, test.goos, matrixState{build: test.build})
 					env.home = filepath.Join(env.home, "a\x1b[31m\u202eb") // must not be printed raw
 					t.Setenv("HOME", env.home)
 					path := shape.build(t, env.home)
 					link, _ := os.Readlink(path)
-					text, changes, stops, _ := enableOrDisable(t, command, env)
+					text, changes, stops, err := enableOrDisable(t, command, env)
+					if test.goos == "linux" && (err != nil) != (shape.says == inCircle) {
+						t.Errorf("error: %v", err)
+					} else if test.goos == "linux" && err != nil {
+						text = terminalError(err) // as main prints it
+					}
 					wantText := want.missing
 					if shape.says != "" {
 						wantText = strings.ReplaceAll(want.blocked, blocked, terminaltext.SanitizeSingleLine(path)+shape.says)
@@ -258,6 +291,9 @@ func TestLoadedJobBelowABlockedPathIsAnOrphan(t *testing.T) {
 						path = shape.build(t, env.home)
 					}}, command)
 					wantText := strings.Replace(texts[i], "CONFIG", terminaltext.SanitizeSingleLine(filepath.Join(env.home, "config", "termp")), 1)
+					if shape.says == inCircle { // the link is still there after the removal
+						wantText = strings.Replace(wantText, removed, removed+" / Warning: "+terminaltext.SanitizeSingleLine(path)+shape.says, 1)
+					}
 					if command.name == "status" && loaded {
 						if shape.says == "" {
 							wantText += ", or `termp autostart install` to set autostart up again"
@@ -289,12 +325,47 @@ func TestLoadedJobBelowABlockedPathIsAnOrphan(t *testing.T) {
 					if _, err := env.runner.answer("launchctl print job"); err == nil {
 						t.Error("the job is still loaded after what was advised or done")
 					}
-					// The other half of the advice: with the path clear again, an install works.
+					// The other half of the advice: with the path clear again, an install works. termp left that to the user.
 					if err := os.Remove(path); err != nil {
 						t.Fatal(err)
 					}
 					if out, err := captureStdout(t, func() error { return install([]string{"--force"}) }); err != nil {
 						t.Errorf("termp autostart install fails: %q", matrixOutcome(out, err))
+					}
+				})
+			}
+		}
+	}
+}
+
+// Over ssh without a login domain, and under sudo, launchd does not say whether it has the job below a
+// blocked path. Setup that ends with start at login off said "removed" there, but removed nothing (#1084).
+func TestSetupRemovesNothingBelowABlockedPathWhenLaunchdDoesNotSay(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd definitions name Unix paths")
+	}
+	const (
+		off     = "Autostart: already disabled / config: saved with start_at_login = false"
+		unknown = "Autostart: left unchanged and may still be on (the reason is printed when setup exits) / config: saved with start_at_login = false / on exit: Warning: setup saved your config but skipped autostart: " +
+			"autostart could not be checked, so it was left as it is: launchd did not say whether its job is loaded"
+	)
+	for session, build := range map[string]func(*testing.T, *matrixEnv){
+		"ssh":  matrixDarwin(nil, false, matrixNoDomain("launchctl print job")),
+		"sudo": matrixSudo(matrixDarwin(nil, false, "")),
+	} {
+		for _, shape := range blockedShapes("darwin") {
+			for name, from := range map[string]bool{"on -> off": true, "off -> off": false} {
+				t.Run(session+"/"+name+"/"+shape.kind+" at "+shape.at, func(t *testing.T) {
+					want := unknown
+					cell := matrixRun(t, "darwin", matrixState{build: func(t *testing.T, env *matrixEnv) {
+						build(t, env)
+						shape.build(t, env.home)
+						if _, err := os.Stat(service.Manager{GOOS: "darwin"}.DefinitionState().Path); errors.Is(err, os.ErrNotExist) {
+							want = off // a missing plist, for which termp knows the answer of such a session
+						}
+					}}, matrixCommand{setup: true, run: matrixSetup(from, false)})
+					if cell.text != want || cell.changes != "nothing" {
+						t.Errorf("printed %q, changing calls: %s\nwant    %q, nothing", cell.text, cell.changes, want)
 					}
 				})
 			}
@@ -317,8 +388,7 @@ func TestInstallNamesWhatBlocksTheDefinition(t *testing.T) {
 		{"darwin", "job not loaded", "start at login was not set up: ", matrixDarwin(nil, false, "")},
 		{"darwin", "job loaded", "autostart was left as it is: ", matrixDarwin(nil, true, "")},
 	} {
-		loop := blockedShape{"link loop", map[string]string{"linux": ".config", "darwin": "Library/LaunchAgents"}[test.goos], ": file exists"}
-		for _, shape := range append(blockedShapes(test.goos), loop) {
+		for _, shape := range blockedShapes(test.goos) {
 			for _, command := range matrixCommands() {
 				says, listed := map[string]string{"autostart install": "", "autostart install --force": "", "setup, start at login off -> on": skipped + test.kept}[command.name]
 				if !listed || shape.says == "" {
@@ -334,10 +404,6 @@ func TestInstallNamesWhatBlocksTheDefinition(t *testing.T) {
 						test.build(t, env)
 						path = shape.build(t, env.home)
 					}}, command)
-					if shape.kind == "link loop" {
-						// Pins what #1084 is open for: the raw error, and a loaded job that setup does not see.
-						says = strings.Replace(says, "autostart was left as it is", "start at login was not set up", 1) + "mkdir "
-					}
 					_, err := env.manager.Install(env.exe, command.forced)
 					var cause *os.PathError
 					if !errors.As(err, &cause) {
@@ -376,7 +442,7 @@ func TestInstallWorksOnceABlockingLinkIsRemovedOrRestored(t *testing.T) {
 			remedies := []string{"remove", "restore"}
 			if shape.says == "" {
 				remedies = []string{"nothing"}
-			} else if shape.kind == "file" || shape.kind == "link to a file" {
+			} else if shape.kind == "file" || shape.kind == "link to a file" || shape.says == inCircle {
 				remedies = []string{"remove"}
 			}
 			for _, remedy := range remedies {
@@ -425,32 +491,24 @@ func TestEnableAndDisableStillFailWhereTheDefinitionCannotBeLookedAt(t *testing.
 	builds := map[string]func(*testing.T, *matrixEnv){"linux": matrixLinux(nil, "", true), "darwin": matrixDarwin(nil, true, "")}
 	for goos, folder := range map[string]string{"linux": ".config/systemd/user", "darwin": "Library/LaunchAgents"} {
 		for _, command := range []string{"disable", "enable"} {
-			for _, name := range []string{"link loop", "unreadable folder"} {
-				t.Run(goos+"/"+command+"/"+name, func(t *testing.T) {
-					env := newMatrixEnv(t, goos, matrixState{build: builds[goos]})
-					path := filepath.Join(env.home, folder)
-					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if name == "link loop" {
-						if err := os.Symlink(path, path); err != nil {
-							t.Fatal(err)
-						}
-					} else {
-						if os.Geteuid() == 0 {
-							t.Skip("root ignores folder permissions")
-						}
-						if err := os.Mkdir(path, 0); err != nil {
-							t.Fatal(err)
-						}
-						t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
-					}
-					text, changes, stops, err := enableOrDisable(t, command, env)
-					if err == nil || strings.Contains(text, "not installed") || changes != "nothing" || stops != 0 {
-						t.Errorf("printed %q, changing calls: %s, daemon stops: %d; want only an error", text, changes, stops)
-					}
-				})
-			}
+			t.Run(goos+"/"+command+"/unreadable folder", func(t *testing.T) {
+				env := newMatrixEnv(t, goos, matrixState{build: builds[goos]})
+				path := filepath.Join(env.home, folder)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if os.Geteuid() == 0 {
+					t.Skip("root ignores folder permissions")
+				}
+				if err := os.Mkdir(path, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+				text, changes, stops, err := enableOrDisable(t, command, env)
+				if err == nil || strings.Contains(text, "not installed") || changes != "nothing" || stops != 0 {
+					t.Errorf("printed %q, changing calls: %s, daemon stops: %d; want only an error", text, changes, stops)
+				}
+			})
 		}
 	}
 }
